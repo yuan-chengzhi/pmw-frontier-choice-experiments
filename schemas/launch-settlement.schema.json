@@ -1,0 +1,362 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "This schema validates the durable serialization and completed/terminal branch shape. Host validators remain authoritative for cross-field arithmetic, exact evidence hashes, and live PMW/resource re-audits.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema", "status", "authority", "campaign_id", "treatment", "mode",
+    "outcome", "campaign_git_head", "campaign_git_tree", "manifest_sha256",
+    "projection_sha256", "authorization_ref", "authorization_sha256",
+    "consumption", "life_ids", "fixed_target_id", "isolation",
+    "authorized_budget", "runtime_accounting", "resource_accounting",
+    "coordination_accounting",
+    "retry_count", "replacement_count", "automatic_compaction", "host_summary",
+    "started_at", "ended_at", "wave_receipt", "world_snapshot_ref",
+    "wave_failures", "controller_failure", "run_evidence",
+    "mathematical_claim_authority"
+  ],
+  "$defs": {
+    "waveFailure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "detail"],
+      "properties": {
+        "code": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]{1,127}$"},
+        "detail": {"type": "string", "maxLength": 2000}
+      }
+    },
+    "coordinationLifeResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status", "orientation_snapshot_ref", "orientation_page_count",
+        "orientation_record_count", "last_fully_read_snapshot_ref",
+        "delta_poll_count", "filtered_delta_poll_count",
+        "delta_read_in_progress"
+      ],
+      "$comment": "Draft 2020-12 cannot compare sibling numeric properties. The host settlement validator independently enforces filtered_delta_poll_count <= delta_poll_count.",
+      "properties": {
+        "status": {"enum": ["ROUTE_PENDING", "ROUTE_COMMITTED", "ORIENTATION_IN_PROGRESS", "LIVE"]},
+        "orientation_snapshot_ref": {"type": ["string", "null"], "pattern": "^snapshot/sha256/[0-9a-f]{64}$"},
+        "orientation_page_count": {"type": "integer", "minimum": 0, "maximum": 100000},
+        "orientation_record_count": {"type": "integer", "minimum": 0, "maximum": 100000},
+        "last_fully_read_snapshot_ref": {"type": ["string", "null"], "pattern": "^snapshot/sha256/[0-9a-f]{64}$"},
+        "delta_poll_count": {"type": "integer", "minimum": 0, "maximum": 100000},
+        "filtered_delta_poll_count": {"type": "integer", "minimum": 0, "maximum": 100000},
+        "delta_read_in_progress": {"type": "boolean"}
+      }
+    },
+    "completedCoordinationLifeResult": {
+      "type": "object",
+      "properties": {
+        "status": {"const": "LIVE"},
+        "orientation_snapshot_ref": {"type": "string", "pattern": "^snapshot/sha256/[0-9a-f]{64}$"},
+        "orientation_page_count": {"type": "integer", "minimum": 1, "maximum": 100000},
+        "orientation_record_count": {"type": "integer", "minimum": 1, "maximum": 100000},
+        "last_fully_read_snapshot_ref": {"type": "string", "pattern": "^snapshot/sha256/[0-9a-f]{64}$"},
+        "delta_poll_count": {"type": "integer", "minimum": 0, "maximum": 100000},
+        "filtered_delta_poll_count": {"type": "integer", "minimum": 0, "maximum": 100000},
+        "delta_read_in_progress": {"const": false}
+      }
+    }
+  },
+  "properties": {
+    "schema": {"const": "PMW_FRONTIER_TREATMENT_SETTLEMENT_2"},
+    "status": {"const": "SETTLED"},
+    "authority": {"const": "OBSERVATIONAL_RUNTIME_AND_ACCOUNTING_ONLY"},
+    "campaign_id": {"type": "string", "minLength": 1, "maxLength": 160},
+    "treatment": {"enum": ["C0", "M01"]},
+    "mode": {"enum": ["C0_ONE_LIFE_FIXED_TARGET_APPARATUS_CANARY", "M01_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH"]},
+    "outcome": {"enum": ["COMPLETED", "TERMINAL_FAILURE"]},
+    "campaign_git_head": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "campaign_git_tree": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "manifest_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "projection_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "authorization_ref": {"type": "string", "pattern": "^launch-authorization/sha256/[0-9a-f]{64}$"},
+    "authorization_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "consumption": {"$ref": "launch-authorization.schema.json#/$defs/binding"},
+    "life_ids": {"type": "array", "minItems": 1, "maxItems": 4, "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,128}$"}},
+    "fixed_target_id": {"type": ["string", "null"], "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"},
+    "isolation": {"$ref": "launch-authorization.schema.json#/$defs/isolation"},
+    "authorized_budget": {"$ref": "launch-authorization.schema.json#/$defs/budget"},
+    "runtime_accounting": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider_request_measurement_point",
+        "input_token_count_measurement_point",
+        "host_phase_prompts", "host_context_steers",
+        "provider_request_attempts", "provider_responses",
+        "provider_error_responses", "unmatched_provider_request_attempts",
+        "input_token_count_request_attempts", "input_token_count_responses",
+        "successful_input_token_count_responses",
+        "invalid_input_token_count_responses",
+        "input_token_count_request_errors",
+        "input_token_count_generation_usage_mismatches",
+        "unmatched_input_token_count_request_attempts",
+        "logical_provider_turn_starts", "logical_assistant_responses",
+        "logical_assistant_error_responses", "unmatched_logical_provider_turns",
+        "maximum_observed_host_phase_prompts_per_life",
+        "maximum_observed_host_context_steers_per_life",
+        "maximum_observed_provider_request_attempts_per_life",
+        "maximum_observed_provider_responses_per_life",
+        "maximum_observed_input_token_count_request_attempts_per_life",
+        "maximum_observed_input_token_count_responses_per_life",
+        "maximum_observed_logical_provider_turn_starts_per_life",
+        "maximum_observed_logical_assistant_responses_per_life",
+        "complete"
+      ],
+      "properties": {
+        "provider_request_measurement_point": {"const": "AWAITED_PRE_HTTP_DISPATCH_AFTER_CONTEXT_GATE_BEFORE_CLIENT_REQUEST"},
+        "input_token_count_measurement_point": {"const": "AWAITED_PROVIDER_INPUT_TOKEN_COUNT_BEFORE_GENERATION_PRE_HTTP_HOOK"},
+        "host_phase_prompts": {"type": "integer", "minimum": 0, "maximum": 8},
+        "host_context_steers": {"type": "integer", "minimum": 0, "maximum": 8},
+        "provider_request_attempts": {"type": "integer", "minimum": 0, "maximum": 400000},
+        "provider_responses": {"type": "integer", "minimum": 0, "maximum": 400000},
+        "provider_error_responses": {"type": "integer", "minimum": 0, "maximum": 400000},
+        "unmatched_provider_request_attempts": {"type": "integer", "minimum": 0, "maximum": 400000},
+        "input_token_count_request_attempts": {"type": "integer", "minimum": 0, "maximum": 400000},
+        "input_token_count_responses": {"type": "integer", "minimum": 0, "maximum": 400000},
+        "successful_input_token_count_responses": {"type": "integer", "minimum": 0, "maximum": 400000},
+        "invalid_input_token_count_responses": {"type": "integer", "minimum": 0, "maximum": 400000},
+        "input_token_count_request_errors": {"type": "integer", "minimum": 0, "maximum": 400000},
+        "input_token_count_generation_usage_mismatches": {"type": "integer", "minimum": 0, "maximum": 400000},
+        "unmatched_input_token_count_request_attempts": {"type": "integer", "minimum": 0, "maximum": 400000},
+        "logical_provider_turn_starts": {"type": "integer", "minimum": 0, "maximum": 400000},
+        "logical_assistant_responses": {"type": "integer", "minimum": 0, "maximum": 400000},
+        "logical_assistant_error_responses": {"type": "integer", "minimum": 0, "maximum": 400000},
+        "unmatched_logical_provider_turns": {"type": "integer", "minimum": 0, "maximum": 400000},
+        "maximum_observed_host_phase_prompts_per_life": {"type": "integer", "minimum": 0, "maximum": 2},
+        "maximum_observed_host_context_steers_per_life": {"type": "integer", "minimum": 0, "maximum": 2},
+        "maximum_observed_provider_request_attempts_per_life": {"type": "integer", "minimum": 0, "maximum": 100000},
+        "maximum_observed_provider_responses_per_life": {"type": "integer", "minimum": 0, "maximum": 100000},
+        "maximum_observed_input_token_count_request_attempts_per_life": {"type": "integer", "minimum": 0, "maximum": 100000},
+        "maximum_observed_input_token_count_responses_per_life": {"type": "integer", "minimum": 0, "maximum": 100000},
+        "maximum_observed_logical_provider_turn_starts_per_life": {"type": "integer", "minimum": 0, "maximum": 100000},
+        "maximum_observed_logical_assistant_responses_per_life": {"type": "integer", "minimum": 0, "maximum": 100000},
+        "complete": {"type": "boolean"}
+      }
+    },
+    "resource_accounting": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema", "status", "failure_codes", "artifact_retention",
+        "long_job_retention", "verifier_retention", "workspace_quota"
+      ],
+      "properties": {
+        "schema": {"const": "PMW_FRONTIER_RETAINED_EVIDENCE_SETTLEMENT_1"},
+        "status": {"enum": ["PASS", "FAILED_CLOSED"]},
+        "failure_codes": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1, "maxLength": 240}
+        },
+        "artifact_retention": {"type": ["object", "null"]},
+        "long_job_retention": {"type": ["object", "null"]},
+        "verifier_retention": {"type": ["object", "null"]},
+        "workspace_quota": {"type": ["object", "null"]}
+      }
+    },
+    "coordination_accounting": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema", "status", "failure_life_ids",
+        "read_watermark_semantics", "life_results"
+      ],
+      "properties": {
+        "schema": {"const": "PMW_FRONTIER_COORDINATION_ACCOUNTING_1"},
+        "status": {"enum": ["PASS", "FAILED_CLOSED"]},
+        "failure_life_ids": {
+          "type": "array",
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,128}$"}
+        },
+        "read_watermark_semantics": {"const": "ONLY_COMPLETED_UNFILTERED_READS_ADVANCE_NEVER_MUTATION_SNAPSHOTS"},
+        "life_results": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 4,
+          "propertyNames": {"pattern": "^[A-Za-z0-9._-]{1,128}$"},
+          "additionalProperties": {"$ref": "#/$defs/coordinationLifeResult"}
+        }
+      }
+    },
+    "retry_count": {"const": 0},
+    "replacement_count": {"const": 0},
+    "automatic_compaction": {"const": false},
+    "host_summary": {"const": false},
+    "started_at": {"type": "string", "format": "date-time"},
+    "ended_at": {"type": "string", "format": "date-time"},
+    "wave_receipt": {"oneOf": [{"type": "null"}, {"$ref": "launch-authorization.schema.json#/$defs/binding"}]},
+    "world_snapshot_ref": {"type": ["string", "null"], "pattern": "^snapshot/sha256/[0-9a-f]{64}$"},
+    "wave_failures": {
+      "type": "object",
+      "maxProperties": 4,
+      "propertyNames": {"pattern": "^[A-Za-z0-9._-]{1,128}$"},
+      "additionalProperties": {"$ref": "#/$defs/waveFailure"}
+    },
+    "controller_failure": {
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "type"],
+          "properties": {
+            "code": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]{1,127}$"},
+            "type": {"type": "string", "minLength": 1, "maxLength": 200}
+          }
+        }
+      ]
+    },
+    "run_evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "tree_sha256", "audit_failure"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1, "maxLength": 1024},
+        "tree_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+        "audit_failure": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["code", "type"],
+              "properties": {
+                "code": {"const": "RUN_EVIDENCE_AUDIT_FAILED"},
+                "type": {"type": "string", "minLength": 1, "maxLength": 200}
+              }
+            }
+          ]
+        }
+      }
+    },
+    "mathematical_claim_authority": {"const": "NONE"}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"treatment": {"const": "C0"}}},
+      "then": {
+        "properties": {
+          "mode": {"const": "C0_ONE_LIFE_FIXED_TARGET_APPARATUS_CANARY"},
+          "life_ids": {"const": ["c0-a"]},
+          "fixed_target_id": {"const": "degree-diameter-3-9-record"},
+          "coordination_accounting": {
+            "properties": {
+              "life_results": {
+                "required": ["c0-a"],
+                "minProperties": 1,
+                "maxProperties": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"treatment": {"const": "M01"}}},
+      "then": {
+        "properties": {
+          "mode": {"const": "M01_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH"},
+          "life_ids": {"const": ["m01-a", "m01-b", "m01-c", "m01-d"]},
+          "fixed_target_id": {"type": "null"},
+          "coordination_accounting": {
+            "properties": {
+              "life_results": {
+                "required": ["m01-a", "m01-b", "m01-c", "m01-d"],
+                "minProperties": 4,
+                "maxProperties": 4
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"outcome": {"const": "COMPLETED"}}},
+      "then": {
+        "properties": {
+          "runtime_accounting": {
+            "properties": {
+              "provider_error_responses": {"const": 0},
+              "unmatched_provider_request_attempts": {"const": 0},
+              "invalid_input_token_count_responses": {"const": 0},
+              "input_token_count_request_errors": {"const": 0},
+              "input_token_count_generation_usage_mismatches": {"const": 0},
+              "unmatched_input_token_count_request_attempts": {"const": 0},
+              "logical_assistant_error_responses": {"const": 0},
+              "unmatched_logical_provider_turns": {"const": 0},
+              "complete": {"const": true}
+            }
+          },
+          "resource_accounting": {
+            "properties": {
+              "status": {"const": "PASS"},
+              "failure_codes": {"const": []},
+              "artifact_retention": {
+                "type": "object",
+                "required": ["schema", "status", "life_results"],
+                "properties": {
+                  "schema": {"const": "PMW_FRONTIER_ARTIFACT_RETENTION_SUMMARY_1"},
+                  "status": {"const": "PASS"},
+                  "life_results": {"type": "object", "minProperties": 1, "maxProperties": 4}
+                }
+              },
+              "long_job_retention": {
+                "type": "object",
+                "required": ["schema", "life_results"],
+                "properties": {
+                  "schema": {"const": "PMW_FRONTIER_LONG_JOB_RETENTION_SUMMARY_1"},
+                  "life_results": {"type": "object", "minProperties": 1, "maxProperties": 4}
+                }
+              },
+              "verifier_retention": {
+                "type": "object",
+                "required": ["schema", "life_results"],
+                "properties": {
+                  "schema": {"const": "PMW_FRONTIER_VERIFIER_RETENTION_SUMMARY_1"},
+                  "life_results": {"type": "object", "minProperties": 1, "maxProperties": 4}
+                }
+              },
+              "workspace_quota": {
+                "type": "object",
+                "required": ["schema", "life_results"],
+                "properties": {
+                  "schema": {"const": "PMW_FRONTIER_WORKSPACE_QUOTA_WAVE_SETTLEMENT_1"},
+                  "life_results": {"type": "object", "minProperties": 1, "maxProperties": 4}
+                }
+              }
+            }
+          },
+          "coordination_accounting": {
+            "properties": {
+              "status": {"const": "PASS"},
+              "failure_life_ids": {"const": []},
+              "life_results": {
+                "additionalProperties": {"$ref": "#/$defs/completedCoordinationLifeResult"}
+              }
+            }
+          },
+          "wave_receipt": {
+            "type": "object",
+            "$ref": "launch-authorization.schema.json#/$defs/binding"
+          },
+          "world_snapshot_ref": {"type": "string", "pattern": "^snapshot/sha256/[0-9a-f]{64}$"},
+          "wave_failures": {"const": {}},
+          "controller_failure": {"type": "null"},
+          "run_evidence": {
+            "properties": {
+              "tree_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+              "audit_failure": {"type": "null"}
+            }
+          }
+        }
+      }
+    }
+  ]
+}

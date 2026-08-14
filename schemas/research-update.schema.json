@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "campaign_id",
+    "life_id",
+    "update_kind",
+    "target_id",
+    "target_card_ref",
+    "route_commit_ref",
+    "attempt_ref",
+    "title",
+    "summary",
+    "body",
+    "modality",
+    "evidence_status",
+    "claim_ceiling",
+    "relations",
+    "artifact_refs",
+    "next_needs"
+  ],
+  "properties": {
+    "schema": {"const": "PMW_FRONTIER_RESEARCH_UPDATE_1"},
+    "campaign_id": {"type": "string", "minLength": 1, "maxLength": 160},
+    "life_id": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,128}$"},
+    "update_kind": {"enum": ["START_ATTEMPT", "CHECKPOINT", "PIVOT", "POST_NEED", "CANDIDATE_RESULT", "FINAL_HANDOFF"]},
+    "target_id": {"type": ["string", "null"], "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"},
+    "target_card_ref": {"type": ["string", "null"], "pattern": "^target-card/sha256/[0-9a-f]{64}$"},
+    "route_commit_ref": {"type": "string", "pattern": "^admission/sha256/[0-9a-f]{64}$"},
+    "attempt_ref": {"type": ["string", "null"], "pattern": "^admission/sha256/[0-9a-f]{64}$"},
+    "title": {"type": "string", "minLength": 1, "maxLength": 200},
+    "summary": {"type": "string", "minLength": 1, "maxLength": 4000},
+    "body": {"type": "string", "minLength": 1, "maxLength": 40000},
+    "modality": {"enum": ["NATURAL_MATHEMATICS", "LITERATURE_AUDIT", "COMPUTATION", "CERTIFICATE_SEARCH", "FORMALIZATION", "CRITIQUE", "SYNTHESIS", "MIXED"]},
+    "evidence_status": {"enum": ["CONJECTURAL", "ARGUED", "COMPUTATIONALLY_CHECKED_BY_AGENT", "FORMALLY_CHECKED_BY_AGENT"]},
+    "claim_ceiling": {"type": "string", "minLength": 1, "maxLength": 4000},
+    "relations": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ref", "kind", "note"],
+        "properties": {
+          "ref": {"type": "string", "pattern": "^admission/sha256/[0-9a-f]{64}$"},
+          "kind": {"enum": ["USES", "EXTENDS", "CHALLENGES", "DUPLICATES", "SYNTHESIZES", "BLOCKED_BY", "CONTINUES"]},
+          "note": {"type": "string", "minLength": 1, "maxLength": 2000}
+        }
+      }
+    },
+    "artifact_refs": {
+      "type": "array",
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": {"type": "string", "pattern": "^artifact/sha256/[0-9a-f]{64}$"}
+    },
+    "next_needs": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {"type": "string", "minLength": 1, "maxLength": 4000}
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"target_id": {"type": "null"}}, "required": ["target_id"]},
+      "then": {
+        "properties": {
+          "target_card_ref": {"type": "null"},
+          "update_kind": {"const": "FINAL_HANDOFF"},
+          "artifact_refs": {"maxItems": 0}
+        }
+      },
+      "else": {
+        "properties": {
+          "target_card_ref": {"type": "string"}
+        }
+      }
+    }
+  ]
+}

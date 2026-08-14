@@ -1,0 +1,24 @@
+{
+  "evaluator": {
+    "artifact_sha256": "f342da701e876b882ebf2a25599a63243f01921102a384e84f6bb4ef9f6d66be",
+    "command": "-m unittest tests.test_erdos64_verifier tests.test_erdos64_red_team",
+    "deterministic": true,
+    "kind": "EXACT_EXECUTABLE"
+  },
+  "issued_at": "2026-08-14T11:03:37.414885Z",
+  "issued_by": "campaign-host-local-preflight-v1; output-sha256=ddb21f95d94eaab038f63a2f0d77c223c1151aedbd479799222430ff068438da",
+  "red_team": {
+    "independent_reviewer": "codex-verifier-red-team-2026-08-14",
+    "known_limitations": [
+      "The exact checker accepts only explicit counterexamples on 4 to 64 vertices and may hit a deterministic search-step ceiling; that ceiling is an apparatus failure, never rejection.",
+      "A natural-language or Lean positive proof is valuable research but needs a separately designed trust boundary before formal closure."
+    ],
+    "status": "PASS",
+    "test_vector_sha256": "b3e964125c50c41d9f07d252c22c8f36395d2f61f4fa9e0543a751aabbf60985"
+  },
+  "schema": "PMW_FRONTIER_VERIFIER_READINESS_RECEIPT_1",
+  "source_commit": "f0bb28e5f1e2176fd9a42c356834eed1db9ccd0a",
+  "status": "PASS",
+  "target_card_sha256": "106f5e6d4ad516a7eee5e38e43244769dc5254ce10d357505c90c853dc53fbcd",
+  "target_id": "erdos-64"
+}

@@ -1,0 +1,24 @@
+{
+  "evaluator": {
+    "artifact_sha256": "bd000a80ceb4f9b056bd27a5998b5cb7bec3b3b22d920426bf78509edd04d419",
+    "command": "-m unittest tests.test_stretched_lr_verifier tests.test_stretched_lr_red_team",
+    "deterministic": true,
+    "kind": "EXACT_EXECUTABLE"
+  },
+  "issued_at": "2026-08-14T11:03:41.985069Z",
+  "issued_by": "campaign-host-local-preflight-v1; output-sha256=7012a39461b69f0ef18fa72a08e42df5d9eb8024b4750ab3d55b0905984f7818",
+  "red_team": {
+    "independent_reviewer": "codex-verifier-red-team-2026-08-14",
+    "known_limitations": [
+      "Negativity must be in the ordinary monomial t basis, not a Newton, binomial, h-star or sample-value basis.",
+      "Both independent exact implementations must reproduce all 29 values and the complete reduced rational polynomial; any resource ceiling is inconclusive."
+    ],
+    "status": "PASS",
+    "test_vector_sha256": "879a3dc99988b3784b8ec7a08bbbd76b89eeb85724472762c4d48088520cffbf"
+  },
+  "schema": "PMW_FRONTIER_VERIFIER_READINESS_RECEIPT_1",
+  "source_commit": "f0bb28e5f1e2176fd9a42c356834eed1db9ccd0a",
+  "status": "PASS",
+  "target_card_sha256": "1ab87748125aa10d24229cadc47c8d04a99add70aeb42465b8be8232b458aad8",
+  "target_id": "frontier-stretched-lr"
+}

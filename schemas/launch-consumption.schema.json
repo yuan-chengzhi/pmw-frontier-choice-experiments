@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "status", "campaign_id", "treatment", "mode", "campaign_git_head", "campaign_git_tree", "authorization_ref", "authorization_sha256", "life_ids", "maximum_host_phase_prompts_total", "maximum_provider_request_attempts_total", "provider_request_measurement_point", "provider_request_cap_enforcement", "maximum_input_token_count_requests_total", "maximum_input_token_count_responses_total", "input_token_count_exclusive_upper_bound", "maximum_accepted_input_token_count", "input_token_count_measurement_point", "input_token_count_cap_enforcement", "consumed_at"],
+  "properties": {
+    "schema": {"const": "PMW_FRONTIER_LAUNCH_CONSUMPTION_2"},
+    "status": {"const": "STARTED"},
+    "campaign_id": {"type": "string", "minLength": 1, "maxLength": 160},
+    "treatment": {"enum": ["C0", "M01"]},
+    "mode": {"enum": ["C0_ONE_LIFE_FIXED_TARGET_APPARATUS_CANARY", "M01_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH"]},
+    "campaign_git_head": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "campaign_git_tree": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "authorization_ref": {"type": "string", "pattern": "^launch-authorization/sha256/[0-9a-f]{64}$"},
+    "authorization_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "life_ids": {"type": "array", "minItems": 1, "maxItems": 4, "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,128}$"}},
+    "maximum_host_phase_prompts_total": {"enum": [2, 8]},
+    "maximum_provider_request_attempts_total": {"enum": [516, 2064]},
+    "provider_request_measurement_point": {"const": "AWAITED_PRE_HTTP_DISPATCH_AFTER_CONTEXT_GATE_BEFORE_CLIENT_REQUEST"},
+    "provider_request_cap_enforcement": {"const": "PRE_HTTP_HOOK_APPENDS_BUDGET_BLOCKED_ABORTS_AND_RETURNS_BLOCKED_PAYLOAD"},
+    "maximum_input_token_count_requests_total": {"enum": [516, 2064]},
+    "maximum_input_token_count_responses_total": {"enum": [516, 2064]},
+    "input_token_count_exclusive_upper_bound": {"const": 922000},
+    "maximum_accepted_input_token_count": {"const": 921999},
+    "input_token_count_measurement_point": {"const": "AWAITED_PROVIDER_INPUT_TOKEN_COUNT_BEFORE_GENERATION_PRE_HTTP_HOOK"},
+    "input_token_count_cap_enforcement": {"const": "COUNT_HOOK_APPENDS_BUDGET_BLOCKED_ABORTS_AND_RETURNS_BLOCKED_PAYLOAD"},
+    "consumed_at": {"type": "string", "format": "date-time"}
+  }
+}

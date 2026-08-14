@@ -1,0 +1,241 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yuan-chengzhi/pmw-live-pi-frontier-choice-2026-08-14/schemas/active-targets.schema.json",
+  "title": "Neutral agent-visible projection of the AMF active portfolio",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "campaign_id",
+    "source",
+    "selection_stage",
+    "projection_policy",
+    "ordering",
+    "excluded_fields",
+    "active_target_count",
+    "targets"
+  ],
+  "properties": {
+    "schema": {"const": "PMW_NEUTRAL_ACTIVE_TARGET_PROJECTION_1"},
+    "campaign_id": {"type": "string", "minLength": 1, "maxLength": 160},
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "git_commit", "path", "sha256"],
+      "properties": {
+        "repository": {"const": "agent-math-frontier"},
+        "git_commit": {"$ref": "#/$defs/commit"},
+        "path": {"const": "data/active-portfolio.json"},
+        "sha256": {"$ref": "#/$defs/sha256"}
+      }
+    },
+    "selection_stage": {"const": "active"},
+    "projection_policy": {"const": "ACTIVE_ONLY_AGENT_NEUTRAL_V1"},
+    "ordering": {"const": "TARGET_ID_ASCENDING"},
+    "excluded_fields": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "prefixItems": [
+        {"const": "fit"},
+        {"const": "recommendation"},
+        {"const": "selection_note_zh"}
+      ],
+      "items": false
+    },
+    "active_target_count": {"type": "integer", "minimum": 1},
+    "targets": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/target"}
+    }
+  },
+  "$defs": {
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "problemId": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"},
+    "boundedText": {"type": "string", "minLength": 1, "maxLength": 4000},
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target_id",
+        "target_card_ref",
+        "target_card_sha256",
+        "canonical_statement",
+        "source_revision",
+        "baseline",
+        "success_condition",
+        "partial_success_conditions",
+        "verification_contract",
+        "candidate_contract",
+        "budget_contract",
+        "stop_conditions",
+        "risks"
+      ],
+      "properties": {
+        "target_id": {"$ref": "#/$defs/problemId"},
+        "target_card_ref": {"type": "string", "pattern": "^target-card/sha256/[0-9a-f]{64}$"},
+        "target_card_sha256": {"$ref": "#/$defs/sha256"},
+        "canonical_statement": {"type": "string", "minLength": 1, "maxLength": 20000},
+        "source_revision": {"type": "string", "minLength": 1, "maxLength": 2000},
+        "baseline": {"$ref": "#/$defs/agentBrief"},
+        "success_condition": {"type": "string", "minLength": 1, "maxLength": 8000},
+        "partial_success_conditions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/boundedText"}
+        },
+        "verification_contract": {"$ref": "#/$defs/verificationContract"},
+        "candidate_contract": {"$ref": "#/$defs/candidateContract"},
+        "budget_contract": {"$ref": "#/$defs/budgetContract"},
+        "stop_conditions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/boundedText"}
+        },
+        "risks": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/boundedText"}
+        }
+      }
+    },
+    "agentBrief": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "problem_id",
+        "as_of",
+        "status_statement",
+        "baseline_facts",
+        "known_route_baselines",
+        "verification_caveats",
+        "provenance_caveats"
+      ],
+      "properties": {
+        "schema": {"const": "AMF_AGENT_BASELINE_BRIEF_1"},
+        "problem_id": {"$ref": "#/$defs/problemId"},
+        "as_of": {"type": "string", "format": "date"},
+        "status_statement": {"$ref": "#/$defs/boundedText"},
+        "baseline_facts": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/boundedText"}
+        },
+        "known_route_baselines": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "scope", "result", "source", "research_consequence"],
+            "properties": {
+              "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"},
+              "scope": {"type": "string", "minLength": 1, "maxLength": 2000},
+              "result": {"$ref": "#/$defs/boundedText"},
+              "source": {"type": "string", "format": "uri", "pattern": "^https://"},
+              "research_consequence": {"$ref": "#/$defs/boundedText"}
+            }
+          }
+        },
+        "verification_caveats": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/boundedText"}
+        },
+        "provenance_caveats": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/boundedText"}
+        }
+      }
+    },
+    "verificationContract": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "verifier_id", "manifest_path", "manifest_sha256"],
+      "properties": {
+        "kind": {"const": "EXACT_EXECUTABLE"},
+        "verifier_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,110}\\.v[1-9][0-9]{0,15}$"},
+        "manifest_path": {"type": "string", "pattern": "^verifiers/[a-z0-9][a-z0-9._-]{0,110}\\.v[1-9][0-9]{0,15}/manifest\\.json$"},
+        "manifest_sha256": {"$ref": "#/$defs/sha256"}
+      }
+    },
+    "candidateContract": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["media_type", "source_path", "source_sha256", "source_bytes", "schema"],
+      "properties": {
+        "media_type": {"const": "application/schema+json"},
+        "source_path": {"type": "string", "pattern": "^targets/[a-z0-9][a-z0-9-]{0,127}/candidate\\.schema\\.json$"},
+        "source_sha256": {"$ref": "#/$defs/sha256"},
+        "source_bytes": {"type": "integer", "minimum": 1, "maximum": 16777216},
+        "schema": {
+          "type": "object",
+          "required": ["$schema", "type"],
+          "properties": {
+            "$schema": {"const": "https://json-schema.org/draft/2020-12/schema"},
+            "type": {"const": "object"}
+          }
+        }
+      }
+    },
+    "budgetContract": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["limits", "maximum_artifact_bytes", "retain_failures", "stop_conditions"],
+      "properties": {
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["context_tokens", "host_context_steers", "host_phase_prompts", "input_tokens_per_provider_request", "output_tokens_per_provider_request", "provider_request_attempts", "tool_calls", "verifier_calls", "wall_ms"],
+          "properties": {
+            "context_tokens": {"const": 1050000},
+            "host_context_steers": {"const": 2},
+            "host_phase_prompts": {"const": 2},
+            "input_tokens_per_provider_request": {"const": 922000},
+            "output_tokens_per_provider_request": {"const": 128000},
+            "provider_request_attempts": {"const": 516},
+            "tool_calls": {"const": 512},
+            "verifier_calls": {"const": 8},
+            "wall_ms": {"const": 15600000}
+          }
+        },
+        "maximum_artifact_bytes": {"const": 67108864},
+        "retain_failures": {"const": true},
+        "stop_conditions": {
+          "type": "array",
+          "minItems": 10,
+          "maxItems": 10,
+          "prefixItems": [
+            {"const": "Each life uses exactly one persistent Pi RPC session with at most two host-issued phase prompts: S0 then S1; these prompts are not a count of provider requests."},
+            {"const": "Actual provider-request attempts include tool-result and host-steering continuations, are counted separately, and stop at 516 per life."},
+            {"const": "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled."},
+            {"const": "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first."},
+            {"const": "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first."},
+            {"const": "The host aborts before another provider request whenever trusted context plus a conservative pending-result bound cannot prove that input remains at most 922,000 tokens; the configured context window is 1,050,000 tokens."},
+            {"const": "Each provider request may request at most 128,000 output tokens, and the complete life may invoke its target verifier at most 8 times."},
+            {"const": "No automatic retry, replacement life, context compaction, or host-authored summary is permitted."},
+            {"const": "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection."},
+            {"const": "No receipt or target bundle grants model-launch or provider-billing authority."}
+          ],
+          "items": false
+        }
+      }
+    }
+  }
+}

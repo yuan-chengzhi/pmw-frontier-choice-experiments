@@ -1,0 +1,2170 @@
+"""Fail-closed, zero-model assembly of the frontier-choice runtime.
+
+This module prepares host authorities and constructs dormant Pi sessions.  It
+does not authorize a campaign, start a Pi process, submit a prompt, or perform
+network I/O.  A caller that later charges a model is a separate, reviewed
+treatment boundary and must recheck the returned assembly first.
+"""
+
+from __future__ import annotations
+
+import base64
+from dataclasses import dataclass, field
+from datetime import datetime
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import stat
+import subprocess
+import threading
+from types import MappingProxyType
+from typing import Callable, Mapping, Sequence
+
+from host.artifacts import ArtifactStore
+from host.compute_kit import ComputeKit, ComputeKitError, load_compute_kit
+from host.context_canary import APPARATUS_PATHS, PASS_ATTEMPT_FIELDS
+from host.context_status import ContextThresholds, load_thresholds
+from host.long_jobs import LongJobLimits, LongJobManager
+from host.pi_session import (
+    EXPECTED_RUNTIME_POLICY_SETTINGS,
+    FilePin,
+    PersistentPiSession,
+    PiSessionConfig,
+    sha256_file,
+    sha256_tree,
+    tool_allowlist_sha256,
+)
+from host.portfolio_world import (
+    PMW_COMMIT as IMPLEMENTATION_PMW_COMMIT,
+    PMW_ROOT as IMPLEMENTATION_PMW_ROOT,
+    PortfolioWorld,
+)
+from host.safe_web import SafeWeb
+from host.sandboxing import research_environment, write_profile
+from host.search_provider import PinnedSearchProvider
+from host.tool_authority import (
+    REMOTE_ACTIONS,
+    FrontierToolAuthority,
+    LifeToolGate,
+)
+from host.tool_broker import FrontierToolBroker, ToolEndpoint
+from host.verifier_runner import (
+    HOST_MAXIMUM_VERIFIER_OUTPUT_BYTES,
+    TargetVerifierBinding,
+    VerifierRunner,
+)
+from host.workspaces import prepare_workspaces
+from host.workspace_quota import WorkspaceQuotaLimits, WorkspaceQuotaManager
+
+
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
+LIFE_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+TARGET_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,127}$")
+SEMANTIC_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,127}$")
+VERIFIER_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,110}\.v[1-9][0-9]{0,15}$")
+CHANNEL_RE = re.compile(r"^channel/pmw-frontier/[A-Za-z0-9._-]{1,128}$")
+
+REQUIRED_SOURCE_NAMES = (
+    "agent_math_frontier",
+    "frankl_runtime_reference",
+    "pi_lean_tools",
+    "pmw",
+    "world_kernel",
+)
+
+EXPECTED_REMOTE_ACTIONS = frozenset({
+    "commit_route",
+    "long_job_cancel",
+    "long_job_start",
+    "long_job_status",
+    "pivot",
+    "pmw_get",
+    "pmw_graph_ancestors",
+    "pmw_graph_children",
+    "pmw_graph_descendants",
+    "pmw_list",
+    "pmw_propose",
+    "pmw_query_relations",
+    "pmw_search",
+    "pmw_updates_since",
+    "portfolio_list",
+    "publish_update",
+    "read_released_ballots",
+    "seal_selection",
+    "submit_artifact",
+    "target_get",
+    "verifier_feedback",
+    "web_download",
+    "web_fetch",
+    "web_search",
+})
+LEAN_TOOL_NAMES = frozenset({
+    "lean_scout_check_names",
+    "lean_scout_check_snippet",
+    "lean_scout_decl_search",
+    "lean_scout_error_explain",
+    "lean_scout_loogle",
+    "lean_scout_premise_search",
+    "lean_scout_try_tactics",
+})
+EXPECTED_TOOL_NAMES = tuple(sorted(
+    EXPECTED_REMOTE_ACTIONS | LEAN_TOOL_NAMES | {"bash", "context_status"}
+))
+EXPECTED_EXTENSION_COMMANDS = tuple(sorted({
+    "context-status-probe",
+    "frontier-extension-probe",
+    "lean-tools-probe",
+}))
+
+DIRECT_CONTEXT_CAPABILITY = "DIRECT_OPENAI_1M_SERVER_ATTESTED"
+DIRECT_PROVIDER = "openai"
+DIRECT_API = "openai-responses"
+DIRECT_BASE_URL = "https://api.openai.com/v1"
+DIRECT_MODEL = "gpt-5.6-sol"
+DIRECT_THINKING = "max"
+DIRECT_CONTEXT_WINDOW_TOKENS = 1_050_000
+DIRECT_MAXIMUM_OUTPUT_TOKENS = 128_000
+REQUIRED_SANDBOX_EXEC = Path("/usr/bin/sandbox-exec")
+
+PROJECTION_FIELDS = {
+    "schema",
+    "campaign_id",
+    "source",
+    "selection_stage",
+    "projection_policy",
+    "ordering",
+    "excluded_fields",
+    "active_target_count",
+    "targets",
+}
+TARGET_FIELDS = {
+    "target_id",
+    "target_card_ref",
+    "target_card_sha256",
+    "canonical_statement",
+    "source_revision",
+    "baseline",
+    "success_condition",
+    "partial_success_conditions",
+    "verification_contract",
+    "candidate_contract",
+    "budget_contract",
+    "stop_conditions",
+    "risks",
+}
+VERIFICATION_CONTRACT_FIELDS = {
+    "kind", "verifier_id", "manifest_path", "manifest_sha256",
+}
+CANDIDATE_CONTRACT_FIELDS = {
+    "media_type", "source_path", "source_sha256", "source_bytes", "schema",
+}
+SOURCE_TARGET_CARD_FIELDS = {
+    "schema", "problem_id", "problem_card_sha256", "canonical_statement",
+    "source_revision", "claim_scope", "success_criterion",
+    "partial_progress_criterion", "stop_conditions", "candidate_schema",
+    "verifier_id",
+}
+BASELINE_FIELDS = {
+    "schema", "problem_id", "as_of", "status_statement", "baseline_facts",
+    "known_route_baselines", "verification_caveats", "provenance_caveats",
+}
+BASELINE_ROUTE_FIELDS = {
+    "id", "scope", "result", "source", "research_consequence",
+}
+BUDGET_FIELDS = {
+    "limits", "maximum_artifact_bytes", "retain_failures", "stop_conditions",
+}
+FROZEN_BUDGET_LIMITS = {
+    "context_tokens": 1_050_000,
+    "host_context_steers": 2,
+    "host_phase_prompts": 2,
+    "input_tokens_per_provider_request": 922_000,
+    "output_tokens_per_provider_request": 128_000,
+    "provider_request_attempts": 516,
+    "tool_calls": 512,
+    "verifier_calls": 8,
+    "wall_ms": 15_600_000,
+}
+INPUT_TOKEN_COUNT_REQUEST_CAP = 516
+INPUT_TOKEN_COUNT_EXCLUSIVE_UPPER_BOUND = 922_000
+FROZEN_BUDGET_STOP_CONDITIONS = (
+    "Each life uses exactly one persistent Pi RPC session with at most two host-issued phase prompts: S0 then S1; these prompts are not a count of provider requests.",
+    "Actual provider-request attempts include tool-result and host-steering continuations, are counted separately, and stop at 516 per life.",
+    "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
+    "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
+    "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
+    "The host aborts before another provider request whenever trusted context plus a conservative pending-result bound cannot prove that input remains at most 922,000 tokens; the configured context window is 1,050,000 tokens.",
+    "Each provider request may request at most 128,000 output tokens, and the complete life may invoke its target verifier at most 8 times.",
+    "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
+    "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
+    "No receipt or target bundle grants model-launch or provider-billing authority.",
+)
+FORBIDDEN_PROJECTION_FIELDS = frozenset({
+    "fit", "recommendation", "selection_note_zh",
+})
+CONTEXT_RECEIPT_FIELDS = {
+    "schema", "status", "generated_at", "provider", "model", "api",
+    "base_url", "generation_transport", "measurement_authority",
+    "provider_evidence_sha256", "credential_file_sha256",
+    "billing_consent_sha256", "apparatus_sha256", "tls_ca_bundle_path",
+    "tls_ca_bundle_sha256", "context_window_tokens",
+    "runtime_maximum_output_tokens", "probe_maximum_output_tokens",
+    "probe_reasoning_effort", "observed_input_tokens",
+    "generation_reported_input_tokens", "generation_input_sha256",
+    "input_token_count_matches_generation", "sentinel_count",
+    "all_sentinels_exact", "sentinels", "input_token_count_request_count",
+    "model_call_count", "retry_count", "tool_call_count",
+    "cache_read_tokens", "cache_write_measurement", "automatic_compaction",
+    "session_reuse", "campaign_state_unchanged", "campaign_git_head",
+    "campaign_git_tree", "manifest_sha256",
+}
+if (
+    len(EXPECTED_REMOTE_ACTIONS) != 24
+    or len(LEAN_TOOL_NAMES) != 7
+    or len(EXPECTED_TOOL_NAMES) != 33
+    or len(EXPECTED_EXTENSION_COMMANDS) != 3
+):
+    raise RuntimeError("frozen frontier tool surface is internally inconsistent")
+
+
+class RuntimeSetupError(RuntimeError):
+    """A stable fail-closed assembly error."""
+
+    def __init__(self, code: str, detail: str = "") -> None:
+        self.code = code
+        self.detail = detail
+        super().__init__(f"{code}: {detail}" if detail else code)
+
+
+@dataclass(frozen=True)
+class GitSourcePin:
+    root: Path
+    commit: str
+
+    def __post_init__(self) -> None:
+        if not self.root.is_absolute() or COMMIT_RE.fullmatch(self.commit) is None:
+            raise ValueError("Git source pin is malformed")
+
+
+@dataclass(frozen=True)
+class PiRuntimeInputs:
+    node: FilePin
+    pi_installation_root: Path
+    pi_installation_tree_sha256: str
+    settings: FilePin
+    models: tuple[FilePin, ...]
+    credential: FilePin
+    pi_config_dir: Path
+    sandbox_exec: FilePin
+    loogle_bin: FilePin
+    lean_package_source: Path
+    mathlib_commit: str
+    provider: str = DIRECT_PROVIDER
+    api: str = DIRECT_API
+    base_url: str = DIRECT_BASE_URL
+    model: str = DIRECT_MODEL
+    thinking: str = DIRECT_THINKING
+    context_window_tokens: int = DIRECT_CONTEXT_WINDOW_TOKENS
+    maximum_output_tokens: int = DIRECT_MAXIMUM_OUTPUT_TOKENS
+
+
+@dataclass(frozen=True)
+class RuntimeLimits:
+    maximum_artifact_bytes: int = 67_108_864
+    maximum_retained_artifact_bytes_per_life: int = 67_108_864
+    maximum_verifier_calls_per_life: int = 8
+    maximum_verifier_output_bytes_per_call: int = (
+        HOST_MAXIMUM_VERIFIER_OUTPUT_BYTES
+    )
+    maximum_broker_calls_per_life: int = 512
+    long_jobs: LongJobLimits = field(default_factory=LongJobLimits)
+    workspace_quota: WorkspaceQuotaLimits = field(
+        default_factory=WorkspaceQuotaLimits
+    )
+    web_fetch_maximum_bytes: int = 4_194_304
+    web_download_maximum_bytes: int = 67_108_864
+    web_text_maximum_bytes: int = 120_000
+    web_timeout_seconds: int = 30
+    web_maximum_redirects: int = 5
+    search_timeout_seconds: int = 30
+    bash_timeout_default_ms: int = 120_000
+    bash_timeout_max_ms: int = 900_000
+    bash_output_cap: int = 1_048_576
+    s0_phase_timeout_seconds: float = 1_200
+    s1_phase_timeout_seconds: float = 14_400
+    life_wall_timeout_seconds: float = 15_600
+    response_timeout_seconds: float = 30
+    shutdown_grace_seconds: float = 10
+    tool_call_cap: int = 512
+    s0_tool_call_cap: int = 24
+    s1_tool_call_cap: int = 512
+
+
+@dataclass(frozen=True)
+class RuntimeSetupSpec:
+    campaign: GitSourcePin
+    run_root: Path
+    life_ids: tuple[str, ...]
+    runtime: PiRuntimeInputs
+    context_safety_manifest: FilePin
+    eligible_target_ids: tuple[str, ...] | None = None
+    search_provider: str = "auto"
+    barrier_id: str = "s0-barrier/wave-1"
+    limits: RuntimeLimits = field(default_factory=RuntimeLimits)
+    fatal_sink: Callable[[dict[str, object]], None] | None = field(
+        default=None, repr=False, compare=False
+    )
+
+
+@dataclass
+class RuntimeAssembly:
+    """Lifecycle owner for an assembled but unstarted zero-model runtime."""
+
+    run_root: Path
+    campaign_id: str
+    projection_sha256: str
+    eligible_target_ids: tuple[str, ...]
+    campaign_pin: GitSourcePin
+    context_safety_manifest: FilePin
+    runtime_inputs: PiRuntimeInputs
+    source_pins: Mapping[str, GitSourcePin]
+    compute_kit: ComputeKit
+    world: PortfolioWorld
+    workspaces: Mapping[str, Path]
+    workspace_receipt: Mapping[str, object]
+    workspace_quota: WorkspaceQuotaManager
+    workspace_quota_initial_audits: Mapping[str, Mapping[str, object]]
+    sandbox_profiles: Mapping[str, Path]
+    artifacts: ArtifactStore
+    search: PinnedSearchProvider
+    safe_web: SafeWeb
+    long_jobs: LongJobManager
+    verifiers: VerifierRunner
+    phase_gate: LifeToolGate
+    authority: FrontierToolAuthority
+    broker: FrontierToolBroker
+    configs: Mapping[str, PiSessionConfig]
+    sessions: Mapping[str, PersistentPiSession]
+    live_launch_authorized: bool = field(default=False, init=False)
+    model_calls: int = field(default=0, init=False)
+    network_calls: int = field(default=0, init=False)
+    _fd_cleanups: tuple[Callable[[], None], ...] = field(
+        default=(), repr=False
+    )
+    _closed: bool = field(default=False, init=False, repr=False)
+    resource_settlement: Mapping[str, object] | None = field(
+        default=None, init=False
+    )
+
+    def assert_zero_model_identity(self) -> None:
+        """Recheck source and Pi pins without authorizing or starting a life."""
+
+        _audit_git_pin(self.campaign_pin, label="campaign")
+        for name, pin in self.source_pins.items():
+            _audit_git_pin(pin, label=name)
+        _verify_file_pin(
+            self.context_safety_manifest, label="context safety manifest"
+        )
+        try:
+            self.compute_kit.assert_identity(run_smoke=False)
+        except ComputeKitError as exc:
+            raise RuntimeSetupError("COMPUTE_KIT_IDENTITY_DRIFT", str(exc)) from exc
+        for label, pin in (
+            ("node", self.runtime_inputs.node),
+            ("sandbox-exec", self.runtime_inputs.sandbox_exec),
+            ("loogle", self.runtime_inputs.loogle_bin),
+        ):
+            _verify_file_pin(pin, label=label)
+        _audit_git_pin(
+            GitSourcePin(
+                self.runtime_inputs.lean_package_source / "mathlib",
+                self.runtime_inputs.mathlib_commit,
+            ),
+            label="workspace mathlib",
+        )
+        for config in self.configs.values():
+            config.assert_runtime_identity()
+            config.assert_launch_inputs()
+        try:
+            self.workspace_quota.audit_all(trigger="RUNTIME_IDENTITY_RECHECK")
+        except Exception as exc:
+            raise RuntimeSetupError("WORKSPACE_QUOTA_FAILED", str(exc)) from exc
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        failures: list[str] = []
+        for cleanup in self._fd_cleanups:
+            try:
+                cleanup()
+            except BaseException as exc:  # best-effort release of all authorities
+                failures.append(f"token-fd:{type(exc).__name__}")
+        try:
+            self.broker.stop()
+        except BaseException as exc:
+            failures.append(f"broker:{type(exc).__name__}")
+        summaries: dict[str, object] = {}
+        try:
+            summaries["long_job_retention"] = self.long_jobs.shutdown()
+        except BaseException as exc:
+            failures.append(f"long-jobs:{type(exc).__name__}")
+            try:
+                summaries["long_job_retention"] = self.long_jobs.summary()
+            except BaseException:
+                pass
+        try:
+            summaries["artifact_retention"] = self.artifacts.summary()
+        except BaseException as exc:
+            failures.append(f"artifacts:{type(exc).__name__}")
+        try:
+            summaries["verifier_retention"] = self.verifiers.summary(
+                life_ids=tuple(sorted(self.sessions))
+            )
+        except BaseException as exc:
+            failures.append(f"verifiers:{type(exc).__name__}")
+        try:
+            summaries["workspace_quota"] = self.workspace_quota.close()
+        except BaseException as exc:
+            failures.append(f"workspace-quota:{type(exc).__name__}")
+
+        expected_lives = set(self.sessions)
+        for label in (
+            "long_job_retention",
+            "artifact_retention",
+            "verifier_retention",
+        ):
+            row = summaries.get(label)
+            life_results = row.get("life_results") if type(row) is dict else None
+            if (
+                type(life_results) is not dict
+                or set(life_results) != expected_lives
+                or any(
+                    type(result) is not dict or result.get("within_limit") is not True
+                    for result in life_results.values()
+                )
+            ):
+                failures.append(f"{label}:FAILED_CLOSED")
+        artifact = summaries.get("artifact_retention")
+        artifact_integrity = (
+            artifact.get("integrity_audit") if type(artifact) is dict else None
+        )
+        if (
+            type(artifact) is not dict
+            or artifact.get("status") != "PASS"
+            or type(artifact_integrity) is not dict
+            or artifact_integrity.get("status") != "PASS"
+            or artifact_integrity.get("failure_codes") != []
+            or artifact_integrity.get("failed_life_ids") != []
+        ):
+            failures.append("artifact_retention:INTEGRITY_FAILED_CLOSED")
+        jobs = summaries.get("long_job_retention")
+        job_lives = jobs.get("life_results") if type(jobs) is dict else None
+        if type(job_lives) is not dict or any(
+            type(result) is not dict
+            or result.get("cleanup_status") != "PASS"
+            or result.get("cleanup_failure_job_ids") != []
+            or result.get("evidence_integrity_status") != "PASS"
+            or result.get("evidence_integrity_failure_job_ids") != []
+            for result in job_lives.values()
+        ):
+            failures.append("long_job_retention:INTEGRITY_FAILED_CLOSED")
+        verifiers = summaries.get("verifier_retention")
+        verifier_lives = (
+            verifiers.get("life_results") if type(verifiers) is dict else None
+        )
+        if type(verifier_lives) is not dict or any(
+            type(result) is not dict
+            or result.get("apparatus_status") != "PASS"
+            or result.get("apparatus_failure_codes") != []
+            or result.get("evidence_integrity_status") != "PASS"
+            or result.get("evidence_integrity_failure_codes") != []
+            for result in verifier_lives.values()
+        ):
+            failures.append("verifier_retention:INTEGRITY_FAILED_CLOSED")
+        workspace = summaries.get("workspace_quota")
+        workspace_lives = (
+            workspace.get("life_results") if type(workspace) is dict else None
+        )
+        if (
+            type(workspace) is not dict
+            or workspace.get("limits") != self.workspace_quota.limits.record()
+            or type(workspace.get("settlement_sha256")) is not str
+            or type(workspace_lives) is not dict
+            or set(workspace_lives) != expected_lives
+            or any(
+                type(result) is not dict
+                or result.get("status") != "PASS"
+                or result.get("first_failure") is not None
+                or type(result.get("audit_chain_verification")) is not dict
+                or result["audit_chain_verification"].get("status") != "PASS"
+                or type(result.get("settlement_sha256")) is not str
+                for result in workspace_lives.values()
+            )
+        ):
+            failures.append("workspace-quota:FAILED_CLOSED")
+        self.resource_settlement = MappingProxyType({
+            "schema": "PMW_FRONTIER_RETAINED_EVIDENCE_SETTLEMENT_1",
+            "status": "FAILED_CLOSED" if failures else "PASS",
+            "failure_codes": sorted(set(failures)),
+            **summaries,
+        })
+        if failures:
+            raise RuntimeSetupError("RUNTIME_CLEANUP_FAILED", ",".join(failures))
+
+    def __enter__(self) -> "RuntimeAssembly":
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
+
+def _canonical(value: object) -> bytes:
+    try:
+        return json.dumps(
+            value,
+            ensure_ascii=False,
+            allow_nan=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
+    except (TypeError, ValueError, UnicodeError) as exc:
+        raise RuntimeSetupError("INVALID_CONTROL_DATA") from exc
+
+
+def _sha256(value: bytes) -> str:
+    return hashlib.sha256(value).hexdigest()
+
+
+def _strict_json(raw: bytes, *, label: str) -> dict[str, object]:
+    def pairs(items: list[tuple[str, object]]) -> dict[str, object]:
+        result: dict[str, object] = {}
+        for key, value in items:
+            if key in result:
+                raise ValueError("duplicate key")
+            result[key] = value
+        return result
+
+    try:
+        value = json.loads(
+            raw.decode("utf-8", errors="strict"),
+            object_pairs_hook=pairs,
+            parse_float=lambda _value: (_ for _ in ()).throw(ValueError("float")),
+            parse_constant=lambda _value: (_ for _ in ()).throw(ValueError("constant")),
+        )
+    except (UnicodeError, json.JSONDecodeError, ValueError, RecursionError) as exc:
+        raise RuntimeSetupError("INVALID_CONTROL_JSON", label) from exc
+    if type(value) is not dict:
+        raise RuntimeSetupError("INVALID_CONTROL_JSON", label)
+    _canonical(value)
+    return value
+
+
+def _read_regular(path: Path, *, label: str, maximum: int = 16_777_216) -> bytes:
+    try:
+        metadata = path.lstat()
+    except OSError as exc:
+        raise RuntimeSetupError("CONTROL_FILE_UNAVAILABLE", label) from exc
+    if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISREG(metadata.st_mode):
+        raise RuntimeSetupError("CONTROL_FILE_UNSAFE", label)
+    if metadata.st_size <= 0 or metadata.st_size > maximum:
+        raise RuntimeSetupError("CONTROL_FILE_SIZE_INVALID", label)
+    try:
+        descriptor = os.open(
+            path,
+            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0),
+        )
+        with os.fdopen(descriptor, "rb", closefd=True) as stream:
+            raw = stream.read(maximum + 1)
+    except OSError as exc:
+        raise RuntimeSetupError("CONTROL_FILE_UNAVAILABLE", label) from exc
+    if len(raw) != metadata.st_size or len(raw) > maximum:
+        raise RuntimeSetupError("CONTROL_FILE_CHANGED", label)
+    return raw
+
+
+def _safe_relative(value: object, *, label: str) -> str:
+    if type(value) is not str or not value or "\x00" in value or "\\" in value:
+        raise RuntimeSetupError("INVALID_RELATIVE_PATH", label)
+    selected = PurePosixPath(value)
+    if selected.is_absolute() or any(part in {"", ".", ".."} for part in selected.parts):
+        raise RuntimeSetupError("INVALID_RELATIVE_PATH", label)
+    return selected.as_posix()
+
+
+def _git(
+    root: Path, *arguments: str, binary: bool = False, label: str = "source"
+) -> str | bytes:
+    try:
+        completed = subprocess.run(
+            ["/usr/bin/git", "-C", str(root), *arguments],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+            timeout=30,
+            env={"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"},
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeSetupError("SOURCE_PIN_UNAVAILABLE", label) from exc
+    if completed.returncode != 0:
+        raise RuntimeSetupError("SOURCE_PIN_UNAVAILABLE", label)
+    if binary:
+        return completed.stdout
+    try:
+        return completed.stdout.decode("utf-8", errors="strict").strip()
+    except UnicodeError as exc:
+        raise RuntimeSetupError("SOURCE_PIN_UNAVAILABLE", label) from exc
+
+
+def _audit_git_pin(pin: GitSourcePin, *, label: str = "source") -> str:
+    root = pin.root
+    try:
+        metadata = root.lstat()
+    except OSError as exc:
+        raise RuntimeSetupError("SOURCE_PIN_UNAVAILABLE", label) from exc
+    if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISDIR(metadata.st_mode):
+        raise RuntimeSetupError("SOURCE_PIN_UNSAFE", label)
+    top_level = _git(root, "rev-parse", "--show-toplevel", label=label)
+    assert type(top_level) is str
+    try:
+        observed_top_level = Path(top_level).resolve(strict=True)
+        expected_top_level = root.resolve(strict=True)
+    except OSError as exc:
+        raise RuntimeSetupError("SOURCE_PIN_UNAVAILABLE", label) from exc
+    if observed_top_level != expected_top_level:
+        raise RuntimeSetupError("SOURCE_PIN_ROOT_MISMATCH", label)
+    if _git(root, "rev-parse", "HEAD", label=label) != pin.commit:
+        raise RuntimeSetupError("SOURCE_PIN_NOT_CHECKED_OUT", label)
+    if _git(root, "rev-parse", f"{pin.commit}^{{commit}}", label=label) != pin.commit:
+        raise RuntimeSetupError("SOURCE_PIN_NOT_CHECKED_OUT", label)
+    status = _git(
+        root,
+        "status",
+        "--porcelain=v1",
+        "--untracked-files=all",
+        "--ignore-submodules=none",
+        label=label,
+    )
+    if status:
+        raise RuntimeSetupError("SOURCE_PIN_DIRTY", label)
+    tree = _git(root, "rev-parse", f"{pin.commit}^{{tree}}", label=label)
+    assert type(tree) is str
+    if COMMIT_RE.fullmatch(tree) is None:
+        raise RuntimeSetupError("SOURCE_PIN_UNAVAILABLE", label)
+    return tree
+
+
+def _committed_file(pin: GitSourcePin, relative: str, *, label: str) -> bytes:
+    relative = _safe_relative(relative, label=label)
+    committed = _git(
+        pin.root,
+        "show",
+        f"{pin.commit}:{relative}",
+        binary=True,
+        label=label,
+    )
+    assert type(committed) is bytes
+    local = _read_regular(pin.root.joinpath(*PurePosixPath(relative).parts), label=label)
+    if local != committed:
+        raise RuntimeSetupError("SOURCE_FILE_DRIFT", label)
+    return committed
+
+
+def _contains_forbidden_projection_field(value: object) -> bool:
+    if type(value) is dict:
+        if FORBIDDEN_PROJECTION_FIELDS & set(value):
+            return True
+        return any(_contains_forbidden_projection_field(item) for item in value.values())
+    if type(value) is list:
+        return any(_contains_forbidden_projection_field(item) for item in value)
+    return False
+
+
+def _text(value: object, *, label: str, maximum: int) -> str:
+    if type(value) is not str or not value or "\x00" in value:
+        raise RuntimeSetupError("PROJECTION_INVALID", label)
+    try:
+        size = len(value.encode("utf-8", errors="strict"))
+    except UnicodeError as exc:
+        raise RuntimeSetupError("PROJECTION_INVALID", label) from exc
+    if size > maximum:
+        raise RuntimeSetupError("PROJECTION_INVALID", label)
+    return value
+
+
+def _text_list(
+    value: object, *, label: str, maximum_items: int, maximum_bytes: int
+) -> list[str]:
+    if type(value) is not list or not 1 <= len(value) <= maximum_items:
+        raise RuntimeSetupError("PROJECTION_INVALID", label)
+    rows = [_text(item, label=label, maximum=maximum_bytes) for item in value]
+    if len(rows) != len(set(rows)):
+        raise RuntimeSetupError("PROJECTION_INVALID", label)
+    return rows
+
+
+def _validate_baseline(value: object, *, target_id: str) -> None:
+    if type(value) is not dict or set(value) != BASELINE_FIELDS:
+        raise RuntimeSetupError("PROJECTION_INVALID", f"{target_id}: baseline")
+    if value.get("schema") != "AMF_AGENT_BASELINE_BRIEF_1" or value.get("problem_id") != target_id:
+        raise RuntimeSetupError("PROJECTION_INVALID", f"{target_id}: baseline identity")
+    as_of = _text(value.get("as_of"), label=target_id, maximum=10)
+    try:
+        datetime.strptime(as_of, "%Y-%m-%d")
+    except ValueError as exc:
+        raise RuntimeSetupError("PROJECTION_INVALID", f"{target_id}: baseline date") from exc
+    _text(value.get("status_statement"), label=target_id, maximum=4_000)
+    _text_list(value.get("baseline_facts"), label=target_id, maximum_items=16, maximum_bytes=4_000)
+    _text_list(value.get("verification_caveats"), label=target_id, maximum_items=16, maximum_bytes=4_000)
+    _text_list(value.get("provenance_caveats"), label=target_id, maximum_items=16, maximum_bytes=4_000)
+    routes = value.get("known_route_baselines")
+    if type(routes) is not list or len(routes) > 32:
+        raise RuntimeSetupError("PROJECTION_INVALID", f"{target_id}: baseline routes")
+    route_ids: list[str] = []
+    for route in routes:
+        if type(route) is not dict or set(route) != BASELINE_ROUTE_FIELDS:
+            raise RuntimeSetupError("PROJECTION_INVALID", f"{target_id}: baseline route")
+        route_id = _text(route.get("id"), label=target_id, maximum=128)
+        if SEMANTIC_ID_RE.fullmatch(route_id) is None:
+            raise RuntimeSetupError("PROJECTION_INVALID", f"{target_id}: baseline route id")
+        route_ids.append(route_id)
+        for field, maximum in (
+            ("scope", 2_000), ("result", 4_000),
+            ("research_consequence", 4_000),
+        ):
+            _text(route.get(field), label=target_id, maximum=maximum)
+        source = _text(route.get("source"), label=target_id, maximum=2_048)
+        if not source.startswith("https://"):
+            raise RuntimeSetupError("PROJECTION_INVALID", f"{target_id}: baseline source")
+    if len(route_ids) != len(set(route_ids)):
+        raise RuntimeSetupError("PROJECTION_INVALID", f"{target_id}: duplicate baseline route")
+
+
+def _validate_budget(value: object, *, target_id: str) -> None:
+    if type(value) is not dict or set(value) != BUDGET_FIELDS:
+        raise RuntimeSetupError("PROJECTION_INVALID", f"{target_id}: budget")
+    if (
+        value.get("limits") != FROZEN_BUDGET_LIMITS
+        or value.get("maximum_artifact_bytes") != 67_108_864
+        or value.get("retain_failures") is not True
+        or value.get("stop_conditions") != list(FROZEN_BUDGET_STOP_CONDITIONS)
+    ):
+        raise RuntimeSetupError("PROJECTION_INVALID", f"{target_id}: budget drift")
+
+
+def _validate_candidate_contract(
+    value: object, *, target_id: str, frontier: GitSourcePin
+) -> None:
+    if type(value) is not dict or set(value) != CANDIDATE_CONTRACT_FIELDS:
+        raise RuntimeSetupError("PROJECTION_INVALID", f"{target_id}: candidate contract")
+    source_path = _safe_relative(
+        value.get("source_path"), label=f"{target_id}: candidate schema"
+    )
+    if source_path != f"targets/{target_id}/candidate.schema.json":
+        raise RuntimeSetupError("PROJECTION_INVALID", f"{target_id}: candidate schema path")
+    source_sha = value.get("source_sha256")
+    source_bytes = value.get("source_bytes")
+    if (
+        value.get("media_type") != "application/schema+json"
+        or type(source_sha) is not str
+        or SHA256_RE.fullmatch(source_sha) is None
+        or type(source_bytes) is not int
+        or not 1 <= source_bytes <= 16_777_216
+    ):
+        raise RuntimeSetupError("PROJECTION_INVALID", f"{target_id}: candidate binding")
+    raw = _committed_file(frontier, source_path, label=f"{target_id}: candidate schema")
+    if len(raw) != source_bytes or _sha256(raw) != source_sha:
+        raise RuntimeSetupError("PROJECTION_INVALID", f"{target_id}: candidate schema hash")
+    schema = _strict_json(raw, label=f"{target_id}: candidate schema")
+    if (
+        schema != value.get("schema")
+        or schema.get("$schema") != "https://json-schema.org/draft/2020-12/schema"
+        or schema.get("type") != "object"
+    ):
+        raise RuntimeSetupError("PROJECTION_INVALID", f"{target_id}: candidate schema content")
+
+
+@dataclass(frozen=True)
+class _CampaignInputs:
+    manifest: Mapping[str, object]
+    manifest_raw: bytes
+    campaign_tree: str
+    source_pins: Mapping[str, GitSourcePin]
+    source_records: Mapping[str, Mapping[str, object]]
+
+
+@dataclass(frozen=True)
+class _ProjectionInputs:
+    sha256: str
+    cards: tuple[Mapping[str, object], ...]
+    bindings: tuple[TargetVerifierBinding, ...]
+
+
+def _load_campaign(spec: RuntimeSetupSpec) -> _CampaignInputs:
+    campaign_tree = _audit_git_pin(spec.campaign, label="campaign")
+    manifest_raw = _committed_file(
+        spec.campaign, "campaign.json", label="campaign.json"
+    )
+    manifest = _strict_json(manifest_raw, label="campaign.json")
+    if manifest.get("schema") != "PMW_FRONTIER_CHOICE_CAMPAIGN_1":
+        raise RuntimeSetupError("CAMPAIGN_CONTRACT_INVALID", "schema")
+    campaign_id = manifest.get("experiment_id")
+    if (
+        type(campaign_id) is not str
+        or not campaign_id
+        or len(campaign_id.encode("utf-8", errors="strict")) > 160
+        or any(character in campaign_id for character in "/\\\x00")
+    ):
+        raise RuntimeSetupError("CAMPAIGN_CONTRACT_INVALID", "experiment_id")
+
+    runtime = manifest.get("runtime")
+    readiness = manifest.get("readiness")
+    lineage = manifest.get("lineage")
+    portfolio = manifest.get("portfolio")
+    if not all(type(item) is dict for item in (runtime, readiness, lineage, portfolio)):
+        raise RuntimeSetupError("CAMPAIGN_CONTRACT_INVALID", "sections")
+    assert type(runtime) is dict
+    assert type(readiness) is dict
+    assert type(lineage) is dict
+    assert type(portfolio) is dict
+    network_activity = runtime.get("preparation_network_activity")
+    if (
+        runtime.get("preparation_model_calls") != 0
+        or type(network_activity) is not dict
+        or set(network_activity) != {
+            "occurred", "model_provider_calls", "request_count", "accounting",
+            "categories",
+        }
+        or network_activity.get("occurred") is not True
+        or network_activity.get("model_provider_calls") != 0
+        or network_activity.get("request_count") is not None
+        or network_activity.get("accounting")
+        != "CATEGORY_ONLY_NOT_EXACT_REQUEST_COUNT"
+        or network_activity.get("categories") != [
+            "PINNED_PYPI_WHEEL_FETCH",
+            "NO_MODEL_SAFE_WEB_TRANSPORT_SMOKE",
+        ]
+        or runtime.get("required_context_capability") != DIRECT_CONTEXT_CAPABILITY
+        or runtime.get("automatic_compaction") is not False
+        or runtime.get("automatic_retry") is not False
+        or runtime.get("input_token_count_exclusive_upper_bound")
+        != INPUT_TOKEN_COUNT_EXCLUSIVE_UPPER_BOUND
+        or runtime.get("maximum_accepted_input_token_count")
+        != INPUT_TOKEN_COUNT_EXCLUSIVE_UPPER_BOUND - 1
+        or runtime.get("input_token_count_request_cap_per_life")
+        != INPUT_TOKEN_COUNT_REQUEST_CAP
+        or runtime.get("maximum_artifact_bytes_per_submission") != 67_108_864
+        or runtime.get("maximum_retained_artifact_bytes_per_life") != 67_108_864
+        or runtime.get("maximum_long_job_output_bytes_per_job") != 67_108_864
+        or runtime.get("maximum_retained_long_job_output_bytes_per_life")
+        != 67_108_864
+        or runtime.get("maximum_verifier_output_bytes_per_call")
+        != HOST_MAXIMUM_VERIFIER_OUTPUT_BYTES
+        or runtime.get("maximum_retained_verifier_output_bytes_per_life")
+        != 8 * HOST_MAXIMUM_VERIFIER_OUTPUT_BYTES
+        or runtime.get("maximum_workspace_total_bytes_per_life")
+        != 4_294_967_296
+        or runtime.get("maximum_workspace_entries_per_life") != 100_000
+        or runtime.get("maximum_workspace_file_bytes") != 67_108_864
+        or runtime.get("maximum_workspace_depth") != 256
+        or runtime.get("workspace_audit_interval_milliseconds") != 500
+    ):
+        raise RuntimeSetupError("CAMPAIGN_CONTRACT_INVALID", "runtime")
+    if (
+        runtime.get("http_proxy") != "http://127.0.0.1:7890"
+        or runtime.get("https_proxy") != "http://127.0.0.1:7890"
+        or runtime.get("no_proxy") != "127.0.0.1,localhost"
+        or runtime.get("tls_ca_bundle_path") != "/etc/ssl/cert.pem"
+        or runtime.get("tls_ca_bundle_sha256")
+        != "9dae8d76e55cb08991f2b672d58999ea15560d910759c16b544f843bdffbb994"
+        or runtime.get("compute_kit_manifest_path") != "compute-kit/manifest.json"
+        or runtime.get("compute_kit_manifest_sha256")
+        != "91f7b4db50cfc13fd030f7049789070b5d11d8b8cd9c3c89d1ec2ba6bd3aa535"
+        or runtime.get("compute_kit_runtime_tree_sha256")
+        != "af195fc42b0221a3ab8ff9d86592801b37cd605573356a7562ba12a6504da873"
+    ):
+        raise RuntimeSetupError("CAMPAIGN_CONTRACT_INVALID", "network/compute pins")
+    ca_path = Path(str(runtime["tls_ca_bundle_path"]))
+    try:
+        ca_raw = _read_regular(ca_path, label="TLS CA bundle", maximum=4_194_304)
+    except RuntimeSetupError:
+        raise
+    if _sha256(ca_raw) != runtime["tls_ca_bundle_sha256"]:
+        raise RuntimeSetupError("TLS_CA_BUNDLE_DRIFT")
+    if (
+        readiness.get("authorization_created") is not False
+        or readiness.get("launch_permitted") is not False
+    ):
+        raise RuntimeSetupError("AUTHORIZATION_PRESENT", "zero-model assembly only")
+    if not (
+        lineage.get("new_campaign") is True
+        and lineage.get("frankl_campaign_continuation") is False
+        and lineage.get("frankl_world_inherited") is False
+        and lineage.get("predecessor_snapshot_ref") is None
+        and lineage.get("predecessor_admission_refs") == []
+        and lineage.get("world_status") == "NOT_INITIALIZED"
+    ):
+        raise RuntimeSetupError("FRESH_WORLD_BOUNDARY_INVALID")
+    if (
+        portfolio.get("selection_source_stage") != "active"
+        or type(portfolio.get("minimum_active_targets")) is not int
+        or portfolio["minimum_active_targets"] <= 0
+        or type(portfolio.get("agent_visible_excluded_fields")) is not list
+    ):
+        raise RuntimeSetupError("CAMPAIGN_CONTRACT_INVALID", "portfolio")
+    _safe_relative(portfolio.get("projection_path"), label="projection_path")
+
+    raw_sources = manifest.get("source_pins")
+    if type(raw_sources) is not dict or tuple(sorted(raw_sources)) != REQUIRED_SOURCE_NAMES:
+        raise RuntimeSetupError("SOURCE_PIN_CONTRACT_INVALID", "source set")
+    source_pins: dict[str, GitSourcePin] = {}
+    source_records: dict[str, Mapping[str, object]] = {}
+    for name in REQUIRED_SOURCE_NAMES:
+        row = raw_sources.get(name)
+        if type(row) is not dict:
+            raise RuntimeSetupError("SOURCE_PIN_CONTRACT_INVALID", name)
+        root_value = row.get("path")
+        commit_value = row.get("git_commit")
+        if type(root_value) is not str or type(commit_value) is not str:
+            raise RuntimeSetupError("SOURCE_PIN_CONTRACT_INVALID", name)
+        pin = GitSourcePin(Path(root_value), commit_value)
+        _audit_git_pin(pin, label=name)
+        source_pins[name] = pin
+        source_records[name] = MappingProxyType(dict(row))
+
+    pmw = source_pins["pmw"]
+    if pmw.root != IMPLEMENTATION_PMW_ROOT or pmw.commit != IMPLEMENTATION_PMW_COMMIT:
+        raise RuntimeSetupError("PMW_IMPLEMENTATION_PIN_MISMATCH")
+    frankl = source_records["frankl_runtime_reference"]
+    if frankl.get("allowed_use") != "RUNTIME_DESIGN_REFERENCE_ONLY":
+        raise RuntimeSetupError("FRANKL_BOUNDARY_INVALID")
+
+    return _CampaignInputs(
+        manifest=MappingProxyType(manifest),
+        manifest_raw=manifest_raw,
+        campaign_tree=campaign_tree,
+        source_pins=MappingProxyType(source_pins),
+        source_records=MappingProxyType(source_records),
+    )
+
+
+def _validate_projection_target(
+    value: object,
+    *,
+    frontier: GitSourcePin,
+) -> tuple[dict[str, object], TargetVerifierBinding]:
+    if type(value) is not dict or set(value) != TARGET_FIELDS:
+        raise RuntimeSetupError("PROJECTION_INVALID", "target fields")
+    target = dict(value)
+    target_id = target.get("target_id")
+    card_sha = target.get("target_card_sha256")
+    if (
+        type(target_id) is not str
+        or TARGET_RE.fullmatch(target_id) is None
+        or type(card_sha) is not str
+        or SHA256_RE.fullmatch(card_sha) is None
+        or target.get("target_card_ref") != f"target-card/sha256/{card_sha}"
+    ):
+        raise RuntimeSetupError("PROJECTION_INVALID", "target identity")
+    _text(target.get("canonical_statement"), label=target_id, maximum=20_000)
+    _text(target.get("source_revision"), label=target_id, maximum=2_000)
+    _text(target.get("success_condition"), label=target_id, maximum=8_000)
+    _text_list(
+        target.get("partial_success_conditions"),
+        label=target_id,
+        maximum_items=16,
+        maximum_bytes=4_000,
+    )
+    _text_list(
+        target.get("stop_conditions"),
+        label=target_id,
+        maximum_items=16,
+        maximum_bytes=4_000,
+    )
+    _text_list(
+        target.get("risks"),
+        label=target_id,
+        maximum_items=16,
+        maximum_bytes=4_000,
+    )
+    _validate_baseline(target.get("baseline"), target_id=target_id)
+    _validate_budget(target.get("budget_contract"), target_id=target_id)
+    _validate_candidate_contract(
+        target.get("candidate_contract"), target_id=target_id, frontier=frontier
+    )
+    source_card_path = f"targets/{target_id}/target-card.json"
+    source_card_raw = _committed_file(
+        frontier, source_card_path, label=f"{target_id}: target card"
+    )
+    source_card = _strict_json(
+        source_card_raw, label=f"{target_id}: target card"
+    )
+    candidate_contract = target["candidate_contract"]
+    if (
+        _sha256(source_card_raw) != card_sha
+        or set(source_card) != SOURCE_TARGET_CARD_FIELDS
+        or source_card.get("schema") != "AMF_TARGET_CARD_1"
+        or source_card.get("problem_id") != target_id
+        or source_card.get("canonical_statement") != target["canonical_statement"]
+        or source_card.get("source_revision") != target["source_revision"]
+        or source_card.get("success_criterion") != target["success_condition"]
+        or [source_card.get("partial_progress_criterion")]
+        != target["partial_success_conditions"]
+        or source_card.get("stop_conditions") != target["stop_conditions"]
+        or source_card.get("candidate_schema") != {
+            "path": candidate_contract["source_path"],
+            "bytes": candidate_contract["source_bytes"],
+            "sha256": candidate_contract["source_sha256"],
+        }
+    ):
+        raise RuntimeSetupError("PROJECTION_INVALID", f"{target_id}: target card closure")
+    contract = target.get("verification_contract")
+    if type(contract) is not dict or set(contract) != VERIFICATION_CONTRACT_FIELDS:
+        raise RuntimeSetupError("VERIFICATION_CONTRACT_INVALID", target_id)
+    verifier_id = contract.get("verifier_id")
+    manifest_sha = contract.get("manifest_sha256")
+    if (
+        contract.get("kind") != "EXACT_EXECUTABLE"
+        or type(verifier_id) is not str
+        or VERIFIER_RE.fullmatch(verifier_id) is None
+        or type(manifest_sha) is not str
+        or SHA256_RE.fullmatch(manifest_sha) is None
+        or source_card.get("verifier_id") != verifier_id
+    ):
+        raise RuntimeSetupError("VERIFICATION_CONTRACT_INVALID", target_id)
+    manifest_path = _safe_relative(
+        contract.get("manifest_path"), label=f"{target_id}: verifier manifest"
+    )
+    manifest_raw = _committed_file(
+        frontier, manifest_path, label=f"{target_id}: verifier manifest"
+    )
+    if _sha256(manifest_raw) != manifest_sha:
+        raise RuntimeSetupError("VERIFIER_MANIFEST_HASH_MISMATCH", target_id)
+    binding = TargetVerifierBinding(
+        target_id=target_id,
+        target_card_sha256=card_sha,
+        verifier_id=verifier_id,
+        manifest_path=manifest_path,
+        manifest_sha256=manifest_sha,
+    )
+    target["stage"] = "active"
+    return target, binding
+
+
+def _load_projection(campaign: _CampaignInputs, spec: RuntimeSetupSpec) -> _ProjectionInputs:
+    manifest = campaign.manifest
+    portfolio = manifest["portfolio"]
+    assert type(portfolio) is dict
+    relative = _safe_relative(portfolio["projection_path"], label="projection_path")
+    raw = _committed_file(spec.campaign, relative, label="active projection")
+    projection = _strict_json(raw, label="active projection")
+    if set(projection) != PROJECTION_FIELDS:
+        raise RuntimeSetupError("PROJECTION_INVALID", "top-level fields")
+    if (
+        projection.get("schema") != "PMW_NEUTRAL_ACTIVE_TARGET_PROJECTION_1"
+        or projection.get("campaign_id") != manifest["experiment_id"]
+        or projection.get("selection_stage") != "active"
+        or projection.get("projection_policy") != "ACTIVE_ONLY_AGENT_NEUTRAL_V1"
+        or projection.get("ordering") != "TARGET_ID_ASCENDING"
+        or projection.get("excluded_fields")
+        != portfolio["agent_visible_excluded_fields"]
+    ):
+        raise RuntimeSetupError("PROJECTION_INVALID", "header")
+    source = projection.get("source")
+    frontier_record = campaign.source_records["agent_math_frontier"]
+    if (
+        type(source) is not dict
+        or set(source) != {"repository", "git_commit", "path", "sha256"}
+        or source.get("repository") != "agent-math-frontier"
+        or source.get("git_commit") != frontier_record.get("git_commit")
+        or source.get("path") != frontier_record.get("active_portfolio_path")
+        or source.get("sha256") != frontier_record.get("active_portfolio_sha256")
+    ):
+        raise RuntimeSetupError("PROJECTION_SOURCE_MISMATCH")
+    if type(source.get("path")) is not str or type(source.get("sha256")) is not str:
+        raise RuntimeSetupError("PROJECTION_SOURCE_MISMATCH")
+    active_portfolio_path = _safe_relative(
+        source["path"], label="active_portfolio_path"
+    )
+    frontier = campaign.source_pins["agent_math_frontier"]
+    active_raw = _committed_file(
+        frontier, active_portfolio_path, label="active portfolio source"
+    )
+    if _sha256(active_raw) != source["sha256"]:
+        raise RuntimeSetupError("PROJECTION_SOURCE_MISMATCH", "active portfolio hash")
+    active = _strict_json(active_raw, label="active portfolio source")
+    active_fields = {
+        "schema", "source_schema_version", "problem_card_schema", "as_of",
+        "problem_catalog_sha256", "verifier_registry_sha256", "targets",
+        "portfolio_ref",
+    }
+    if (
+        set(active) != active_fields
+        or active.get("schema") != "AMF_ACTIVE_PORTFOLIO_1"
+        or active.get("source_schema_version") != 1
+        or active.get("problem_card_schema") != "AMF_PROBLEM_CARD_1"
+    ):
+        raise RuntimeSetupError("PROJECTION_SOURCE_INVALID")
+    portfolio_core = {key: value for key, value in active.items() if key != "portfolio_ref"}
+    expected_portfolio_ref = "active-portfolio/sha256/" + _sha256(_canonical({
+        "domain": "AMF_ACTIVE_PORTFOLIO_1", "value": portfolio_core,
+    }))
+    if active.get("portfolio_ref") != expected_portfolio_ref:
+        raise RuntimeSetupError("PROJECTION_SOURCE_INVALID", "portfolio identity")
+    rows = active.get("targets")
+    active_entry_fields = {
+        "problem_id", "problem_card_sha256", "target_bundle",
+        "target_card_sha256", "verification_mode", "verifier_id",
+        "claim_scope",
+    }
+    if (
+        type(rows) is not list
+        or not rows
+        or any(type(item) is not dict or set(item) != active_entry_fields for item in rows)
+    ):
+        raise RuntimeSetupError("PROJECTION_SOURCE_INVALID", "target rows")
+    active_ids = [row.get("problem_id") for row in rows]
+    if (
+        any(type(item) is not str or TARGET_RE.fullmatch(item) is None for item in active_ids)
+        or active_ids != sorted(active_ids)
+        or len(active_ids) != len(set(active_ids))
+    ):
+        raise RuntimeSetupError("PROJECTION_SOURCE_INVALID", "active ids")
+    active_by_id = {str(row["problem_id"]): row for row in rows}
+
+    targets = projection.get("targets")
+    if type(targets) is not list or any(type(item) is not dict for item in targets):
+        raise RuntimeSetupError("PROJECTION_INVALID", "targets")
+    if (
+        type(projection.get("active_target_count")) is not int
+        or projection["active_target_count"] != len(targets)
+        or len(targets) < portfolio["minimum_active_targets"]
+    ):
+        raise RuntimeSetupError("NO_ACTIVE_TARGETS")
+    if _contains_forbidden_projection_field(targets):
+        raise RuntimeSetupError("PORTFOLIO_NOT_NEUTRAL")
+
+    cards: list[Mapping[str, object]] = []
+    bindings: list[TargetVerifierBinding] = []
+    for target in targets:
+        card, binding = _validate_projection_target(target, frontier=frontier)
+        source_entry = active_by_id.get(str(card["target_id"]))
+        if (
+            source_entry is None
+            or source_entry.get("target_card_sha256")
+            != card["target_card_sha256"]
+            or source_entry.get("verifier_id") != binding.verifier_id
+        ):
+            raise RuntimeSetupError("PROJECTION_ACTIVE_SET_DRIFT")
+        cards.append(MappingProxyType(card))
+        bindings.append(binding)
+    observed_ids = [str(card["target_id"]) for card in cards]
+    if observed_ids != sorted(observed_ids) or observed_ids != active_ids:
+        raise RuntimeSetupError("PROJECTION_ACTIVE_SET_DRIFT")
+    if len(observed_ids) != len(set(observed_ids)):
+        raise RuntimeSetupError("PROJECTION_ACTIVE_SET_DRIFT")
+    return _ProjectionInputs(
+        sha256=_sha256(raw),
+        cards=tuple(cards),
+        bindings=tuple(bindings),
+    )
+
+
+def _verify_file_pin(pin: FilePin, *, label: str) -> None:
+    try:
+        pin.verify()
+    except (OSError, ValueError) as exc:
+        raise RuntimeSetupError("RUNTIME_FILE_PIN_INVALID", label) from exc
+
+
+def _require_executable(pin: FilePin, *, label: str) -> None:
+    _verify_file_pin(pin, label=label)
+    if not os.access(pin.path, os.X_OK):
+        raise RuntimeSetupError("RUNTIME_EXECUTABLE_INVALID", label)
+
+
+def _validate_runtime_inputs(
+    runtime: PiRuntimeInputs, campaign: _CampaignInputs
+) -> None:
+    expected_profile = (
+        DIRECT_PROVIDER,
+        DIRECT_API,
+        DIRECT_BASE_URL,
+        DIRECT_MODEL,
+        DIRECT_THINKING,
+        DIRECT_CONTEXT_WINDOW_TOKENS,
+        DIRECT_MAXIMUM_OUTPUT_TOKENS,
+    )
+    observed_profile = (
+        runtime.provider,
+        runtime.api,
+        runtime.base_url,
+        runtime.model,
+        runtime.thinking,
+        runtime.context_window_tokens,
+        runtime.maximum_output_tokens,
+    )
+    if observed_profile != expected_profile:
+        raise RuntimeSetupError("DIRECT_PROVIDER_PROFILE_MISMATCH")
+    if (
+        not runtime.pi_installation_root.is_absolute()
+        or not runtime.pi_installation_root.is_dir()
+        or runtime.pi_installation_root.is_symlink()
+        or not runtime.pi_config_dir.is_absolute()
+        or not runtime.pi_config_dir.is_dir()
+        or runtime.pi_config_dir.is_symlink()
+        or runtime.pi_config_dir != runtime.settings.path.parent
+        or runtime.settings.path != runtime.pi_config_dir / "settings.json"
+        or runtime.credential.path != runtime.pi_config_dir / "auth.json"
+        or {pin.path.name for pin in runtime.models}
+        != {"models.json", "models-store.json"}
+        or any(pin.path.parent != runtime.pi_config_dir for pin in runtime.models)
+        or SHA256_RE.fullmatch(runtime.pi_installation_tree_sha256) is None
+        or COMMIT_RE.fullmatch(runtime.mathlib_commit) is None
+    ):
+        raise RuntimeSetupError("PI_RUNTIME_INPUT_INVALID")
+    _require_executable(runtime.node, label="node")
+    _require_executable(runtime.sandbox_exec, label="sandbox-exec")
+    _require_executable(runtime.loogle_bin, label="loogle")
+    if runtime.sandbox_exec.path != REQUIRED_SANDBOX_EXEC:
+        raise RuntimeSetupError("SANDBOX_EXECUTABLE_MISMATCH")
+    for label, pin in (
+        ("settings", runtime.settings),
+        ("credential", runtime.credential),
+        *((f"model:{pin.path.name}", pin) for pin in runtime.models),
+    ):
+        _verify_file_pin(pin, label=label)
+    if (
+        not runtime.settings.owner_only
+        or not runtime.credential.owner_only
+        or any(not pin.owner_only for pin in runtime.models)
+    ):
+        raise RuntimeSetupError("PI_RUNTIME_OWNER_BOUNDARY_INVALID")
+    settings = _strict_json(
+        _read_regular(runtime.settings.path, label="settings"), label="settings"
+    )
+    if settings != EXPECTED_RUNTIME_POLICY_SETTINGS:
+        raise RuntimeSetupError("PI_RUNTIME_POLICY_MISMATCH")
+    try:
+        observed_tree = sha256_tree(runtime.pi_installation_root)
+    except (OSError, ValueError) as exc:
+        raise RuntimeSetupError("PI_RUNTIME_TREE_INVALID") from exc
+    if observed_tree != runtime.pi_installation_tree_sha256:
+        raise RuntimeSetupError("PI_RUNTIME_TREE_INVALID")
+    entrypoint = runtime.pi_installation_root / "dist" / "cli.js"
+    if entrypoint.is_symlink() or not entrypoint.is_file():
+        raise RuntimeSetupError("PI_RUNTIME_ENTRYPOINT_INVALID")
+    if (
+        not runtime.lean_package_source.is_absolute()
+        or not runtime.lean_package_source.is_dir()
+        or runtime.lean_package_source.is_symlink()
+    ):
+        raise RuntimeSetupError("LEAN_PACKAGE_SOURCE_INVALID")
+    mathlib = runtime.lean_package_source / "mathlib"
+    _audit_git_pin(
+        GitSourcePin(mathlib, runtime.mathlib_commit), label="workspace mathlib"
+    )
+    expected_packages = {
+        "Cli", "LeanSearchClient", "Qq", "aesop", "batteries",
+        "importGraph", "mathlib", "plausible", "proofwidgets",
+    }
+    observed_packages = {
+        path.name
+        for path in runtime.lean_package_source.iterdir()
+        if path.is_dir() and not path.is_symlink()
+    }
+    if observed_packages != expected_packages:
+        raise RuntimeSetupError("LEAN_PACKAGE_SET_DRIFT")
+    lean_source = campaign.source_pins["pi_lean_tools"].root / "src"
+    if not lean_source.is_dir() or lean_source.is_symlink():
+        raise RuntimeSetupError("LEAN_TOOL_SOURCE_INVALID")
+
+
+def _validate_workspace_template(campaign_root: Path) -> None:
+    template = campaign_root / "workspace-template"
+    if not template.is_dir() or template.is_symlink():
+        raise RuntimeSetupError("WORKSPACE_TEMPLATE_INVALID")
+    regular_count = 0
+    for path in template.rglob("*"):
+        try:
+            metadata = path.lstat()
+        except OSError as exc:
+            raise RuntimeSetupError("WORKSPACE_TEMPLATE_INVALID") from exc
+        if stat.S_ISLNK(metadata.st_mode) or not (
+            stat.S_ISDIR(metadata.st_mode) or stat.S_ISREG(metadata.st_mode)
+        ):
+            raise RuntimeSetupError("WORKSPACE_TEMPLATE_INVALID")
+        regular_count += int(stat.S_ISREG(metadata.st_mode))
+    if regular_count == 0:
+        raise RuntimeSetupError("WORKSPACE_TEMPLATE_INVALID", "empty template")
+
+
+def _context_apparatus_sha256(campaign_root: Path) -> str:
+    digest = hashlib.sha256()
+    for relative in APPARATUS_PATHS:
+        path = campaign_root.joinpath(*PurePosixPath(relative).parts)
+        raw = _read_regular(path, label=f"context apparatus:{relative}")
+        encoded = relative.encode("utf-8")
+        digest.update(len(encoded).to_bytes(8, "big"))
+        digest.update(encoded)
+        digest.update(len(raw).to_bytes(8, "big"))
+        digest.update(raw)
+    return digest.hexdigest()
+
+
+def _owner_json(path: Path, *, label: str) -> tuple[dict[str, object], bytes]:
+    raw = _read_regular(path, label=label, maximum=1_048_576)
+    metadata = path.lstat()
+    if (
+        metadata.st_uid != os.getuid()
+        or metadata.st_nlink != 1
+        or metadata.st_mode & 0o777 != 0o600
+    ):
+        raise RuntimeSetupError("OWNER_CONTROL_FILE_INVALID", label)
+    return _strict_json(raw, label=label), raw
+
+
+def _validate_timestamp(value: object) -> bool:
+    if type(value) is not str or not value.endswith("Z"):
+        return False
+    try:
+        parsed = datetime.fromisoformat(value[:-1] + "+00:00")
+    except ValueError:
+        return False
+    return parsed.tzinfo is not None
+
+
+def _validate_context_safety(
+    spec: RuntimeSetupSpec,
+    campaign: _CampaignInputs,
+) -> tuple[ContextThresholds, FilePin]:
+    safety_pin = spec.context_safety_manifest
+    if not safety_pin.owner_only:
+        raise RuntimeSetupError("CONTEXT_SAFETY_PIN_INVALID", "manifest ownership")
+    _verify_file_pin(safety_pin, label="context safety manifest")
+    safety, _safety_raw = _owner_json(
+        safety_pin.path, label="context safety manifest"
+    )
+    if (
+        set(safety) != {"schema", "thresholds", "capability_receipt"}
+        or safety.get("schema") != "PMW_CONTEXT_SAFETY_MANIFEST_1"
+        or type(safety.get("thresholds")) is not dict
+        or type(safety.get("capability_receipt")) is not dict
+    ):
+        raise RuntimeSetupError("CONTEXT_SAFETY_PIN_INVALID", "manifest shape")
+    try:
+        thresholds = load_thresholds(
+            manifest_path=safety_pin.path,
+            manifest_sha256=safety_pin.sha256,
+            environ={},
+        )
+    except ValueError as exc:
+        raise RuntimeSetupError("CONTEXT_THRESHOLDS_UNTRUSTED") from exc
+    if thresholds != ContextThresholds(800_000, 880_000, 922_000):
+        raise RuntimeSetupError("CONTEXT_THRESHOLDS_UNTRUSTED", "frozen thresholds drift")
+
+    receipt_binding = safety["capability_receipt"]
+    assert type(receipt_binding) is dict
+    if set(receipt_binding) != {"path", "sha256", "expected_capability"}:
+        raise RuntimeSetupError("CONTEXT_CAPABILITY_UNTRUSTED", "receipt binding")
+    receipt_value = receipt_binding.get("path")
+    receipt_sha = receipt_binding.get("sha256")
+    if (
+        type(receipt_value) is not str
+        or not receipt_value
+        or type(receipt_sha) is not str
+        or SHA256_RE.fullmatch(receipt_sha) is None
+        or receipt_binding.get("expected_capability") != DIRECT_CONTEXT_CAPABILITY
+    ):
+        raise RuntimeSetupError("CONTEXT_CAPABILITY_UNTRUSTED", "receipt binding")
+    receipt_path = Path(receipt_value)
+    if not receipt_path.is_absolute():
+        receipt_path = safety_pin.path.parent / receipt_path
+    try:
+        receipt_path = receipt_path.resolve(strict=True)
+    except OSError as exc:
+        raise RuntimeSetupError("CONTEXT_CAPABILITY_UNTRUSTED", "receipt path") from exc
+    receipt_pin = FilePin(receipt_path, receipt_sha, owner_only=True)
+    _verify_file_pin(receipt_pin, label="context capability receipt")
+    receipt, receipt_raw = _owner_json(
+        receipt_path, label="context capability receipt"
+    )
+
+    runtime_section = campaign.manifest["runtime"]
+    assert type(runtime_section) is dict
+    configured_path = runtime_section.get("context_capability_receipt_path")
+    if type(configured_path) is not str or not configured_path:
+        raise RuntimeSetupError("CONTEXT_CAPABILITY_UNTRUSTED", "campaign binding")
+    selected = Path(configured_path)
+    if not selected.is_absolute():
+        selected = spec.campaign.root / selected
+    if selected.resolve(strict=False) != receipt_path:
+        raise RuntimeSetupError("CONTEXT_CAPABILITY_UNTRUSTED", "campaign path")
+
+    apparatus_sha = _context_apparatus_sha256(spec.campaign.root)
+    manifest_sha = _sha256(campaign.manifest_raw)
+    runtime = spec.runtime
+    digest_fields = (
+        "provider_evidence_sha256",
+        "credential_file_sha256",
+        "billing_consent_sha256",
+        "apparatus_sha256",
+        "generation_input_sha256",
+        "manifest_sha256",
+    )
+    sentinel_rows = receipt.get("sentinels")
+    sentinel_positions = ("TEN_PERCENT", "MIDDLE", "NINETY_PERCENT")
+    valid_sentinels = (
+        type(sentinel_rows) is list
+        and len(sentinel_rows) == 3
+        and all(type(row) is dict for row in sentinel_rows)
+        and all(
+            set(row) == {"position", "expected_sha256", "observed_sha256", "exact"}
+            and row.get("position") == position
+            and type(row.get("expected_sha256")) is str
+            and SHA256_RE.fullmatch(row["expected_sha256"]) is not None
+            and row.get("observed_sha256") == row.get("expected_sha256")
+            and row.get("exact") is True
+            for row, position in zip(sentinel_rows, sentinel_positions, strict=True)
+        )
+        and len({row["expected_sha256"] for row in sentinel_rows}) == 3
+    )
+    valid_receipt = (
+        set(receipt) == CONTEXT_RECEIPT_FIELDS
+        and receipt.get("schema") == "PMW_PI_CONTEXT_CAPABILITY_PROBE_1"
+        and receipt.get("status") == "PASS"
+        and _validate_timestamp(receipt.get("generated_at"))
+        and receipt.get("provider") == runtime.provider
+        and receipt.get("model") == runtime.model
+        and receipt.get("api") == runtime.api
+        and receipt.get("base_url") == runtime.base_url
+        and receipt.get("generation_transport") == "DIRECT_OPENAI_RESPONSES_HOST_V1"
+        and receipt.get("measurement_authority")
+        == "OPENAI_RESPONSES_PROVIDER_REPORTED_USAGE"
+        and all(
+            type(receipt.get(name)) is str
+            and SHA256_RE.fullmatch(receipt[name]) is not None
+            for name in digest_fields
+        )
+        and receipt.get("credential_file_sha256") == runtime.credential.sha256
+        and receipt.get("apparatus_sha256") == apparatus_sha
+        and receipt.get("tls_ca_bundle_path")
+        == runtime_section.get("tls_ca_bundle_path")
+        and receipt.get("tls_ca_bundle_sha256")
+        == runtime_section.get("tls_ca_bundle_sha256")
+        and receipt.get("manifest_sha256") == manifest_sha
+        and receipt.get("context_window_tokens") == runtime.context_window_tokens
+        and receipt.get("runtime_maximum_output_tokens") == runtime.maximum_output_tokens
+        and receipt.get("probe_maximum_output_tokens") == 256
+        and receipt.get("probe_reasoning_effort") == "none"
+        and type(receipt.get("observed_input_tokens")) is int
+        and 895_000 <= receipt["observed_input_tokens"] <= 905_000
+        and receipt.get("generation_reported_input_tokens")
+        == receipt.get("observed_input_tokens")
+        and receipt.get("input_token_count_matches_generation") is True
+        and receipt.get("sentinel_count") == 3
+        and receipt.get("all_sentinels_exact") is True
+        and valid_sentinels
+        and receipt.get("input_token_count_request_count") == 1
+        and receipt.get("model_call_count") == 1
+        and receipt.get("retry_count") == 0
+        and receipt.get("tool_call_count") == 0
+        and receipt.get("cache_read_tokens") == 0
+        and receipt.get("cache_write_measurement")
+        == "NOT_REPORTED_BY_OPENAI_RESPONSES_USAGE"
+        and receipt.get("automatic_compaction") is False
+        and receipt.get("session_reuse") is False
+        and receipt.get("campaign_state_unchanged") is True
+        and receipt.get("campaign_git_head") == spec.campaign.commit
+        and receipt.get("campaign_git_tree") == campaign.campaign_tree
+    )
+    if not valid_receipt:
+        raise RuntimeSetupError("CONTEXT_CAPABILITY_UNTRUSTED", "receipt semantics")
+
+    attempt_path = receipt_path.with_name(
+        f"{receipt_path.stem}-attempt{receipt_path.suffix}"
+    )
+    attempt, _attempt_raw = _owner_json(
+        attempt_path, label="context capability attempt"
+    )
+    valid_attempt = (
+        set(attempt) == PASS_ATTEMPT_FIELDS
+        and attempt.get("schema") == "PMW_PI_CONTEXT_CAPABILITY_PROBE_ATTEMPT_1"
+        and attempt.get("status") == "PASS"
+        and attempt.get("report_sha256") == _sha256(receipt_raw)
+        and attempt.get("credential_file_sha256")
+        == receipt.get("credential_file_sha256")
+        and attempt.get("billing_consent_sha256")
+        == receipt.get("billing_consent_sha256")
+        and attempt.get("apparatus_sha256") == receipt.get("apparatus_sha256")
+        and attempt.get("tls_ca_bundle_path") == receipt.get("tls_ca_bundle_path")
+        and attempt.get("tls_ca_bundle_sha256")
+        == receipt.get("tls_ca_bundle_sha256")
+        and attempt.get("campaign_git_head") == receipt.get("campaign_git_head")
+        and attempt.get("campaign_git_tree") == receipt.get("campaign_git_tree")
+        and attempt.get("prompt_or_sentinel_material_persisted") is False
+    )
+    if not valid_attempt:
+        raise RuntimeSetupError("CONTEXT_CAPABILITY_UNTRUSTED", "attempt binding")
+    return thresholds, receipt_pin
+
+
+def _validate_surface() -> None:
+    if REMOTE_ACTIONS != EXPECTED_REMOTE_ACTIONS:
+        raise RuntimeSetupError("REMOTE_TOOL_SURFACE_DRIFT")
+    if (
+        len(EXPECTED_TOOL_NAMES) != 33
+        or tuple(sorted(set(EXPECTED_TOOL_NAMES))) != EXPECTED_TOOL_NAMES
+        or len(EXPECTED_EXTENSION_COMMANDS) != 3
+        or tuple(sorted(set(EXPECTED_EXTENSION_COMMANDS)))
+        != EXPECTED_EXTENSION_COMMANDS
+    ):
+        raise RuntimeSetupError("PI_EXTENSION_SURFACE_DRIFT")
+
+
+def _extension_pins(
+    spec: RuntimeSetupSpec, campaign: _CampaignInputs
+) -> tuple[FilePin, ...]:
+    rows = (
+        (spec.campaign, "extension/context-status.ts", "context extension"),
+        (spec.campaign, "extension/frontier-tools.ts", "frontier extension"),
+        (
+            campaign.source_pins["pi_lean_tools"],
+            "extensions/lean-tools.ts",
+            "Lean extension",
+        ),
+    )
+    pins: list[FilePin] = []
+    for source, relative, label in rows:
+        raw = _committed_file(source, relative, label=label)
+        path = source.root.joinpath(*PurePosixPath(relative).parts)
+        pins.append(FilePin(path, _sha256(raw)))
+    result = tuple(pins)
+    if len(result) != 3 or len({pin.path for pin in result}) != 3:
+        raise RuntimeSetupError("PI_EXTENSION_SURFACE_DRIFT")
+    return result
+
+
+def _validate_limits(limits: RuntimeLimits) -> None:
+    positive_integers = (
+        limits.maximum_artifact_bytes,
+        limits.maximum_retained_artifact_bytes_per_life,
+        limits.maximum_verifier_calls_per_life,
+        limits.maximum_verifier_output_bytes_per_call,
+        limits.maximum_broker_calls_per_life,
+        limits.web_fetch_maximum_bytes,
+        limits.web_download_maximum_bytes,
+        limits.web_text_maximum_bytes,
+        limits.web_timeout_seconds,
+        limits.bash_timeout_default_ms,
+        limits.bash_timeout_max_ms,
+        limits.bash_output_cap,
+        limits.tool_call_cap,
+        limits.s0_tool_call_cap,
+        limits.s1_tool_call_cap,
+    )
+    if any(type(value) is not int or value <= 0 for value in positive_integers):
+        raise RuntimeSetupError("RUNTIME_LIMIT_INVALID")
+    if (
+        not isinstance(limits.workspace_quota, WorkspaceQuotaLimits)
+        or not isinstance(limits.long_jobs, LongJobLimits)
+        or limits.maximum_artifact_bytes
+        > limits.maximum_retained_artifact_bytes_per_life
+        or limits.maximum_verifier_output_bytes_per_call
+        != HOST_MAXIMUM_VERIFIER_OUTPUT_BYTES
+        or
+        type(limits.web_maximum_redirects) is not int
+        or not 0 <= limits.web_maximum_redirects <= 10
+        or type(limits.search_timeout_seconds) is not int
+        or not 1 <= limits.search_timeout_seconds <= 120
+        or limits.bash_timeout_default_ms > limits.bash_timeout_max_ms
+        or limits.s0_tool_call_cap > limits.tool_call_cap
+        or limits.s1_tool_call_cap > limits.tool_call_cap
+        or limits.maximum_broker_calls_per_life != limits.tool_call_cap
+        or any(
+            type(value) not in {int, float} or value <= 0
+            for value in (
+                limits.s0_phase_timeout_seconds,
+                limits.s1_phase_timeout_seconds,
+                limits.life_wall_timeout_seconds,
+                limits.response_timeout_seconds,
+                limits.shutdown_grace_seconds,
+            )
+        )
+        or limits.life_wall_timeout_seconds > (
+            limits.s0_phase_timeout_seconds + limits.s1_phase_timeout_seconds
+        )
+    ):
+        raise RuntimeSetupError("RUNTIME_LIMIT_INVALID")
+
+
+def _validate_spec(spec: RuntimeSetupSpec) -> None:
+    if (
+        not spec.run_root.is_absolute()
+        or spec.run_root.exists()
+        or not spec.run_root.parent.is_dir()
+        or spec.run_root.parent.is_symlink()
+        or type(spec.life_ids) is not tuple
+        or not spec.life_ids
+        or len(spec.life_ids) != len(set(spec.life_ids))
+        or tuple(sorted(spec.life_ids)) != spec.life_ids
+        or any(LIFE_RE.fullmatch(life_id) is None for life_id in spec.life_ids)
+        or (
+            spec.eligible_target_ids is not None
+            and (
+                type(spec.eligible_target_ids) is not tuple
+                or not spec.eligible_target_ids
+                or tuple(sorted(spec.eligible_target_ids)) != spec.eligible_target_ids
+                or len(spec.eligible_target_ids) != len(set(spec.eligible_target_ids))
+                or any(TARGET_RE.fullmatch(value) is None for value in spec.eligible_target_ids)
+            )
+        )
+        or type(spec.search_provider) is not str
+        or type(spec.barrier_id) is not str
+        or not spec.barrier_id
+        or (spec.fatal_sink is not None and not callable(spec.fatal_sink))
+    ):
+        raise RuntimeSetupError("RUNTIME_SPEC_INVALID")
+    _validate_limits(spec.limits)
+
+
+def _mkdir(path: Path) -> Path:
+    path.mkdir(mode=0o700)
+    os.chmod(path, 0o700)
+    return path
+
+
+def _deduplicated_existing(paths: Sequence[Path]) -> tuple[Path, ...]:
+    result: list[Path] = []
+    for path in paths:
+        try:
+            selected = path.resolve(strict=True)
+        except OSError as exc:
+            raise RuntimeSetupError("READ_ISOLATION_ROOT_UNAVAILABLE", str(path)) from exc
+        if selected not in result:
+            result.append(selected)
+    return tuple(result)
+
+
+def _token_pipe(endpoint: ToolEndpoint) -> tuple[int, Callable[[], None]]:
+    token = endpoint.channel_token
+    try:
+        raw_token = base64.urlsafe_b64decode(token + "=")
+    except (ValueError, UnicodeError) as exc:
+        raise RuntimeSetupError("BROKER_ENDPOINT_INVALID", endpoint.life_id) from exc
+    if (
+        endpoint.life_id == ""
+        or LIFE_RE.fullmatch(endpoint.life_id) is None
+        or not endpoint.socket_path.is_absolute()
+        or CHANNEL_RE.fullmatch(endpoint.channel_ref) is None
+        or len(raw_token) != 32
+        or base64.urlsafe_b64encode(raw_token).rstrip(b"=").decode("ascii") != token
+        or endpoint.allowed_actions != tuple(sorted(EXPECTED_REMOTE_ACTIONS))
+    ):
+        raise RuntimeSetupError("BROKER_ENDPOINT_INVALID", endpoint.life_id)
+    read_fd, write_fd = os.pipe()
+    os.set_inheritable(read_fd, False)
+    os.set_inheritable(write_fd, False)
+    try:
+        encoded = token.encode("ascii", errors="strict")
+        view = memoryview(encoded)
+        while view:
+            written = os.write(write_fd, view)
+            if written <= 0:
+                raise OSError("short token write")
+            view = view[written:]
+    except BaseException:
+        os.close(read_fd)
+        raise
+    finally:
+        os.close(write_fd)
+    state: dict[str, int | None] = {"fd": read_fd}
+    lock = threading.Lock()
+
+    def close_once() -> None:
+        with lock:
+            selected = state["fd"]
+            state["fd"] = None
+        if selected is not None:
+            try:
+                os.close(selected)
+            except OSError as exc:
+                if exc.errno != 9:  # EBADF is idempotent external cleanup.
+                    raise
+
+    return read_fd, close_once
+
+
+def _session_environment(
+    *,
+    life_id: str,
+    workspace: Path,
+    evidence_dir: Path,
+    profile: Path,
+    endpoint: ToolEndpoint,
+    token_fd: int,
+    spec: RuntimeSetupSpec,
+    campaign_id: str,
+    projection_sha256: str,
+    compute_kit: ComputeKit,
+    runtime_manifest: Mapping[str, object],
+) -> tuple[str, dict[str, str]]:
+    environment = research_environment(
+        workspace=workspace,
+        compute_kit_root=compute_kit.root,
+        compute_kit_site_packages=compute_kit.site_packages,
+    )
+    path_value = environment.pop("PATH")
+    environment.pop("LANG")
+    environment.pop("LC_ALL")
+    environment.update({
+        "PMW_TOOL_TOKEN_FD": str(token_fd),
+        "PMW_TOOL_SOCKET": str(endpoint.socket_path),
+        "PMW_TOOL_CHANNEL_REF": endpoint.channel_ref,
+        "PMW_TOOL_ALLOWLIST": ",".join(EXPECTED_TOOL_NAMES),
+        "PMW_WORKSPACE_ROOT": str(workspace),
+        "PMW_SANDBOX_PROFILE": str(profile),
+        "PMW_BASH_HOME": str(workspace / ".home"),
+        "PMW_BASH_TMPDIR": str(workspace / ".tmp"),
+        "PMW_LEAN_PROJECT": str(workspace),
+        "PMW_COMPUTE_KIT_BIN": str(compute_kit.bin_path),
+        "PMW_COMPUTE_KIT_SITE_PACKAGES": str(compute_kit.site_packages),
+        "PMW_COMPUTE_KIT_MANIFEST_SHA256": compute_kit.manifest.sha256,
+        "PMW_COMPUTE_KIT_TREE_SHA256": compute_kit.tree_sha256,
+        "HTTP_PROXY": "http://127.0.0.1:7890",
+        "HTTPS_PROXY": "http://127.0.0.1:7890",
+        "NO_PROXY": "127.0.0.1,localhost",
+        "PMW_BASH_TIMEOUT_DEFAULT_MS": str(
+            spec.limits.bash_timeout_default_ms
+        ),
+        "PMW_BASH_TIMEOUT_MAX_MS": str(spec.limits.bash_timeout_max_ms),
+        "PMW_BASH_OUTPUT_CAP": str(spec.limits.bash_output_cap),
+        "PMW_WORKSPACE_MAXIMUM_TOTAL_BYTES": str(
+            spec.limits.workspace_quota.maximum_total_bytes
+        ),
+        "PMW_WORKSPACE_MAXIMUM_ENTRIES": str(
+            spec.limits.workspace_quota.maximum_entries
+        ),
+        "PMW_WORKSPACE_MAXIMUM_FILE_BYTES": str(
+            spec.limits.workspace_quota.maximum_file_bytes
+        ),
+        "PMW_CONTEXT_SAFETY_MANIFEST": str(spec.context_safety_manifest.path),
+        "PMW_CONTEXT_SAFETY_MANIFEST_SHA256": spec.context_safety_manifest.sha256,
+        "PMW_LIFE_ID": life_id,
+        "PMW_CAMPAIGN_ID": campaign_id,
+        "PMW_PROJECTION_SHA256": projection_sha256,
+        "PMW_PROVIDER_TRANSPORT_AUDIT_PATH": str(
+            evidence_dir / f"{life_id}.provider-transport.jsonl"
+        ),
+        "PMW_PROVIDER_REQUEST_ATTEMPT_CAP": str(
+            FROZEN_BUDGET_LIMITS["provider_request_attempts"]
+        ),
+        "PMW_INPUT_TOKEN_COUNT_AUDIT_PATH": str(
+            evidence_dir / f"{life_id}.input-token-count.jsonl"
+        ),
+        "PMW_INPUT_TOKEN_COUNT_REQUEST_CAP": str(
+            INPUT_TOKEN_COUNT_REQUEST_CAP
+        ),
+        "PMW_PI_AUTH_FILE_SHA256": spec.runtime.credential.sha256,
+        "PMW_INPUT_COUNT_TLS_CA_BUNDLE": str(
+            runtime_manifest["tls_ca_bundle_path"]
+        ),
+        "PMW_INPUT_COUNT_TLS_CA_BUNDLE_SHA256": str(
+            runtime_manifest["tls_ca_bundle_sha256"]
+        ),
+        "PMW_PI_INSTALLATION_ROOT": str(spec.runtime.pi_installation_root),
+        "PI_LEAN_TOOLS_PROJECT_ROOT": str(workspace),
+        "PI_LEAN_TOOLS_ALLOWED_PROJECT_ROOT": str(workspace),
+        "PI_LEAN_TOOLS_CACHE_DIR": str(workspace / ".pi-lean-tools-cache"),
+        "PI_LEAN_TOOLS_LOOGLE_BIN": str(spec.runtime.loogle_bin.path),
+        "PI_LEAN_TOOLS_LOOGLE_REMOTE": "off",
+        "PI_LEAN_TOOLS_REPL": "off",
+        "PI_LEAN_TOOLS_SANDBOX_PROFILE": str(profile),
+        "PI_LEAN_TOOLS_SANDBOX_EXEC": str(spec.runtime.sandbox_exec.path),
+        "PI_LEAN_TOOLS_ROUTE_NEUTRAL": "1",
+        "PI_LEAN_TOOLS_STRIP_HOST_CONTROL_ENV": "1",
+    })
+    return path_value, environment
+
+
+def assemble_zero_model_runtime(spec: RuntimeSetupSpec) -> RuntimeAssembly:
+    """Assemble all runtime objects while leaving every Pi session dormant.
+
+    Validation, including clean Git pins and trusted context inputs, completes
+    before ``run_root`` is created.  The only server started here is the local
+    authenticated Unix-domain tool broker, because its endpoints are required
+    to provision one-shot token descriptors for the dormant sessions.
+    """
+
+    _validate_surface()
+    _validate_spec(spec)
+    campaign = _load_campaign(spec)
+    projection = _load_projection(campaign, spec)
+    all_cards = {str(card["target_id"]): card for card in projection.cards}
+    eligible_target_ids = (
+        tuple(sorted(all_cards))
+        if spec.eligible_target_ids is None
+        else spec.eligible_target_ids
+    )
+    if any(target_id not in all_cards for target_id in eligible_target_ids):
+        raise RuntimeSetupError("ELIGIBLE_TARGET_SET_INVALID")
+    binding_by_target = {binding.target_id: binding for binding in projection.bindings}
+    projection = _ProjectionInputs(
+        sha256=projection.sha256,
+        cards=tuple(all_cards[target_id] for target_id in eligible_target_ids),
+        bindings=tuple(binding_by_target[target_id] for target_id in eligible_target_ids),
+    )
+    _validate_runtime_inputs(spec.runtime, campaign)
+    _validate_workspace_template(spec.campaign.root)
+    try:
+        compute_kit = load_compute_kit(spec.campaign.root, run_smoke=True)
+    except ComputeKitError as exc:
+        raise RuntimeSetupError("COMPUTE_KIT_INVALID", str(exc)) from exc
+    thresholds, context_receipt = _validate_context_safety(spec, campaign)
+    extensions = _extension_pins(spec, campaign)
+    for pin in extensions:
+        _verify_file_pin(pin, label=f"extension:{pin.path.name}")
+
+    campaign_id = str(campaign.manifest["experiment_id"])
+    broker: FrontierToolBroker | None = None
+    broker_started = False
+    long_jobs: LongJobManager | None = None
+    workspace_quota: WorkspaceQuotaManager | None = None
+    fd_cleanups: list[Callable[[], None]] = []
+    try:
+        _mkdir(spec.run_root)
+        world = PortfolioWorld(
+            root=spec.run_root / "world",
+            campaign_id=campaign_id,
+            projection_sha256=projection.sha256,
+            life_ids=spec.life_ids,
+            active_target_cards=projection.cards,
+            barrier_id=spec.barrier_id,
+        )
+        workspaces, workspace_receipt = prepare_workspaces(
+            root=spec.run_root / "workspaces",
+            life_ids=spec.life_ids,
+            template=spec.campaign.root / "workspace-template",
+            package_source=spec.runtime.lean_package_source,
+            mathlib_commit=spec.runtime.mathlib_commit,
+            compute_kit_identity=compute_kit.identity,
+        )
+        if set(workspaces) != set(spec.life_ids):
+            raise RuntimeSetupError("WORKSPACE_LIFE_SET_MISMATCH")
+
+        sessions_root = _mkdir(spec.run_root / "sessions")
+        evidence_root = _mkdir(spec.run_root / "evidence")
+        control_root = _mkdir(spec.run_root / "control")
+        profiles_root = _mkdir(control_root / "profiles")
+        verifier_runtime = _mkdir(spec.run_root / "verifier-runtime")
+        _mkdir(verifier_runtime / "home")
+        _mkdir(verifier_runtime / "tmp")
+        for life_id in spec.life_ids:
+            _mkdir(sessions_root / life_id)
+            _mkdir(evidence_root / life_id)
+
+        allowed_package_links = {
+            life_id: {
+                f".lake/packages/{package_name}": str(
+                    (
+                        spec.runtime.lean_package_source / package_name
+                    ).resolve(strict=True)
+                )
+                for package_name in workspace_receipt["package_names"]
+            }
+            for life_id in spec.life_ids
+        }
+        workspace_quota = WorkspaceQuotaManager(
+            audit_root=evidence_root / "workspace-quota",
+            workspaces=workspaces,
+            allowed_symlinks=allowed_package_links,
+            limits=spec.limits.workspace_quota,
+        )
+        workspace_quota_initial_audits = workspace_quota.audit_all(
+            trigger="RUNTIME_ASSEMBLY_INITIAL"
+        )
+
+        artifacts = ArtifactStore(
+            root=spec.run_root / "artifacts",
+            workspaces=workspaces,
+            maximum_artifact_bytes=spec.limits.maximum_artifact_bytes,
+            maximum_retained_bytes_per_life=(
+                spec.limits.maximum_retained_artifact_bytes_per_life
+            ),
+        )
+
+        user_root = Path.home().resolve(strict=True)
+        elan_root = (user_root / ".elan").resolve(strict=True)
+        protected_roots = _deduplicated_existing((
+            user_root,
+            spec.run_root,
+            spec.campaign.root,
+            *tuple(pin.root for pin in campaign.source_pins.values()),
+            spec.runtime.pi_installation_root,
+            spec.runtime.pi_config_dir,
+        ))
+        lean_source = campaign.source_pins["pi_lean_tools"].root / "src"
+        sandbox_profiles: dict[str, Path] = {}
+        for life_id in spec.life_ids:
+            workspace = workspaces[life_id]
+            sandbox_profiles[life_id] = write_profile(
+                profiles_root / f"{life_id}.sb",
+                write_roots=(workspace,),
+                denied_read_roots=(),
+                protected_read_roots=protected_roots,
+                allowed_read_roots=(
+                    workspace,
+                    lean_source,
+                    spec.runtime.lean_package_source,
+                    spec.runtime.loogle_bin.path.parent,
+                    elan_root,
+                    compute_kit.root,
+                ),
+                network=False,
+            )
+        verifier_profile = write_profile(
+            profiles_root / "verifier.sb",
+            write_roots=(verifier_runtime,),
+            denied_read_roots=(),
+            protected_read_roots=protected_roots,
+            allowed_read_roots=(
+                verifier_runtime,
+                artifacts.root,
+                campaign.source_pins["agent_math_frontier"].root,
+            ),
+            network=False,
+        )
+
+        search_pin = campaign.source_pins["world_kernel"]
+        runtime_manifest = campaign.manifest["runtime"]
+        assert type(runtime_manifest) is dict
+        search = PinnedSearchProvider(
+            source_root=search_pin.root,
+            source_commit=search_pin.commit,
+            provider=spec.search_provider,
+            timeout_seconds=spec.limits.search_timeout_seconds,
+            http_proxy=str(runtime_manifest["http_proxy"]),
+            https_proxy=str(runtime_manifest["https_proxy"]),
+            no_proxy=str(runtime_manifest["no_proxy"]),
+            tls_ca_bundle=Path(str(runtime_manifest["tls_ca_bundle_path"])),
+            tls_ca_bundle_sha256=str(runtime_manifest["tls_ca_bundle_sha256"]),
+        )
+        safe_web = SafeWeb(
+            search_impl=search.web_search,
+            workspaces=workspaces,
+            fetch_maximum_bytes=spec.limits.web_fetch_maximum_bytes,
+            download_maximum_bytes=spec.limits.web_download_maximum_bytes,
+            text_maximum_bytes=spec.limits.web_text_maximum_bytes,
+            timeout_seconds=spec.limits.web_timeout_seconds,
+            maximum_redirects=spec.limits.web_maximum_redirects,
+            https_proxy=str(runtime_manifest["https_proxy"]),
+            tls_ca_bundle=Path(str(runtime_manifest["tls_ca_bundle_path"])),
+            tls_ca_bundle_sha256=str(runtime_manifest["tls_ca_bundle_sha256"]),
+        )
+        long_jobs = LongJobManager(
+            jobs_root=spec.run_root / "long-jobs",
+            workspaces=workspaces,
+            sandbox_exec=spec.runtime.sandbox_exec.path,
+            sandbox_profiles=sandbox_profiles,
+            environments={
+                life_id: research_environment(
+                    workspace=workspaces[life_id],
+                    compute_kit_root=compute_kit.root,
+                    compute_kit_site_packages=compute_kit.site_packages,
+                )
+                for life_id in spec.life_ids
+            },
+            workspace_quota=workspace_quota,
+            limits=spec.limits.long_jobs,
+        )
+        verifier_environment = {
+            "HOME": str(verifier_runtime / "home"),
+            "TMPDIR": str(verifier_runtime / "tmp"),
+            "PATH": "/usr/local/bin:/usr/bin:/bin",
+            "LANG": "C.UTF-8",
+            "LC_ALL": "C.UTF-8",
+            "PYTHONDONTWRITEBYTECODE": "1",
+        }
+        frontier_pin = campaign.source_pins["agent_math_frontier"]
+        verifiers = VerifierRunner(
+            receipt_root=verifier_runtime / "receipts",
+            source_root=frontier_pin.root,
+            source_commit=frontier_pin.commit,
+            bindings=projection.bindings,
+            sandbox_exec=spec.runtime.sandbox_exec.path,
+            sandbox_profile=verifier_profile,
+            environment=verifier_environment,
+            maximum_calls_per_life=spec.limits.maximum_verifier_calls_per_life,
+        )
+        phase_gate = LifeToolGate(spec.life_ids)
+        authority = FrontierToolAuthority(
+            world=world,
+            artifacts=artifacts,
+            verifiers=verifiers,
+            safe_web=safe_web,
+            long_jobs=long_jobs,
+            phase_gate=phase_gate,
+            fixed_target_id=(
+                eligible_target_ids[0]
+                if spec.eligible_target_ids is not None
+                and len(eligible_target_ids) == 1
+                else None
+            ),
+            fatal_sink=spec.fatal_sink,
+        )
+        life_handlers = {
+            life_id: authority.handlers_for(life_id) for life_id in spec.life_ids
+        }
+        if any(
+            set(handlers) != EXPECTED_REMOTE_ACTIONS
+            or any(not callable(handler) for handler in handlers.values())
+            for handlers in life_handlers.values()
+        ):
+            raise RuntimeSetupError("REMOTE_TOOL_SURFACE_DRIFT")
+        broker = FrontierToolBroker(
+            socket_root=spec.run_root / "tool-sockets",
+            observation_log=spec.run_root / "tool-observations.jsonl",
+            life_handlers=life_handlers,
+            maximum_calls_per_life=spec.limits.maximum_broker_calls_per_life,
+        )
+        endpoints = broker.start()
+        broker_started = True
+        if set(endpoints) != set(spec.life_ids):
+            raise RuntimeSetupError("BROKER_LIFE_SET_MISMATCH")
+
+        configs: dict[str, PiSessionConfig] = {}
+        sessions: dict[str, PersistentPiSession] = {}
+        for life_id in spec.life_ids:
+            endpoint = endpoints[life_id]
+            token_fd, cleanup = _token_pipe(endpoint)
+            fd_cleanups.append(cleanup)
+            path_value, overlay = _session_environment(
+                life_id=life_id,
+                workspace=workspaces[life_id],
+                evidence_dir=evidence_root / life_id,
+                profile=sandbox_profiles[life_id],
+                endpoint=endpoint,
+                token_fd=token_fd,
+                spec=spec,
+                campaign_id=campaign_id,
+                projection_sha256=projection.sha256,
+                compute_kit=compute_kit,
+                runtime_manifest=campaign.manifest["runtime"],
+            )
+            config = PiSessionConfig(
+                run_id=life_id,
+                node=spec.runtime.node,
+                pi_installation_root=spec.runtime.pi_installation_root,
+                pi_installation_tree_sha256=spec.runtime.pi_installation_tree_sha256,
+                pi_entrypoint=spec.runtime.pi_installation_root / "dist" / "cli.js",
+                settings=spec.runtime.settings,
+                models=spec.runtime.models,
+                credential=spec.runtime.credential,
+                extensions=extensions,
+                compute_kit_root=compute_kit.root,
+                compute_kit_tree_sha256=compute_kit.tree_sha256,
+                compute_kit_manifest=compute_kit.manifest,
+                compute_kit_python=compute_kit.python,
+                expected_tool_names=EXPECTED_TOOL_NAMES,
+                expected_tool_allowlist_sha256=tool_allowlist_sha256(
+                    EXPECTED_TOOL_NAMES
+                ),
+                required_extension_commands=EXPECTED_EXTENSION_COMMANDS,
+                provider=spec.runtime.provider,
+                api=spec.runtime.api,
+                base_url=spec.runtime.base_url,
+                model=spec.runtime.model,
+                thinking=spec.runtime.thinking,
+                context_window_tokens=spec.runtime.context_window_tokens,
+                maximum_output_tokens=spec.runtime.maximum_output_tokens,
+                context_thresholds=thresholds,
+                context_capability_trusted=True,
+                context_capability_receipt=context_receipt,
+                pi_config_dir=spec.runtime.pi_config_dir,
+                workspace=workspaces[life_id],
+                session_dir=sessions_root / life_id,
+                evidence_dir=evidence_root / life_id,
+                path_value=path_value,
+                environment_overlay=overlay,
+                pass_fds=(token_fd,),
+                post_spawn_cleanup=cleanup,
+                workspace_quota=workspace_quota,
+                s0_phase_timeout_seconds=spec.limits.s0_phase_timeout_seconds,
+                s1_phase_timeout_seconds=spec.limits.s1_phase_timeout_seconds,
+                life_wall_timeout_seconds=spec.limits.life_wall_timeout_seconds,
+                response_timeout_seconds=spec.limits.response_timeout_seconds,
+                shutdown_grace_seconds=spec.limits.shutdown_grace_seconds,
+                tool_call_cap=spec.limits.tool_call_cap,
+                s0_tool_call_cap=spec.limits.s0_tool_call_cap,
+                s1_tool_call_cap=spec.limits.s1_tool_call_cap,
+                host_phase_prompt_cap=FROZEN_BUDGET_LIMITS[
+                    "host_phase_prompts"
+                ],
+                host_context_steer_cap=FROZEN_BUDGET_LIMITS[
+                    "host_context_steers"
+                ],
+                provider_request_attempt_cap=FROZEN_BUDGET_LIMITS[
+                    "provider_request_attempts"
+                ],
+                input_token_count_request_cap=INPUT_TOKEN_COUNT_REQUEST_CAP,
+            )
+            configs[life_id] = config
+            sessions[life_id] = PersistentPiSession(config)
+
+        return RuntimeAssembly(
+            run_root=spec.run_root,
+            campaign_id=campaign_id,
+            projection_sha256=projection.sha256,
+            eligible_target_ids=eligible_target_ids,
+            campaign_pin=spec.campaign,
+            context_safety_manifest=spec.context_safety_manifest,
+            runtime_inputs=spec.runtime,
+            source_pins=campaign.source_pins,
+            compute_kit=compute_kit,
+            world=world,
+            workspaces=MappingProxyType(dict(workspaces)),
+            workspace_receipt=MappingProxyType(dict(workspace_receipt)),
+            workspace_quota=workspace_quota,
+            workspace_quota_initial_audits=MappingProxyType({
+                life_id: MappingProxyType(dict(row))
+                for life_id, row in workspace_quota_initial_audits.items()
+            }),
+            sandbox_profiles=MappingProxyType(sandbox_profiles),
+            artifacts=artifacts,
+            search=search,
+            safe_web=safe_web,
+            long_jobs=long_jobs,
+            verifiers=verifiers,
+            phase_gate=phase_gate,
+            authority=authority,
+            broker=broker,
+            configs=MappingProxyType(configs),
+            sessions=MappingProxyType(sessions),
+            _fd_cleanups=tuple(fd_cleanups),
+        )
+    except BaseException:
+        for cleanup in fd_cleanups:
+            try:
+                cleanup()
+            except BaseException:
+                pass
+        if broker is not None and broker_started:
+            try:
+                broker.stop()
+            except BaseException:
+                pass
+        if long_jobs is not None:
+            try:
+                long_jobs.shutdown()
+            except BaseException:
+                pass
+        if workspace_quota is not None:
+            try:
+                workspace_quota.close()
+            except BaseException:
+                pass
+        raise

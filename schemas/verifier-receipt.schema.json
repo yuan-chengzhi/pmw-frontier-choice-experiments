@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "status",
+    "target_id",
+    "target_card_sha256",
+    "source_commit",
+    "evaluator",
+    "red_team",
+    "issued_by",
+    "issued_at"
+  ],
+  "properties": {
+    "schema": {"const": "PMW_FRONTIER_VERIFIER_READINESS_RECEIPT_1"},
+    "status": {"const": "PASS"},
+    "target_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"},
+    "target_card_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "source_commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "evaluator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "artifact_sha256", "command", "deterministic"],
+      "properties": {
+        "kind": {"enum": ["PROOF_ASSISTANT", "EXACT_EXECUTABLE", "CERTIFIED_CAS", "EXPERT_REVIEW"]},
+        "artifact_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "command": {"type": ["string", "null"], "maxLength": 4000},
+        "deterministic": {"type": "boolean"}
+      }
+    },
+    "red_team": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "independent_reviewer", "test_vector_sha256", "known_limitations"],
+      "properties": {
+        "status": {"const": "PASS"},
+        "independent_reviewer": {"type": "string", "minLength": 1, "maxLength": 300},
+        "test_vector_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "known_limitations": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {"type": "string", "minLength": 1, "maxLength": 4000}
+        }
+      }
+    },
+    "issued_by": {"type": "string", "minLength": 1, "maxLength": 300},
+    "issued_at": {"type": "string", "format": "date-time"}
+  }
+}

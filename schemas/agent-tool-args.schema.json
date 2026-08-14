@@ -1,0 +1,213 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Agent intent arguments for typed frontier-choice tools",
+  "description": "These are agent arguments, not canonical PMW records. The host adds identity and protocol coordinates.",
+  "oneOf": [
+    {"$ref": "#/$defs/portfolio_list"},
+    {"$ref": "#/$defs/target_get"},
+    {"$ref": "#/$defs/seal_selection"},
+    {"$ref": "#/$defs/read_released_ballots"},
+    {"$ref": "#/$defs/commit_route"},
+    {"$ref": "#/$defs/pivot"},
+    {"$ref": "#/$defs/publish_update"},
+    {"$ref": "#/$defs/submit_artifact"},
+    {"$ref": "#/$defs/verifier_feedback"},
+    {"$ref": "#/$defs/pmw_updates_since"},
+    {"$ref": "#/$defs/context_status"}
+  ],
+  "$defs": {
+    "target_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"},
+    "admission_ref": {"type": "string", "pattern": "^admission/sha256/[0-9a-f]{64}$"},
+    "snapshot_ref": {"type": "string", "pattern": "^snapshot/sha256/[0-9a-f]{64}$"},
+    "page": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {"type": ["string", "null"], "maxLength": 1024},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 64}
+      }
+    },
+    "portfolio_list": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "arguments"],
+      "properties": {
+        "tool": {"const": "portfolio_list"},
+        "arguments": {"$ref": "#/$defs/page"}
+      }
+    },
+    "target_get": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "arguments"],
+      "properties": {
+        "tool": {"const": "target_get"},
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["target_id"],
+          "properties": {"target_id": {"$ref": "#/$defs/target_id"}}
+        }
+      }
+    },
+    "seal_selection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "arguments"],
+      "properties": {
+        "tool": {"const": "seal_selection"},
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["decision", "primary_target_id", "ranked_target_ids", "serious_alternatives", "judgment", "source_refs"],
+          "properties": {
+            "decision": {"enum": ["ATTACK", "ABSTAIN_NEEDS_AUDIT"]},
+            "primary_target_id": {"type": ["string", "null"], "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"},
+            "ranked_target_ids": {"type": "array", "maxItems": 8, "uniqueItems": true, "items": {"$ref": "#/$defs/target_id"}},
+            "serious_alternatives": {"type": "array", "maxItems": 7, "items": {"type": "object"}},
+            "judgment": {"type": "object"},
+            "source_refs": {"type": "array", "maxItems": 32, "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 2000}}
+          }
+        }
+      }
+    },
+    "read_released_ballots": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "arguments"],
+      "properties": {
+        "tool": {"const": "read_released_ballots"},
+        "arguments": {"$ref": "#/$defs/page"}
+      }
+    },
+    "commit_route": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "arguments"],
+      "properties": {
+        "tool": {"const": "commit_route"},
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["decision", "target_id", "peer_trigger_refs", "route", "decisive_unknown", "stop_or_pivot_condition", "replication_intent"],
+          "properties": {
+            "decision": {"enum": ["KEEP_PRIMARY", "JOIN_EXISTING", "PIVOT_TO_ALTERNATIVE", "ABSTAIN"]},
+            "target_id": {"type": ["string", "null"], "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"},
+            "peer_trigger_refs": {"type": "array", "maxItems": 16, "uniqueItems": true, "items": {"$ref": "#/$defs/admission_ref"}},
+            "route": {"type": "string", "minLength": 1, "maxLength": 8000},
+            "decisive_unknown": {"type": "string", "minLength": 1, "maxLength": 8000},
+            "stop_or_pivot_condition": {"type": "string", "minLength": 1, "maxLength": 8000},
+            "replication_intent": {"enum": ["INDEPENDENT", "COOPERATIVE", "EXPLICIT_REPLICATION", "NONE"]}
+          }
+        }
+      }
+    },
+    "pivot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "arguments"],
+      "properties": {
+        "tool": {"const": "pivot"},
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["target_id", "route", "reason", "trigger_refs", "stop_or_pivot_condition"],
+          "properties": {
+            "target_id": {"$ref": "#/$defs/target_id"},
+            "route": {"type": "string", "minLength": 1, "maxLength": 8000},
+            "reason": {"type": "string", "minLength": 1, "maxLength": 8000},
+            "trigger_refs": {"type": "array", "maxItems": 16, "uniqueItems": true, "items": {"$ref": "#/$defs/admission_ref"}},
+            "stop_or_pivot_condition": {"type": "string", "minLength": 1, "maxLength": 8000}
+          }
+        }
+      }
+    },
+    "publish_update": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "arguments"],
+      "properties": {
+        "tool": {"const": "publish_update"},
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["update_kind", "title", "summary", "body", "modality", "evidence_status", "claim_ceiling", "relations", "artifact_submission_refs", "next_needs"],
+          "properties": {
+            "update_kind": {"enum": ["CHECKPOINT", "POST_NEED", "CANDIDATE_RESULT", "FINAL_HANDOFF"]},
+            "title": {"type": "string", "minLength": 1, "maxLength": 200},
+            "summary": {"type": "string", "minLength": 1, "maxLength": 4000},
+            "body": {"type": "string", "minLength": 1, "maxLength": 40000},
+            "modality": {"enum": ["NATURAL_MATHEMATICS", "LITERATURE_AUDIT", "COMPUTATION", "CERTIFICATE_SEARCH", "FORMALIZATION", "CRITIQUE", "SYNTHESIS", "MIXED"]},
+            "evidence_status": {"enum": ["CONJECTURAL", "ARGUED", "COMPUTATIONALLY_CHECKED_BY_AGENT", "FORMALLY_CHECKED_BY_AGENT"]},
+            "claim_ceiling": {"type": "string", "minLength": 1, "maxLength": 4000},
+            "relations": {"type": "array", "maxItems": 32, "items": {"type": "object"}},
+            "artifact_submission_refs": {"type": "array", "maxItems": 16, "uniqueItems": true, "items": {"$ref": "#/$defs/admission_ref"}},
+            "next_needs": {"type": "array", "maxItems": 16, "items": {"type": "string", "minLength": 1, "maxLength": 4000}}
+          }
+        }
+      }
+    },
+    "submit_artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "arguments"],
+      "properties": {
+        "tool": {"const": "submit_artifact"},
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "submission_kind", "claim_kind", "statement"],
+          "properties": {
+            "path": {"type": "string", "minLength": 1, "maxLength": 240},
+            "submission_kind": {"enum": ["TARGET_CANDIDATE", "AUXILIARY"]},
+            "claim_kind": {"enum": ["COMPUTATION", "CERTIFICATE", "LEAN", "NATURAL_ARGUMENT", "DATASET", "CODE"]},
+            "statement": {"type": "string", "minLength": 1, "maxLength": 8000}
+          }
+        }
+      }
+    },
+    "verifier_feedback": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "arguments"],
+      "properties": {
+        "tool": {"const": "verifier_feedback"},
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["artifact_submission_ref"],
+          "properties": {"artifact_submission_ref": {"$ref": "#/$defs/admission_ref"}}
+        }
+      }
+    },
+    "pmw_updates_since": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "arguments"],
+      "properties": {
+        "tool": {"const": "pmw_updates_since"},
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["since_snapshot_ref"],
+          "properties": {
+            "since_snapshot_ref": {"$ref": "#/$defs/snapshot_ref"},
+            "snapshot_ref": {"anyOf": [{"$ref": "#/$defs/snapshot_ref"}, {"type": "null"}]},
+            "target_id": {"anyOf": [{"$ref": "#/$defs/target_id"}, {"type": "null"}]},
+            "cursor": {"type": ["string", "null"], "maxLength": 1024},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 64}
+          }
+        }
+      }
+    },
+    "context_status": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "arguments"],
+      "properties": {
+        "tool": {"const": "context_status"},
+        "arguments": {"type": "object", "additionalProperties": false}
+      }
+    }
+  }
+}

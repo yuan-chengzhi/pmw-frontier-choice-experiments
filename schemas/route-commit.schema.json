@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "campaign_id",
+    "life_id",
+    "selection_ballot_ref",
+    "barrier_release_ref",
+    "observed_ballot_set_sha256",
+    "decision",
+    "target_id",
+    "target_card_ref",
+    "peer_trigger_refs",
+    "route",
+    "decisive_unknown",
+    "stop_or_pivot_condition",
+    "replication_intent"
+  ],
+  "properties": {
+    "schema": {"const": "PMW_FRONTIER_ROUTE_COMMIT_1"},
+    "campaign_id": {"type": "string", "minLength": 1, "maxLength": 160},
+    "life_id": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,128}$"},
+    "selection_ballot_ref": {"type": "string", "pattern": "^admission/sha256/[0-9a-f]{64}$"},
+    "barrier_release_ref": {"type": "string", "pattern": "^admission/sha256/[0-9a-f]{64}$"},
+    "observed_ballot_set_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "decision": {"enum": ["KEEP_PRIMARY", "JOIN_EXISTING", "PIVOT_TO_ALTERNATIVE", "ABSTAIN"]},
+    "target_id": {"type": ["string", "null"], "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"},
+    "target_card_ref": {"type": ["string", "null"], "pattern": "^target-card/sha256/[0-9a-f]{64}$"},
+    "peer_trigger_refs": {
+      "type": "array",
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": {"type": "string", "pattern": "^admission/sha256/[0-9a-f]{64}$"}
+    },
+    "route": {"type": "string", "minLength": 1, "maxLength": 8000},
+    "decisive_unknown": {"type": "string", "minLength": 1, "maxLength": 8000},
+    "stop_or_pivot_condition": {"type": "string", "minLength": 1, "maxLength": 8000},
+    "replication_intent": {"enum": ["INDEPENDENT", "COOPERATIVE", "EXPLICIT_REPLICATION", "NONE"]}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"decision": {"const": "ABSTAIN"}}},
+      "then": {
+        "properties": {
+          "target_id": {"type": "null"},
+          "target_card_ref": {"type": "null"}
+        }
+      },
+      "else": {
+        "properties": {
+          "target_id": {"type": "string"},
+          "target_card_ref": {"type": "string"}
+        }
+      }
+    }
+  ]
+}

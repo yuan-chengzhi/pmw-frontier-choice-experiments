@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "experiment_id",
+    "treatment",
+    "status",
+    "zero_model_calls",
+    "zero_network_calls",
+    "active_target_count",
+    "valid_verifier_receipt_count",
+    "context_capability_receipt_present",
+    "context_safety_manifest_present",
+    "launch_authorization_ready",
+    "source_pins_verified",
+    "fresh_world_boundary_verified",
+    "forbidden_runtime_state_absent",
+    "blockers"
+  ],
+  "properties": {
+    "schema": {"const": "PMW_FRONTIER_CHOICE_READINESS_1"},
+    "experiment_id": {"type": "string", "minLength": 1, "maxLength": 160},
+    "treatment": {"type": ["string", "null"], "enum": ["C0", "M01", null]},
+    "status": {"enum": ["READY", "BLOCKED"]},
+    "zero_model_calls": {"const": true},
+    "zero_network_calls": {"const": true},
+    "active_target_count": {"type": "integer", "minimum": 0},
+    "valid_verifier_receipt_count": {"type": "integer", "minimum": 0},
+    "context_capability_receipt_present": {"type": "boolean"},
+    "context_safety_manifest_present": {"type": "boolean"},
+    "launch_authorization_ready": {"type": "boolean"},
+    "source_pins_verified": {"type": "boolean"},
+    "fresh_world_boundary_verified": {"type": "boolean"},
+    "forbidden_runtime_state_absent": {"type": "boolean"},
+    "blockers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "detail"],
+        "properties": {
+          "code": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]{1,127}$"},
+          "detail": {"type": "string", "minLength": 1, "maxLength": 4000}
+        }
+      }
+    }
+  }
+}

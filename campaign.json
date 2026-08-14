@@ -1,0 +1,198 @@
+{
+  "schema": "PMW_FRONTIER_CHOICE_CAMPAIGN_1",
+  "experiment_id": "pmw-live-pi-frontier-choice-2026-08-14",
+  "status": "APPARATUS_PREPARATION_NO_RESEARCH_MODEL_CALLS",
+  "design_class": "EXPLORATORY_FRONTIER_SELECTION_AND_LIVE_COORDINATION_NOT_CAUSAL_ATTRIBUTION",
+  "source_pins": {
+    "agent_math_frontier": {
+      "path": "/Users/ycz/Documents/agent-math-frontier",
+      "git_commit": "f0bb28e5f1e2176fd9a42c356834eed1db9ccd0a",
+      "active_portfolio_path": "data/active-portfolio.json",
+      "active_portfolio_sha256": "af6e026ba012858ccdb0ce8fc6768da3e10c87c2a638f61b89849ccbceb64eed",
+      "problems_path": "data/problems.json",
+      "problems_sha256": "e6a1d6436f6ca318a0c2df535651f919fba22abde0185e1c1047a28bc0f82ee7",
+      "methodology_path": "METHODOLOGY.md",
+      "methodology_sha256": "b5e6c833e2f5295f3df1ce1ea9fe12b53bdc799a36a2be7971e7914b64718f54"
+    },
+    "pmw": {
+      "path": "/Users/ycz/Documents/persistent-mathematical-worlds-r2-c07-apparatus-fix",
+      "git_commit": "4880f184c60bd34181302c5343ec0db95f154851"
+    },
+    "world_kernel": {
+      "path": "/Users/ycz/Documents/world-kernel-frontier-choice-pin",
+      "git_commit": "c1ae08aa8f4bf4e2cdcbedd8e968d5c677ee82fe"
+    },
+    "frankl_runtime_reference": {
+      "path": "/Users/ycz/Documents/pmw-live-pi-frankl-continuation-2026-08-12",
+      "git_commit": "d3cbba06533afa82e2a3f394bdc5baf8cdbb2d3d",
+      "allowed_use": "RUNTIME_DESIGN_REFERENCE_ONLY"
+    },
+    "pi_lean_tools": {
+      "path": "/Users/ycz/Documents/pi-lean-tools",
+      "git_commit": "1136b26f2c71cdf59664c7646013d8f492f81b43"
+    }
+  },
+  "lineage": {
+    "new_campaign": true,
+    "frankl_campaign_continuation": false,
+    "frankl_world_inherited": false,
+    "predecessor_snapshot_ref": null,
+    "predecessor_admission_refs": [],
+    "genesis_policy": "FRESH_WORLD_SEEDED_ONLY_FROM_FROZEN_ACTIVE_TARGET_CARDS",
+    "world_status": "NOT_INITIALIZED"
+  },
+  "portfolio": {
+    "projection_path": "portfolio/active-targets.json",
+    "projection_schema_path": "schemas/active-targets.schema.json",
+    "minimum_active_targets": 3,
+    "selection_source_stage": "active",
+    "agent_visible_excluded_fields": [
+      "recommendation",
+      "selection_note_zh",
+      "fit",
+      "README shortlist prose",
+      "catalog ordering"
+    ]
+  },
+  "protocol": {
+    "phase_order": ["S0_SEALED_SELECTION", "S0_BARRIER_RELEASE", "S1_LIVE_RESEARCH"],
+    "selection_ballot_schema_path": "schemas/selection-ballot.schema.json",
+    "barrier_release_schema_path": "schemas/barrier-release.schema.json",
+    "route_commit_schema_path": "schemas/route-commit.schema.json",
+    "research_update_schema_path": "schemas/research-update.schema.json",
+    "peer_ballots_visible_during_s0": false,
+    "same_wave_pmw_visible_during_s1": true,
+    "assigned_problem_roles": false,
+    "modality_preference": false
+  },
+  "tool_adapter": {
+    "surface_document_path": "docs/TOOL-SURFACE.md",
+    "agent_args_schema_path": "schemas/agent-tool-args.schema.json",
+    "canonical_records_are_tool_arguments": false,
+    "host_envelope_required": true,
+    "host_filled_fields": [
+      "schema",
+      "campaign_id",
+      "life_id",
+      "phase",
+      "projection_sha256",
+      "observed_snapshot_ref",
+      "barrier_id",
+      "barrier_release_ref",
+      "selection_ballot_ref",
+      "route_commit_ref",
+      "attempt_ref",
+      "target_id",
+      "target_card_ref",
+      "artifact_receipt",
+      "verifier_contract_ref"
+    ],
+    "raw_pmw_records_count_as_typed_protocol_records": false
+  },
+  "authority": {
+    "single_global_lean_root": false,
+    "closure_scope": "PER_TARGET_CARD",
+    "verifier_receipt_schema_path": "schemas/verifier-receipt.schema.json",
+    "verifier_receipt_directory": "attestations/verifier-readiness",
+    "solver_may_self_verify_final_result": false
+  },
+  "runtime": {
+    "runner_implemented": true,
+    "preparation_model_calls": 0,
+    "preparation_network_activity": {
+      "occurred": true,
+      "model_provider_calls": 0,
+      "request_count": null,
+      "accounting": "CATEGORY_ONLY_NOT_EXACT_REQUEST_COUNT",
+      "categories": [
+        "PINNED_PYPI_WHEEL_FETCH",
+        "NO_MODEL_SAFE_WEB_TRANSPORT_SMOKE"
+      ]
+    },
+    "compute_kit_manifest_path": "compute-kit/manifest.json",
+    "compute_kit_manifest_sha256": "91f7b4db50cfc13fd030f7049789070b5d11d8b8cd9c3c89d1ec2ba6bd3aa535",
+    "compute_kit_runtime_tree_sha256": "af195fc42b0221a3ab8ff9d86592801b37cd605573356a7562ba12a6504da873",
+    "pi_resolved_cli_path": "/Users/ycz/.local/lib/node_modules/@earendil-works/pi-coding-agent/dist/cli.js",
+    "node_path": "/usr/local/bin/node",
+    "pi_config_dir": "/Users/ycz/.pi/pmw-openai-direct-1m",
+    "sandbox_exec_path": "/usr/bin/sandbox-exec",
+    "loogle_bin_path": "/Users/ycz/Documents/loogle/.lake/build/bin/loogle",
+    "lean_package_source": "/Users/ycz/Documents/loogle/.lake/packages",
+    "mathlib_git_commit": "3218e4a7b146eea135d23dbeccdf73f7a1921a32",
+    "provider": "openai",
+    "model": "gpt-5.6-sol",
+    "api": "openai-responses",
+    "base_url": "https://api.openai.com/v1",
+    "thinking": "max",
+    "context_window_tokens": 1050000,
+    "maximum_input_tokens": 922000,
+    "input_token_count_exclusive_upper_bound": 922000,
+    "maximum_accepted_input_token_count": 921999,
+    "input_token_count_request_cap_per_life": 516,
+    "maximum_output_tokens": 128000,
+    "maximum_artifact_bytes_per_submission": 67108864,
+    "maximum_retained_artifact_bytes_per_life": 67108864,
+    "maximum_long_job_output_bytes_per_job": 67108864,
+    "maximum_retained_long_job_output_bytes_per_life": 67108864,
+    "maximum_verifier_output_bytes_per_call": 4194304,
+    "maximum_retained_verifier_output_bytes_per_life": 33554432,
+    "maximum_workspace_total_bytes_per_life": 4294967296,
+    "maximum_workspace_entries_per_life": 100000,
+    "maximum_workspace_file_bytes": 67108864,
+    "maximum_workspace_depth": 256,
+    "workspace_audit_interval_milliseconds": 500,
+    "minimum_capability_probe_input_tokens": 895000,
+    "maximum_capability_probe_input_tokens": 905000,
+    "http_proxy": "http://127.0.0.1:7890",
+    "https_proxy": "http://127.0.0.1:7890",
+    "no_proxy": "127.0.0.1,localhost",
+    "tls_ca_bundle_path": "/etc/ssl/cert.pem",
+    "tls_ca_bundle_sha256": "9dae8d76e55cb08991f2b672d58999ea15560d910759c16b544f843bdffbb994",
+    "context_capability_receipt_path": ".launch/context-capability-probe.json",
+    "context_capability_attempt_path": ".launch/context-capability-probe-attempt.json",
+    "context_canary_consent_path": ".launch/context-canary-consent.json",
+    "context_safety_manifest_path": ".launch/context-safety.json",
+    "required_context_capability": "DIRECT_OPENAI_1M_SERVER_ATTESTED",
+    "context_status_tool_required": true,
+    "host_soft_landing_required": true,
+    "automatic_compaction": false,
+    "automatic_retry": false,
+    "automatic_replacement": false,
+    "host_summary": false,
+    "persistent_session_turns": 2,
+    "remote_tool_count": 24,
+    "lean_tool_count": 7,
+    "total_tool_count": 33
+  },
+  "treatments": {
+    "C0": {
+      "purpose": "ONE_LIFE_FIXED_TARGET_END_TO_END_APPARATUS_CANARY_EXCLUDED_FROM_SELECTION_ANALYSIS",
+      "life_ids": ["c0-a"],
+      "fixed_target_id": "degree-diameter-3-9-record",
+      "fresh_world": true,
+      "may_seed_m01": false,
+      "authorization_path": ".launch/authorizations/C0.json",
+      "run_root": "runs/C0"
+    },
+    "M01": {
+      "purpose": "FOUR_LIFE_SEALED_CHOICE_AND_LIVE_RESEARCH",
+      "life_ids": ["m01-a", "m01-b", "m01-c", "m01-d"],
+      "fixed_target_id": null,
+      "fresh_world": true,
+      "imports_c0_world": false,
+      "authorization_path": ".launch/authorizations/M01.json",
+      "run_root": "runs/M01"
+    }
+  },
+  "readiness": {
+    "readiness_schema_path": "schemas/readiness-report.schema.json",
+    "authorization_created": false,
+    "launch_permitted": false,
+    "required_blockers_at_this_commit": [
+      "NO_1M_CONTEXT_CAPABILITY_RECEIPT",
+      "NO_CONTEXT_SAFETY_MANIFEST",
+      "NO_LAUNCH_AUTHORIZATION"
+    ]
+  },
+  "claim_ceiling": "DESCRIPTIVE_SELECTION_AND_COORDINATION_BEHAVIOR_ONLY_UNTIL_A_SEPARATE_CONTROLLED_TREATMENT_IS_AUTHORIZED"
+}

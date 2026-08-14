@@ -1,0 +1,108 @@
+# Agent tool surface
+
+Status: implemented launch-gated runtime contract; no paid launch has occurred.
+
+Agent tool arguments express research intent. They are not canonical PMW
+records. For typed actions the host resolves immutable session state, validates
+phase and target eligibility, fills the canonical envelope, and returns the
+admission/receipt. The agent never supplies `campaign_id`, `life_id`, phase,
+projection hash, current snapshot, barrier coordinates, its ballot/route refs,
+current target-card ref, or verifier contract ref.
+
+| Tool family | Agent supplies | Host fills / enforces | Mathematical use |
+|---|---|---|---|
+| `portfolio_list` | cursor, bounded page size | pinned neutral projection and projection hash | inspect all eligible problems without curator ranking |
+| `target_get` | target id | exact active target-card bytes/ref/hash | study statement, baseline, risks and verifier contract |
+| `seal_selection` | attack/abstain decision, ranked choices, alternatives, judgment, evidence refs | S0 phase, campaign/life, projection hash, barrier id; exactly one immutable ballot | make an independent research choice before seeing peers |
+| `read_released_ballots` | cursor, bounded page size | only the complete barrier-released ballot set and its hash | learn peer choices after—not during—S0 |
+| `commit_route` | decision, selected target id, route, uncertainty, stop condition, replication intent, peer triggers | ballot/ref, release/ref, resolved active target/card, initial attempt ref | keep, join or change route after peer reveal |
+| `pivot` | new target id or same-target route, reason, trigger refs, new stop condition | current/previous route and target refs, phase, snapshot; atomically changes session route state | react to overlap, negative evidence or a better opportunity |
+| `publish_update` | update kind, title, summary/body, modality, agent-local evidence label, relations, previously returned `artifact_submission_refs`, next Needs | campaign/life, current target/card, route/attempt refs, snapshot, exact artifact refs resolved from same-target artifact-submission records | checkpoint, post Need, challenge, synthesize, report a target-candidate result, auxiliary result or handoff |
+| PMW raw read/write | bounded lexical query, exact admission ref, raw content and parents | capability, snapshot authorization, limits and provenance; every write returns genuine before/after snapshot refs | preserve exploratory material that does not pretend to satisfy typed protocol state |
+| `pmw_updates_since` | genuine prior snapshot, optional frozen upper snapshot/target filter, page bounds | genuine upper snapshot and admission-set difference | notice same-wave work during research without inventing chronology or importance |
+| PMW graph/relation | subject/ref, direction, bounds | authorized snapshot and structural Graph A view | locate ancestry, descendants, overlap and declared relations; never truth/rank |
+| `submit_artifact` | workspace-relative regular-file path, `submission_kind` (`TARGET_CANDIDATE` or `AUXILIARY`), descriptive claim kind and statement | no-follow exact-byte capture; target/verifier binding; mandatory verifier call only for target candidates; auxiliary no-verifier ceiling | submit an exact machine candidate, or preserve a proof draft, Lean lemma, program, dataset or log without confusing it with closure |
+| `verifier_feedback` | one `artifact_submission_ref` | exact verifier observation and claim ceiling | inspect whether a target candidate passed or failed, or confirm that an auxiliary was capture-only |
+| `context_status` | no arguments | live estimated occupancy, trusted capability receipt and soft thresholds; before every generation a separate awaited gate obtains the exact count for the same immutable projected request from `/v1/responses/input_tokens` and requires `count < 922000` | decide when to checkpoint or finish without trusting catalog metadata, while dispatch safety does not depend on the agent calling the tool |
+| `bash` | command and bounded timeout | sandbox, output cap, foreground workspace-quota pre/post/watchdog audits, process-group cleanup and retained transcript; pinned read-only NetworkX/SymPy/python-sat kit on `PATH`/`PYTHONPATH` | graph computation, symbolic algebra, SAT, Git and local proof work without a package-install detour |
+| `web_search` / `web_fetch` | query/URL and bounds | broker credentials, provenance, pagination/output cap | current literature and status audit |
+| `lean_scout_*` | Lean query/snippet/tactics | pinned project/cache, route-neutral descriptions; no proof authority | discover APIs and test small formal fragments when useful |
+| `long_job_start/status/cancel` | command/job spec, resource/time bounds | durable job id, sandbox, logs, lifecycle/output budgets, workspace audit at start/monitor/status/terminal and process-group kill on violation | run SAT/search/CAS jobs without blocking the research turn or losing provenance |
+
+## Canonical-envelope rules
+
+- `seal_selection` is accepted only in S0 and only once per life.
+- Ballot reads fail closed until a complete `BARRIER_RELEASE` exists.
+- Released-ballot pagination and every mutating response use genuine PMW
+  snapshot refs; a ballot-set digest is never relabeled as a snapshot.
+- `commit_route` is accepted once after release; `pivot` creates a new immutable
+  route state rather than mutating the old record.
+- `publish_update` resolves the session's current route and target server-side.
+  Agent-supplied internal refs are neither needed nor accepted.
+- Raw PMW content is searchable and reusable but cannot masquerade as a ballot,
+  route, checkpoint, verifier receipt or final authority.
+- `submit_artifact` always records exact bytes before any further action.
+  `TARGET_CANDIDATE` means the bytes claim to obey the current target card's
+  frozen candidate schema, so the host always invokes that target's verifier,
+  irrespective of the descriptive `claim_kind`. `AUXILIARY` means capture-only:
+  its result is necessarily `NOT_RUN/AUXILIARY_CAPTURE_ONLY`, consumes no
+  verifier call, and cannot establish target closure. Self-reported hashes are
+  not evidence. Natural-language reasoning is first-class progress, never a
+  pseudo-verifier. Closure requires the frozen target-specific exact verifier,
+  or a no-sorry Lean root only when the target card explicitly freezes its
+  statement, environment, and independent clean-build authority. Such closure
+  remains scoped to that exact target condition and does not certify novelty.
+- Artifact publication is an explicit two-step chain: `submit_artifact` returns
+  an `artifact_submission_ref`, then `publish_update` cites it in
+  `artifact_submission_refs`. `verifier_feedback` accepts the same singular
+  reference. This neutral name covers both target candidates and auxiliary
+  research material; only `submission_kind=TARGET_CANDIDATE` denotes a
+  mathematical target candidate. The host resolves immutable artifact hashes;
+  filesystem paths never enter a typed research update.
+- Artifact capture is bounded twice: 64 MiB for one submission and 64 MiB of
+  cumulative charged payload per life, with duplicates charged. Long jobs
+  retain at most 64 MiB per job and in total per life. Verifier logs retain at
+  most 4 MiB per call and 32 MiB per life. Terminal settlement also revalidates
+  artifact objects/receipts, long-job terminal state and logs, verifier
+  execution receipts/logs/apparatus, and all related cleanup evidence; byte
+  totals alone are insufficient.
+- `context_status` is advisory awareness plus host telemetry. The host soft
+  landing can issue at most one checkpoint and one finalize steer.
+  Independently, the first awaited pre-provider hook freezes the generation
+  payload, sends its count-affecting projection to the exact provider count
+  endpoint, binds both hashes, and allows generation only at 921,999 or below;
+  922,000 is blocked. Count and generation are independent provider operations,
+  each capped at 516 per life (C0 516 and M01 2,064 per ledger), with its attempt
+  audit durably written before dispatch and no retry. Reported generation usage
+  must equal the count or the life fails closed.
+- `pmw_updates_since` is set-difference only. PF4's public view deliberately
+  omits transaction ordinals, so its rows must not be narrated as a time or
+  importance ranking. Retain each returned `snapshot_ref` as the frozen upper
+  snapshot and as the next poll's `since_snapshot_ref`. For a multi-page
+  result, pass both the returned `next_cursor` and that same `snapshot_ref` on
+  every continuation page; later concurrent admissions then cannot perturb
+  the page.
+- S1 ordering is host-enforced, not merely suggested in prose. A life must
+  fully page the released ballot set, commit its own route, and then fully page
+  one global `pmw_list` snapshot before shared-PMW research reads or durable
+  research writes are enabled. The resulting
+  `last_fully_read_snapshot_ref` is the only valid global delta watermark.
+  Mutation responses expose write heads, never read watermarks. A complete
+  unfiltered delta advances the watermark; a target-filtered delta does not,
+  because it may omit cross-target admissions.
+- The workspace budget is per life, never pooled across the four-life wave:
+  4 GiB logical regular-file bytes, 100,000 total entries, and 64 MiB per
+  regular file, with depth 256 and a 500-ms active audit interval. The limits
+  and their accounting semantics are bound into billing consent and launch
+  authorization, not merely runtime defaults. An exceeded or untrustworthy
+  audit latches the life closed. Frozen external `.lake/packages` links are
+  checked but never traversed; local Git/Lean/cache output is counted normally.
+- Foreground bash, long jobs, verifiers, and the Pi life run in detached process
+  groups under host cleanup. Known descendant groups are TERM/KILLed and checked
+  at terminal boundaries. A surviving group, detected escape, or incomplete
+  cleanup is fail-closed settlement evidence, not a successful tool result.
+
+The coordination-tool argument shapes are frozen in
+`schemas/agent-tool-args.schema.json`. Bash, web, PMW transport,
+pi-lean-tools and long-job implementation contracts remain separately pinned
+runtime components inside the implemented, launch-gated runner boundary.

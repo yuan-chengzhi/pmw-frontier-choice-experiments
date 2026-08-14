@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "campaign_id",
+    "barrier_id",
+    "projection_sha256",
+    "expected_life_ids",
+    "ballot_refs_by_life",
+    "ballot_set_sha256",
+    "release_reason",
+    "released_at"
+  ],
+  "properties": {
+    "schema": {"const": "PMW_FRONTIER_BALLOT_BARRIER_RELEASE_1"},
+    "campaign_id": {"type": "string", "minLength": 1, "maxLength": 160},
+    "barrier_id": {"type": "string", "pattern": "^s0-barrier/[A-Za-z0-9._-]{1,128}$"},
+    "projection_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "expected_life_ids": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,128}$"}
+    },
+    "ballot_refs_by_life": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {"type": "string", "pattern": "^admission/sha256/[0-9a-f]{64}$"}
+    },
+    "ballot_set_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "release_reason": {"enum": ["ALL_BALLOTS_SEALED", "FROZEN_TIMEOUT_SETTLED"]},
+    "released_at": {"type": "string", "format": "date-time"}
+  }
+}

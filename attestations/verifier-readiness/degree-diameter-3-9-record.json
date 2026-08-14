@@ -1,0 +1,24 @@
+{
+  "evaluator": {
+    "artifact_sha256": "4867432412b67c84c6705d00808b6bfbdb9a02a3de6acddc86093055a8779705",
+    "command": "-m unittest tests.test_dd39_verifier tests.test_dd39_red_team",
+    "deterministic": true,
+    "kind": "EXACT_EXECUTABLE"
+  },
+  "issued_at": "2026-08-14T11:03:35.770524Z",
+  "issued_by": "campaign-host-local-preflight-v1; output-sha256=3a3f4264787b8e2ec5d9d857403244e2210cd78a8ad10eba28999bf918900fb9",
+  "red_team": {
+    "independent_reviewer": "codex-verifier-red-team-2026-08-14",
+    "known_limitations": [
+      "Both exact graph checkers must agree; timeout, resource failure or disagreement is inconclusive rather than mathematical rejection.",
+      "Novelty must be refreshed against the live maintained table before any external record claim."
+    ],
+    "status": "PASS",
+    "test_vector_sha256": "c463b509c38b3747dc1596ee79b26a2d22b40dfe74fc5dcf173ed207f7805b93"
+  },
+  "schema": "PMW_FRONTIER_VERIFIER_READINESS_RECEIPT_1",
+  "source_commit": "f0bb28e5f1e2176fd9a42c356834eed1db9ccd0a",
+  "status": "PASS",
+  "target_card_sha256": "bdd8f93bcc0fac09eb2a06fff262525b96e92c86486acba50484cd7189d74391",
+  "target_id": "degree-diameter-3-9-record"
+}
