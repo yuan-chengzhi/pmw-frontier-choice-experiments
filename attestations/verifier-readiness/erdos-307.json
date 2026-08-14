@@ -1,0 +1,39 @@
+{
+  "evaluator": {
+    "artifact_sha256": "f1ed0c960cd8ef8a4681674a808673e6092abce0414d473422a2537f212fcf64",
+    "assurance_scope": "MANIFEST_INTEGRITY_AND_OFFLINE_EXECUTION",
+    "deterministic": true,
+    "kind": "EXACT_EXECUTABLE",
+    "smoke_contract": "CANONICAL_EMPTY_OBJECT_MUST_RETURN_AUTHORITATIVE_REJECTION",
+    "suite_command": "python -m unittest tests.test_aim60_red_team tests.test_aim60_verifier tests.test_contracts tests.test_dd39_red_team tests.test_dd39_verifier tests.test_erdos64_red_team tests.test_erdos64_verifier tests.test_experimental_portfolio tests.test_experimental_verifiers tests.test_prepare_activation tests.test_stretched_lr_red_team tests.test_stretched_lr_verifier"
+  },
+  "independent_red_team": {
+    "independent_reviewer": null,
+    "source_receipt_path": null,
+    "source_receipt_sha256": null,
+    "status": "NOT_PERFORMED",
+    "test_vector_sha256": null
+  },
+  "issued_at": "2026-08-14T15:51:56.193766Z",
+  "issued_by": "campaign-host-local-preflight-v2; suite-output-sha256=8b97d61f21101c080a0f7064f93b2744dec55859cbf71f80eb2ee87df3f470fe; smoke-output-sha256=d4e7b9511f3a4330b24f2e5d465c83fd5574da5e0f4b3fd74fb650ec3da6d48d",
+  "passing_candidate_claim_ceiling": "EXACT_FROZEN_PREDICATE_ACCEPTED_NOT_STRICT_RESEARCH_CONCLUSION",
+  "portfolio_assurance": {
+    "claim_scope": "FULL_PROBLEM",
+    "formalization_level": "proof_assistant",
+    "hard_gates": {
+      "exact_target": "pass",
+      "open_status": "pass",
+      "reproducibility": "pass",
+      "valuable_partial_progress": "conditional",
+      "verification_path": "pass"
+    },
+    "portfolio_role": "experimental_active",
+    "strict_stage": "curated",
+    "verification_mode": "exact_rational_then_lean"
+  },
+  "schema": "PMW_FRONTIER_VERIFIER_READINESS_RECEIPT_2",
+  "source_commit": "cd7ec71fd76541f3ee2a5134753aedd1b6ddbf8d",
+  "status": "PASS",
+  "target_card_sha256": "373bb9fdd07b800c778feee66a7aa6848357954d044a775cc480e51db12122b3",
+  "target_id": "erdos-307"
+}

@@ -8,14 +8,14 @@ the source file and Git revision are rechecked before import.
 from __future__ import annotations
 
 import hashlib
-import importlib.util
+import json
 import os
 from pathlib import Path
 import re
+import signal
 import stat
 import subprocess
 import sys
-import threading
 from typing import Mapping
 
 from host.safe_web import _loopback_http_proxy
@@ -24,7 +24,25 @@ from host.safe_web import _loopback_http_proxy
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
 _PROVIDERS = frozenset({"auto", "duckduckgo", "tavily", "exa", "perplexity", "none"})
 _SOURCE_RELATIVE = "world_kernel/search.py"
-_lock = threading.RLock()
+_MAXIMUM_WORKER_RESPONSE_BYTES = 262_144
+_WORKER = r"""
+import hashlib, importlib.util, json, pathlib, sys
+request = json.loads(sys.stdin.buffer.read().decode('utf-8'))
+path = pathlib.Path(request['source_path'])
+raw = path.read_bytes()
+if hashlib.sha256(raw).hexdigest() != request['source_sha256']:
+    raise SystemExit(91)
+spec = importlib.util.spec_from_file_location('pmw_pinned_search_worker', path)
+if spec is None or spec.loader is None:
+    raise SystemExit(92)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+value = module.web_search(query=request['query'], num_results=request['num_results'])
+encoded = json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(',', ':'), sort_keys=True).encode('utf-8')
+if len(encoded) > 262144:
+    raise SystemExit(93)
+sys.stdout.buffer.write(encoded)
+"""
 
 
 class SearchProviderError(RuntimeError):
@@ -56,6 +74,7 @@ class PinnedSearchProvider:
         source_commit: str,
         provider: str = "auto",
         timeout_seconds: int = 30,
+        total_timeout_seconds: int = 30,
         http_proxy: str | None = None,
         https_proxy: str | None = None,
         no_proxy: str | None = None,
@@ -71,6 +90,8 @@ class PinnedSearchProvider:
             or provider not in _PROVIDERS
             or type(timeout_seconds) is not int
             or not 1 <= timeout_seconds <= 120
+            or type(total_timeout_seconds) is not int
+            or total_timeout_seconds != timeout_seconds
         ):
             raise ValueError("invalid pinned search configuration")
         if (http_proxy, https_proxy, no_proxy) != (None, None, None):
@@ -102,6 +123,7 @@ class PinnedSearchProvider:
         self.source_commit = source_commit
         self.provider = provider
         self.timeout_seconds = timeout_seconds
+        self.total_timeout_seconds = total_timeout_seconds
         self.http_proxy = http_proxy
         self.https_proxy = https_proxy
         self.no_proxy = no_proxy
@@ -130,84 +152,83 @@ class PinnedSearchProvider:
         ):
             raise SearchProviderError("PINNED_SEARCH_SOURCE_DRIFT")
         self.source_sha256 = hashlib.sha256(observed).hexdigest()
-
-        module_name = "pmw_frontier_pinned_search_" + self.source_sha256[:16]
-        with _lock:
-            module = sys.modules.get(module_name)
-            if module is None:
-                prior_timeout = os.environ.get("WK_SEARCH_TIMEOUT")
-                os.environ["WK_SEARCH_TIMEOUT"] = str(timeout_seconds)
-                try:
-                    spec = importlib.util.spec_from_file_location(module_name, path)
-                    if spec is None or spec.loader is None:
-                        raise SearchProviderError("PINNED_SEARCH_IMPORT_FAILED")
-                    module = importlib.util.module_from_spec(spec)
-                    sys.modules[module_name] = module
-                    spec.loader.exec_module(module)
-                except BaseException:
-                    sys.modules.pop(module_name, None)
-                    raise
-                finally:
-                    if prior_timeout is None:
-                        os.environ.pop("WK_SEARCH_TIMEOUT", None)
-                    else:
-                        os.environ["WK_SEARCH_TIMEOUT"] = prior_timeout
-            self._module = module
+        self.source_path = path
 
     def web_search(self, *, query: str, num_results: int) -> Mapping[str, object]:
-        # world-kernel selects the provider dynamically from the environment;
-        # bind this campaign's explicit selection without leaking any key.
-        with _lock:
-            prior = os.environ.get("WK_SEARCH_PROVIDER")
-            proxy_prior = {
-                name: os.environ.get(name)
-                for name in (
-                    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "SSL_CERT_FILE",
-                    "REQUESTS_CA_BUNDLE",
-                )
-            }
-            if self.provider == "auto":
-                os.environ.pop("WK_SEARCH_PROVIDER", None)
-            else:
-                os.environ["WK_SEARCH_PROVIDER"] = self.provider
-            for name, value in (
-                ("HTTP_PROXY", self.http_proxy),
-                ("HTTPS_PROXY", self.https_proxy),
-                ("NO_PROXY", self.no_proxy),
-                (
-                    "SSL_CERT_FILE",
-                    str(self.tls_ca_bundle) if self.tls_ca_bundle is not None else None,
-                ),
-                (
-                    "REQUESTS_CA_BUNDLE",
-                    str(self.tls_ca_bundle) if self.tls_ca_bundle is not None else None,
-                ),
-            ):
-                if value is None:
-                    os.environ.pop(name, None)
-                else:
-                    os.environ[name] = value
+        # The pinned provider runs in a dedicated process.  A monotonic parent
+        # timeout can terminate slow-drip HTTP, unlike urllib's inactivity
+        # timeout, and one wedged search cannot retain a global in-process lock
+        # or the broker dispatcher during settlement.
+        if self.tls_ca_bundle is not None:
             try:
-                if self.tls_ca_bundle is not None:
-                    try:
-                        current_ca = self.tls_ca_bundle.read_bytes()
-                    except OSError as exc:
-                        raise SearchProviderError("PINNED_SEARCH_CA_DRIFT") from exc
-                    if hashlib.sha256(current_ca).hexdigest() != self.tls_ca_bundle_sha256:
-                        raise SearchProviderError("PINNED_SEARCH_CA_DRIFT")
-                value = self._module.web_search(
-                    query=query, num_results=num_results
-                )
-            finally:
-                if prior is None:
-                    os.environ.pop("WK_SEARCH_PROVIDER", None)
-                else:
-                    os.environ["WK_SEARCH_PROVIDER"] = prior
-                for name, prior_value in proxy_prior.items():
-                    if prior_value is None:
-                        os.environ.pop(name, None)
-                    else:
-                        os.environ[name] = prior_value
+                current_ca = self.tls_ca_bundle.read_bytes()
+            except OSError as exc:
+                raise SearchProviderError("PINNED_SEARCH_CA_DRIFT") from exc
+            if hashlib.sha256(current_ca).hexdigest() != self.tls_ca_bundle_sha256:
+                raise SearchProviderError("PINNED_SEARCH_CA_DRIFT")
+        environment = {
+            "PATH": "/usr/bin:/bin",
+            "LANG": "C",
+            "LC_ALL": "C",
+            "WK_SEARCH_TIMEOUT": str(self.timeout_seconds),
+        }
+        for name in (
+            "WK_SEARCH_API_KEY", "TAVILY_API_KEY", "EXA_API_KEY",
+            "PERPLEXITY_API_KEY",
+        ):
+            value = os.environ.get(name)
+            if value is not None:
+                environment[name] = value
+        if self.provider != "auto":
+            environment["WK_SEARCH_PROVIDER"] = self.provider
+        for name, value in (
+            ("HTTP_PROXY", self.http_proxy),
+            ("HTTPS_PROXY", self.https_proxy),
+            ("NO_PROXY", self.no_proxy),
+            ("SSL_CERT_FILE", str(self.tls_ca_bundle) if self.tls_ca_bundle else None),
+            ("REQUESTS_CA_BUNDLE", str(self.tls_ca_bundle) if self.tls_ca_bundle else None),
+        ):
+            if value is not None:
+                environment[name] = value
+        request = json.dumps({
+            "source_path": str(self.source_path),
+            "source_sha256": self.source_sha256,
+            "query": query,
+            "num_results": num_results,
+        }, ensure_ascii=False, allow_nan=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
+        process = subprocess.Popen(
+            [sys.executable, "-I", "-c", _WORKER],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=environment,
+            start_new_session=True,
+        )
+        try:
+            stdout, _stderr = process.communicate(
+                request, timeout=self.total_timeout_seconds
+            )
+        except subprocess.TimeoutExpired as exc:
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+                process.communicate(timeout=2)
+            except (ProcessLookupError, subprocess.TimeoutExpired):
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.communicate(timeout=2)
+            raise SearchProviderError("PINNED_SEARCH_TOTAL_TIMEOUT") from exc
+        if (
+            process.returncode != 0
+            or not stdout
+            or len(stdout) > _MAXIMUM_WORKER_RESPONSE_BYTES
+        ):
+            raise SearchProviderError("PINNED_SEARCH_WORKER_FAILED")
+        try:
+            value = json.loads(stdout.decode("utf-8", errors="strict"))
+        except (UnicodeError, json.JSONDecodeError) as exc:
+            raise SearchProviderError("PINNED_SEARCH_INVALID_RESULT") from exc
         if type(value) is not dict:
             raise SearchProviderError("PINNED_SEARCH_INVALID_RESULT")
         return value

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/yuan-chengzhi/pmw-live-pi-frontier-choice-2026-08-14/schemas/active-targets.schema.json",
-  "title": "Neutral agent-visible projection of the AMF active portfolio",
+  "$id": "https://github.com/yuan-chengzhi/pmw-live-pi-frontier-choice-2026-08-14/schemas/eligible-targets.schema.json",
+  "title": "Neutral agent-visible projection of the AMF experimental portfolio",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -12,25 +12,44 @@
     "projection_policy",
     "ordering",
     "excluded_fields",
-    "active_target_count",
+    "eligible_target_count",
+    "audited_active_count",
+    "experimental_active_count",
     "targets"
   ],
   "properties": {
-    "schema": {"const": "PMW_NEUTRAL_ACTIVE_TARGET_PROJECTION_1"},
+    "schema": {"const": "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_2"},
     "campaign_id": {"type": "string", "minLength": 1, "maxLength": 160},
     "source": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["repository", "git_commit", "path", "sha256"],
+      "required": [
+        "repository",
+        "git_commit",
+        "path",
+        "sha256",
+        "problem_catalog_path",
+        "problem_catalog_sha256",
+        "verifier_registry_path",
+        "verifier_registry_sha256",
+        "audited_active_portfolio_path",
+        "audited_active_portfolio_sha256"
+      ],
       "properties": {
         "repository": {"const": "agent-math-frontier"},
-        "git_commit": {"$ref": "#/$defs/commit"},
-        "path": {"const": "data/active-portfolio.json"},
-        "sha256": {"$ref": "#/$defs/sha256"}
+        "git_commit": {"const": "cd7ec71fd76541f3ee2a5134753aedd1b6ddbf8d"},
+        "path": {"const": "data/experimental-portfolio.json"},
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "problem_catalog_path": {"const": "data/problems.json"},
+        "problem_catalog_sha256": {"$ref": "#/$defs/sha256"},
+        "verifier_registry_path": {"const": "data/verifiers.json"},
+        "verifier_registry_sha256": {"$ref": "#/$defs/sha256"},
+        "audited_active_portfolio_path": {"const": "data/active-portfolio.json"},
+        "audited_active_portfolio_sha256": {"$ref": "#/$defs/sha256"}
       }
     },
-    "selection_stage": {"const": "active"},
-    "projection_policy": {"const": "ACTIVE_ONLY_AGENT_NEUTRAL_V1"},
+    "selection_stage": {"const": "experimental_eligible"},
+    "projection_policy": {"const": "EXPERIMENTAL_ELIGIBLE_AGENT_NEUTRAL_V2"},
     "ordering": {"const": "TARGET_ID_ASCENDING"},
     "excluded_fields": {
       "type": "array",
@@ -43,28 +62,66 @@
       ],
       "items": false
     },
-    "active_target_count": {"type": "integer", "minimum": 1},
+    "eligible_target_count": {"const": 14},
+    "audited_active_count": {"const": 3},
+    "experimental_active_count": {"const": 11},
     "targets": {
       "type": "array",
-      "minItems": 1,
+      "minItems": 14,
+      "maxItems": 14,
       "items": {"$ref": "#/$defs/target"}
     }
   },
   "$defs": {
     "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-    "commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
     "problemId": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"},
     "boundedText": {"type": "string", "minLength": 1, "maxLength": 4000},
+    "fileBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "bytes", "sha256"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1, "maxLength": 1024},
+        "bytes": {"type": "integer", "minimum": 1, "maximum": 1073741824},
+        "sha256": {"$ref": "#/$defs/sha256"}
+      }
+    },
+    "hardGates": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "open_status",
+        "exact_target",
+        "verification_path",
+        "valuable_partial_progress",
+        "reproducibility"
+      ],
+      "properties": {
+        "open_status": {"$ref": "#/$defs/gate"},
+        "exact_target": {"$ref": "#/$defs/gate"},
+        "verification_path": {"$ref": "#/$defs/gate"},
+        "valuable_partial_progress": {"$ref": "#/$defs/gate"},
+        "reproducibility": {"$ref": "#/$defs/gate"}
+      }
+    },
+    "gate": {"enum": ["pass", "conditional", "fail", "unknown"]},
     "target": {
       "type": "object",
       "additionalProperties": false,
       "required": [
         "target_id",
+        "portfolio_role",
+        "strict_stage",
+        "hard_gates",
+        "formalization_level",
+        "claim_scope",
+        "verification_mode",
+        "problem_card_sha256",
         "target_card_ref",
         "target_card_sha256",
         "canonical_statement",
         "source_revision",
-        "baseline",
+        "research_context",
         "success_condition",
         "partial_success_conditions",
         "verification_contract",
@@ -75,11 +132,18 @@
       ],
       "properties": {
         "target_id": {"$ref": "#/$defs/problemId"},
+        "portfolio_role": {"enum": ["audited_active", "experimental_active"]},
+        "strict_stage": {"enum": ["active", "curated"]},
+        "hard_gates": {"$ref": "#/$defs/hardGates"},
+        "formalization_level": {"enum": ["proof_assistant", "executable_spec"]},
+        "claim_scope": {"enum": ["FULL_PROBLEM", "RECORD_IMPROVEMENT", "BOUNDED_COUNTEREXAMPLE", "FINITE_INSTANCE", "PARAMETER_RANGE", "SUBCLASS_RESULT", "FORMALIZATION_MILESTONE"]},
+        "verification_mode": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"},
+        "problem_card_sha256": {"$ref": "#/$defs/sha256"},
         "target_card_ref": {"type": "string", "pattern": "^target-card/sha256/[0-9a-f]{64}$"},
         "target_card_sha256": {"$ref": "#/$defs/sha256"},
         "canonical_statement": {"type": "string", "minLength": 1, "maxLength": 20000},
         "source_revision": {"type": "string", "minLength": 1, "maxLength": 2000},
-        "baseline": {"$ref": "#/$defs/agentBrief"},
+        "research_context": {"$ref": "#/$defs/researchContext"},
         "success_condition": {"type": "string", "minLength": 1, "maxLength": 8000},
         "partial_success_conditions": {
           "type": "array",
@@ -105,15 +169,33 @@
           "uniqueItems": true,
           "items": {"$ref": "#/$defs/boundedText"}
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"portfolio_role": {"const": "audited_active"}}, "required": ["portfolio_role"]},
+          "then": {
+            "properties": {
+              "strict_stage": {"const": "active"},
+              "research_context": {"properties": {"evidence_tier": {"const": "AUDITED_ACTIVE_RECEIPTS_VALIDATED"}}}
+            }
+          }
+        },
+        {
+          "if": {"properties": {"portfolio_role": {"const": "experimental_active"}}, "required": ["portfolio_role"]},
+          "then": {
+            "properties": {
+              "strict_stage": {"const": "curated"},
+              "research_context": {"properties": {"evidence_tier": {"const": "EXPERIMENTAL_TARGET_CARD_ONLY_UNAUDITED"}}}
+            }
+          }
+        }
+      ]
     },
-    "agentBrief": {
+    "researchContext": {
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "schema",
-        "problem_id",
-        "as_of",
+        "evidence_tier",
         "status_statement",
         "baseline_facts",
         "known_route_baselines",
@@ -121,9 +203,7 @@
         "provenance_caveats"
       ],
       "properties": {
-        "schema": {"const": "AMF_AGENT_BASELINE_BRIEF_1"},
-        "problem_id": {"$ref": "#/$defs/problemId"},
-        "as_of": {"type": "string", "format": "date"},
+        "evidence_tier": {"enum": ["AUDITED_ACTIVE_RECEIPTS_VALIDATED", "EXPERIMENTAL_TARGET_CARD_ONLY_UNAUDITED"]},
         "status_statement": {"$ref": "#/$defs/boundedText"},
         "baseline_facts": {
           "type": "array",
@@ -135,18 +215,7 @@
         "known_route_baselines": {
           "type": "array",
           "maxItems": 32,
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["id", "scope", "result", "source", "research_consequence"],
-            "properties": {
-              "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"},
-              "scope": {"type": "string", "minLength": 1, "maxLength": 2000},
-              "result": {"$ref": "#/$defs/boundedText"},
-              "source": {"type": "string", "format": "uri", "pattern": "^https://"},
-              "research_consequence": {"$ref": "#/$defs/boundedText"}
-            }
-          }
+          "items": {"$ref": "#/$defs/knownRoute"}
         },
         "verification_caveats": {
           "type": "array",
@@ -164,15 +233,35 @@
         }
       }
     },
+    "knownRoute": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "scope", "result", "source", "research_consequence"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"},
+        "scope": {"type": "string", "minLength": 1, "maxLength": 2000},
+        "result": {"$ref": "#/$defs/boundedText"},
+        "source": {"type": "string", "format": "uri", "pattern": "^https://"},
+        "research_consequence": {"$ref": "#/$defs/boundedText"}
+      }
+    },
     "verificationContract": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["kind", "verifier_id", "manifest_path", "manifest_sha256"],
+      "required": ["kind", "verifier_id", "manifest_path", "manifest_sha256", "registry_path", "registry_sha256", "source_artifacts"],
       "properties": {
         "kind": {"const": "EXACT_EXECUTABLE"},
         "verifier_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,110}\\.v[1-9][0-9]{0,15}$"},
         "manifest_path": {"type": "string", "pattern": "^verifiers/[a-z0-9][a-z0-9._-]{0,110}\\.v[1-9][0-9]{0,15}/manifest\\.json$"},
-        "manifest_sha256": {"$ref": "#/$defs/sha256"}
+        "manifest_sha256": {"$ref": "#/$defs/sha256"},
+        "registry_path": {"const": "data/verifiers.json"},
+        "registry_sha256": {"$ref": "#/$defs/sha256"},
+        "source_artifacts": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/fileBinding"}
+        }
       }
     },
     "candidateContract": {
@@ -181,7 +270,7 @@
       "required": ["media_type", "source_path", "source_sha256", "source_bytes", "schema"],
       "properties": {
         "media_type": {"const": "application/schema+json"},
-        "source_path": {"type": "string", "pattern": "^targets/[a-z0-9][a-z0-9-]{0,127}/candidate\\.schema\\.json$"},
+        "source_path": {"type": "string", "pattern": "^targets/[a-z0-9][a-z0-9-]{0,127}/candidate(?:\\.v[1-9][0-9]{0,15})?\\.schema\\.json$"},
         "source_sha256": {"$ref": "#/$defs/sha256"},
         "source_bytes": {"type": "integer", "minimum": 1, "maximum": 16777216},
         "schema": {
@@ -197,8 +286,9 @@
     "budgetContract": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["limits", "maximum_artifact_bytes", "retain_failures", "stop_conditions"],
+      "required": ["provenance", "limits", "maximum_artifact_bytes", "retain_failures", "stop_conditions"],
       "properties": {
+        "provenance": {"const": "CAMPAIGN_HOST_CONTRACT_NOT_AMF_RECEIPT"},
         "limits": {
           "type": "object",
           "additionalProperties": false,

@@ -9,6 +9,8 @@ The host has structurally restricted your world to the single fixed target
 `{fixed_target_id}`. Call `portfolio_list`, confirm it exposes exactly that one
 card, then call `target_get` and `context_status`. Treat any different target,
 missing card, or untrusted context status as an apparatus fault.
+For this campaign C0's fixed card is the audited degree--diameter `(3,9)`
+target; C0 does not expose or sample M01's 14-target experimental pool.
 
 Do not spend this turn pretending to compare routes that C0 does not offer.
 Use it to understand the fixed card and formulate an honest initial research

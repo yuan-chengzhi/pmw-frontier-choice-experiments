@@ -35,6 +35,7 @@ _ARTIFACT_REF = re.compile(r"^artifact/sha256/[0-9a-f]{64}$")
 _MAXIMUM_MANIFEST_BYTES = 1_048_576
 _MAXIMUM_RECEIPT_BYTES = 1_048_576
 HOST_MAXIMUM_VERIFIER_OUTPUT_BYTES = 4_194_304
+HOST_VERIFIER_CALL_OVERHEAD_SECONDS = 60
 
 
 class VerifierRunnerError(RuntimeError):
@@ -188,6 +189,13 @@ class TargetVerifierBinding:
     verifier_id: str
     manifest_path: str
     manifest_sha256: str
+    timeout_seconds: int
+    portfolio_role: str
+    strict_stage: str
+    claim_scope: str
+    formalization_level: str
+    verification_mode: str
+    hard_gates_sha256: str
 
     def __post_init__(self) -> None:
         if (
@@ -195,6 +203,19 @@ class TargetVerifierBinding:
             or _SHA256.fullmatch(self.target_card_sha256) is None
             or _VERIFIER_ID.fullmatch(self.verifier_id) is None
             or _SHA256.fullmatch(self.manifest_sha256) is None
+            or type(self.timeout_seconds) is not int
+            or not 1 <= self.timeout_seconds <= 86_400
+            or self.portfolio_role not in {"audited_active", "experimental_active"}
+            or self.strict_stage not in {"active", "curated"}
+            or (self.portfolio_role == "audited_active") != (self.strict_stage == "active")
+            or self.claim_scope not in {
+                "FULL_PROBLEM", "RECORD_IMPROVEMENT", "BOUNDED_COUNTEREXAMPLE",
+                "FINITE_INSTANCE", "PARAMETER_RANGE", "SUBCLASS_RESULT",
+                "FORMALIZATION_MILESTONE",
+            }
+            or self.formalization_level not in {"proof_assistant", "executable_spec"}
+            or re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,127}", self.verification_mode) is None
+            or _SHA256.fullmatch(self.hard_gates_sha256) is None
         ):
             raise ValueError("invalid target verifier binding")
 
@@ -279,24 +300,39 @@ class VerifierRunner:
         for binding in self.bindings.values():
             self._load_manifest(binding)
 
-    def _git(self, *arguments: str) -> str:
-        completed = subprocess.run(
-            ["git", "-C", str(self.source_root), *arguments],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            check=False,
-            timeout=20,
-            env={"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"},
+    @staticmethod
+    def _require_deadline(deadline: float) -> float:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise VerifierRunnerError("VERIFIER_HOST_TOTAL_TIMEOUT")
+        return remaining
+
+    def _git(self, *arguments: str, deadline: float | None = None) -> str:
+        timeout = 20.0 if deadline is None else min(
+            20.0, self._require_deadline(deadline)
         )
+        try:
+            completed = subprocess.run(
+                ["git", "-C", str(self.source_root), *arguments],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=False,
+                timeout=timeout,
+                env={"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"},
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise VerifierRunnerError("VERIFIER_HOST_TOTAL_TIMEOUT") from exc
         if completed.returncode != 0:
             raise VerifierRunnerError("VERIFIER_SOURCE_UNAVAILABLE")
         return completed.stdout.decode("utf-8", errors="strict").strip()
 
-    def _verify_source(self) -> None:
-        if self._git("rev-parse", "HEAD") != self.source_commit:
+    def _verify_source(self, *, deadline: float | None = None) -> None:
+        if self._git("rev-parse", "HEAD", deadline=deadline) != self.source_commit:
             raise VerifierRunnerError("VERIFIER_SOURCE_PIN_MISMATCH")
-        if self._git("status", "--porcelain", "--untracked-files=all"):
+        if self._git(
+            "status", "--porcelain", "--untracked-files=all", deadline=deadline
+        ):
             raise VerifierRunnerError("VERIFIER_SOURCE_DIRTY")
 
     def _load_manifest(self, binding: TargetVerifierBinding) -> dict[str, object]:
@@ -316,6 +352,7 @@ class VerifierRunner:
             set(manifest) != expected
             or manifest["schema"] != "AMF_VERIFIER_MANIFEST_1"
             or manifest["verifier_id"] != binding.verifier_id
+            or manifest["timeout_seconds"] != binding.timeout_seconds
             or manifest["network"] is not False
             or type(manifest["timeout_seconds"]) is not int
             or not 1 <= manifest["timeout_seconds"] <= 86_400
@@ -646,6 +683,7 @@ class VerifierRunner:
         target_id: str,
         artifact_receipt: Mapping[str, object],
         artifact_path: Path,
+        deadline_monotonic: float | None = None,
     ) -> dict[str, object]:
         try:
             return self._run(
@@ -653,6 +691,7 @@ class VerifierRunner:
                 target_id=target_id,
                 artifact_receipt=artifact_receipt,
                 artifact_path=artifact_path,
+                deadline_monotonic=deadline_monotonic,
             )
         except VerifierRunnerError as exc:
             if exc.code != "VERIFIER_CALL_LIMIT":
@@ -666,19 +705,29 @@ class VerifierRunner:
         target_id: str,
         artifact_receipt: Mapping[str, object],
         artifact_path: Path,
+        deadline_monotonic: float | None,
     ) -> dict[str, object]:
         if _LIFE_ID.fullmatch(life_id) is None:
             raise VerifierRunnerError("UNKNOWN_LIFE")
         binding = self.bindings.get(target_id)
         if binding is None:
             raise VerifierRunnerError("UNKNOWN_TARGET")
+        deadline = (
+            time.monotonic()
+            + binding.timeout_seconds
+            + HOST_VERIFIER_CALL_OVERHEAD_SECONDS
+            if deadline_monotonic is None
+            else deadline_monotonic
+        )
+        self._require_deadline(deadline)
         with self._lock:
             count = self._counts.get(life_id, 0)
             if count >= self.maximum_calls_per_life:
                 raise VerifierRunnerError("VERIFIER_CALL_LIMIT")
             self._counts[life_id] = count + 1
-        self._verify_source()
+        self._verify_source(deadline=deadline)
         manifest = self._load_manifest(binding)
+        self._require_deadline(deadline)
         expected_receipt_fields = {"artifact_ref", "sha256", "bytes", "life_id"}
         if not expected_receipt_fields <= set(artifact_receipt):
             raise VerifierRunnerError("MALFORMED_ARTIFACT_RECEIPT")
@@ -701,6 +750,7 @@ class VerifierRunner:
         )
         if len(raw_artifact) != size or _sha(raw_artifact) != digest:
             raise VerifierRunnerError("ARTIFACT_STORE_CORRUPT")
+        self._require_deadline(deadline)
 
         working = _safe_relative(
             self.source_root, manifest["working_directory"], "VERIFIER_MANIFEST_INVALID"
@@ -722,7 +772,10 @@ class VerifierRunner:
             process = self._run_bounded(
                 argv=command,
                 cwd=working,
-                timeout_seconds=int(manifest["timeout_seconds"]),
+                timeout_seconds=min(
+                    float(manifest["timeout_seconds"]),
+                    self._require_deadline(deadline),
+                ),
                 output_cap=int(manifest["maximum_output_bytes"]),
                 temporary=temporary,
             )
@@ -731,6 +784,7 @@ class VerifierRunner:
                 temporary.rmdir()
             except OSError:
                 pass
+        self._require_deadline(deadline)
 
         with self._lock:
             retained = len(process.stdout) + len(process.stderr)
@@ -793,6 +847,12 @@ class VerifierRunner:
             "verifier_id": binding.verifier_id,
             "manifest_path": binding.manifest_path,
             "manifest_sha256": binding.manifest_sha256,
+            "portfolio_role": binding.portfolio_role,
+            "strict_stage": binding.strict_stage,
+            "claim_scope": binding.claim_scope,
+            "formalization_level": binding.formalization_level,
+            "verification_mode": binding.verification_mode,
+            "hard_gates_sha256": binding.hard_gates_sha256,
             "command_sha256": _sha(_canonical(command)),
             "sandbox_profile_sha256": _sha(_bounded_regular(
                 self.sandbox_profile, _MAXIMUM_MANIFEST_BYTES, "SANDBOX_PROFILE_UNAVAILABLE"
@@ -821,6 +881,7 @@ class VerifierRunner:
         _atomic_exclusive(
             self.receipt_root / f"{receipt_hash}.json", _canonical(receipt) + b"\n"
         )
+        self._require_deadline(deadline)
         with self._lock:
             self._execution_receipts.setdefault(life_id, []).append(
                 (
@@ -829,10 +890,18 @@ class VerifierRunner:
                 )
             )
         if status == "PASS":
+            role_ceiling = (
+                "This is not a strict research conclusion because the target is "
+                "experimental_active and lacks the full independent audit tier."
+                if binding.portfolio_role == "experimental_active"
+                else "The target is audited_active, but current novelty and any "
+                "promotion to a strict research conclusion still require independent settlement."
+            )
             ceiling = (
-                f"Exact artifact accepted by {binding.verifier_id} for frozen target "
-                f"{target_id}; this does not independently establish current novelty, "
-                "open status, or any broader claim."
+                f"EXACT_FROZEN_PREDICATE_ACCEPTED: exact artifact accepted by "
+                f"{binding.verifier_id} for frozen target {target_id} with claim scope "
+                f"{binding.claim_scope}. {role_ceiling} Machine acceptance is not "
+                "a no-sorry Lean root closure and establishes no broader claim."
             )
         elif status == "REJECTED":
             ceiling = "Exact target verifier rejected this artifact; no target claim is established."

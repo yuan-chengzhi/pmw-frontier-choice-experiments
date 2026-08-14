@@ -111,6 +111,47 @@ class LongJobTests(unittest.TestCase):
         state_path = next((self.root / "host-jobs" / "life-a").glob("*.json"))
         self.assertIn('"state":"COMPLETED"', state_path.read_text(encoding="utf-8"))
 
+    def test_start_deadline_expires_before_any_process_is_spawned(self) -> None:
+        def slow_audit(**_kwargs: object) -> dict[str, object]:
+            time.sleep(0.05)
+            return {}
+
+        with (
+            mock.patch.object(
+                self.manager, "_audit_workspace", side_effect=slow_audit
+            ),
+            mock.patch.object(
+                LongJobManager, "START_TOTAL_TIMEOUT_SECONDS", 0.01
+            ),
+            self.assertRaisesRegex(LongJobError, "START_TOTAL_TIMEOUT"),
+        ):
+            self.manager.start(
+                life_id="life-a", command="sleep 1", timeout_seconds=2
+            )
+        self.assertEqual(self.manager._jobs, {})
+
+    def test_status_never_returns_success_after_total_deadline(self) -> None:
+        started = self.manager.start(
+            life_id="life-a", command="sleep 2", timeout_seconds=3
+        )
+
+        def slow_audit(**_kwargs: object) -> dict[str, object]:
+            time.sleep(0.06)
+            return {}
+
+        with (
+            mock.patch.object(
+                self.manager, "_audit_workspace", side_effect=slow_audit
+            ),
+            mock.patch.object(
+                LongJobManager, "STATUS_TOTAL_TIMEOUT_SECONDS", 0.03
+            ),
+            self.assertRaisesRegex(LongJobError, "STATUS_TOTAL_TIMEOUT"),
+        ):
+            self.manager.status(
+                life_id="life-a", job_id=str(started["job_id"]), wait_ms=0
+            )
+
     def test_pinned_compute_kit_is_available_to_durable_job(self) -> None:
         started = self.manager.start(
             life_id="life-a",

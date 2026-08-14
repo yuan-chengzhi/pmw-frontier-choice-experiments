@@ -6,6 +6,7 @@ import json
 import tempfile
 import types
 import unittest
+from unittest import mock
 
 from host.portfolio_world import PortfolioWorld
 from host.tool_authority import FrontierToolAuthority, LifeToolGate, REMOTE_ACTIONS
@@ -53,14 +54,18 @@ class FakeVerifiers:
         self.run_calls = 0
         self.bindings = {
             f"target-{index}": types.SimpleNamespace(
-                verifier_id=f"fixture.target-{index}.v1"
+                verifier_id=f"fixture.target-{index}.v1",
+                timeout_seconds=5,
             )
             for index in range(1, 4)
         }
 
-    def run(self, *, life_id, target_id, artifact_receipt, artifact_path):
+    def run(
+        self, *, life_id, target_id, artifact_receipt, artifact_path,
+        deadline_monotonic,
+    ):
         self.run_calls += 1
-        del life_id, artifact_path
+        del life_id, artifact_path, deadline_monotonic
         value = verifier_result(artifact_receipt, target_id=target_id)
         value["verifier_id"] = self.bindings[target_id].verifier_id
         return value
@@ -117,7 +122,26 @@ class ToolAuthorityTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temporary.cleanup()
 
+    def review_s0_portfolio(self, life_id: str, tools) -> None:
+        cursor = None
+        observed: set[str] = set()
+        while True:
+            arguments = {"limit": 2}
+            if cursor is not None:
+                arguments["cursor"] = cursor
+            page = tools["portfolio_list"](life_id, arguments)
+            for item in page["items"]:
+                target_id = item["target_id"]
+                observed.add(target_id)
+                tools["target_get"](life_id, {"target_id": target_id})
+            cursor = page["next_cursor"]
+            if cursor is None:
+                break
+        self.assertEqual(observed, {"target-1", "target-2", "target-3"})
+
     def release_and_route(self, *, orient: bool = True) -> None:
+        self.review_s0_portfolio("life-a", self.a)
+        self.review_s0_portfolio("life-b", self.b)
         self.a["seal_selection"]("life-a", ballot("target-1"))
         self.b["seal_selection"]("life-b", ballot("target-2"))
         self.phase_gate.s0_settled("life-a")
@@ -139,10 +163,38 @@ class ToolAuthorityTests(unittest.TestCase):
         self.assertEqual(set(self.a), REMOTE_ACTIONS)
         first = self.a["portfolio_list"]("life-a", {"limit": 2})
         self.assertEqual([item["target_id"] for item in first["items"]], ["target-1", "target-2"])
+        self.assertEqual(
+            first["presentation_order_policy"],
+            "LIFE_SPECIFIC_DETERMINISTIC_ROTATION_NO_PRIORITY",
+        )
+        self.assertEqual(first["presentation_offset"], 0)
         second = self.a["portfolio_list"](
             "life-a", {"limit": 2, "cursor": first["next_cursor"]}
         )
         self.assertEqual([item["target_id"] for item in second["items"]], ["target-3"])
+        self.assertRegex(first["presentation_order_sha256"], r"^[0-9a-f]{64}$")
+        self.assertEqual(
+            first["presentation_order_sha256"],
+            second["presentation_order_sha256"],
+        )
+        with self.assertRaisesRegex(ToolBrokerError, "CURSOR_SNAPSHOT_MISMATCH"):
+            self.b["portfolio_list"](
+                "life-b", {"limit": 2, "cursor": first["next_cursor"]}
+            )
+        rotated = self.b["portfolio_list"]("life-b", {})
+        self.assertEqual(
+            [item["target_id"] for item in rotated["items"]],
+            ["target-2", "target-3", "target-1"],
+        )
+        self.assertEqual(rotated["presentation_offset"], 1)
+        self.assertNotEqual(
+            first["presentation_order_sha256"],
+            rotated["presentation_order_sha256"],
+        )
+        with self.assertRaisesRegex(
+            ToolBrokerError, "S0_PORTFOLIO_ORIENTATION_INCOMPLETE"
+        ):
+            self.a["seal_selection"]("life-a", ballot("target-1"))
         with self.assertRaisesRegex(ToolBrokerError, "AUTHENTICATION_FAILED"):
             self.a["portfolio_list"]("life-b", {})
 
@@ -150,18 +202,18 @@ class ToolAuthorityTests(unittest.TestCase):
         campaign_root = Path(__file__).resolve().parents[1]
         frontier_root = Path("/Users/ycz/Documents/agent-math-frontier")
         projection = json.loads(
-            (campaign_root / "portfolio" / "active-targets.json").read_text()
+            (campaign_root / "portfolio" / "eligible-targets.json").read_text()
         )
         with tempfile.TemporaryDirectory(prefix="frontier-real-cards-") as raw:
             world = PortfolioWorld(
                 root=Path(raw) / "world",
                 campaign_id="candidate-contract-roundtrip",
                 projection_sha256=hashlib.sha256(
-                    (campaign_root / "portfolio" / "active-targets.json").read_bytes()
+                    (campaign_root / "portfolio" / "eligible-targets.json").read_bytes()
                 ).hexdigest(),
                 life_ids=("life-a",),
                 active_target_cards=[
-                    {**target, "stage": "active"}
+                    {**target, "stage": "experimental_eligible"}
                     for target in projection["targets"]
                 ],
             )
@@ -176,6 +228,8 @@ class ToolAuthorityTests(unittest.TestCase):
     def test_pmw_is_barred_in_s0_then_searchable_and_navigable_in_s1(self) -> None:
         with self.assertRaisesRegex(ToolBrokerError, "BARRIER_NOT_RELEASED"):
             self.a["pmw_list"]("life-a", {})
+        self.review_s0_portfolio("life-a", self.a)
+        self.review_s0_portfolio("life-b", self.b)
         self.a["seal_selection"]("life-a", ballot("target-1"))
         self.b["seal_selection"]("life-b", ballot("target-2"))
         self.phase_gate.s0_settled("life-a")
@@ -444,6 +498,8 @@ class ToolAuthorityTests(unittest.TestCase):
         self.assertTrue(following["read_watermark_advanced"])
 
     def test_last_ballot_does_not_expose_released_ballots_inside_s0_turn(self) -> None:
+        self.review_s0_portfolio("life-a", self.a)
+        self.review_s0_portfolio("life-b", self.b)
         self.a["seal_selection"]("life-a", ballot("target-1"))
         self.b["seal_selection"]("life-b", ballot("target-2"))
         self.assertEqual(self.world.phase, "S1_LIVE_RESEARCH")
@@ -525,6 +581,41 @@ class ToolAuthorityTests(unittest.TestCase):
         self.assertEqual(candidate["verifier_status"], "PASS")
         self.assertEqual(self.verifiers.run_calls, 1)
 
+    def test_irreversible_artifact_admission_is_not_reported_as_timeout(self) -> None:
+        self.release_and_route()
+        original_record = self.world.record_artifact_submission
+        clock = iter((100.0, 100.1, 100.2, 200.0))
+
+        def commit_record(*args, **kwargs):
+            return original_record(*args, **kwargs)
+
+        with (
+            mock.patch(
+                "host.tool_authority.time.monotonic",
+                side_effect=lambda: next(clock),
+            ),
+            mock.patch.object(
+                self.world,
+                "record_artifact_submission",
+                side_effect=commit_record,
+            ),
+        ):
+            admitted = self.a["submit_artifact"]("life-a", {
+                "path": "proof.lean",
+                "submission_kind": "AUXILIARY",
+                "claim_kind": "LEAN",
+                "statement": "Irreversible admission response contract.",
+            })
+        self.assertEqual(next(clock), 200.0)
+        self.assertEqual(admitted["verifier_status"], "NOT_RUN")
+        exact = self.a["pmw_get"](
+            "life-a", {"admission_ref": admitted["artifact_submission_ref"]}
+        )
+        self.assertEqual(
+            exact["record"]["content"]["artifact_receipt"]["artifact_ref"],
+            artifact_receipt("life-a")["artifact_ref"],
+        )
+
     def test_fixed_target_authority_structurally_enforces_c0_transitions(self) -> None:
         root = Path(self.temporary.name)
         world = PortfolioWorld(
@@ -561,6 +652,9 @@ class ToolAuthorityTests(unittest.TestCase):
         fixed_ballot = ballot("target-1")
         fixed_ballot["ranked_target_ids"] = ["target-1"]
         fixed_ballot["serious_alternatives"] = []
+        fixed_page = tools["portfolio_list"]("c0-a", {})
+        self.assertEqual([row["target_id"] for row in fixed_page["items"]], ["target-1"])
+        tools["target_get"]("c0-a", {"target_id": "target-1"})
         tools["seal_selection"]("c0-a", fixed_ballot)
         gate.s0_settled("c0-a")
         gate.release_s1()

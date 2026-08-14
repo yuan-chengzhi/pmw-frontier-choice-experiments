@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import threading
+import time
 import unittest
 
 from host.tool_broker import (
@@ -110,6 +111,61 @@ class ToolBrokerTests(unittest.TestCase):
         response = call_endpoint(endpoint, envelope)
         self.assertEqual(response["code"], "AUTHENTICATION_FAILED")
         self.assertEqual(self.calls, [])
+
+    def test_quiescence_counts_queued_work_and_rejects_late_dispatch(self) -> None:
+        self.broker.stop()
+        root = Path(self.temporary.name)
+        started = threading.Event()
+        release = threading.Event()
+        executions = 0
+
+        def slow(_life_id: str, _arguments: dict[str, object]):
+            nonlocal executions
+            executions += 1
+            started.set()
+            release.wait(2)
+            return {"execution": executions}
+
+        self.broker = FrontierToolBroker(
+            socket_root=root / "drain-sockets",
+            observation_log=root / "drain-evidence" / "tools.jsonl",
+            life_handlers={"life-a": {"pmw_search": slow}},
+            maximum_calls_per_life=4,
+            quiescence_timeout_seconds=1,
+        )
+        endpoint = self.broker.start()["life-a"]
+        envelope = sign_envelope(
+            channel_token=endpoint.channel_token,
+            channel_ref=endpoint.channel_ref,
+            tool_call_id=f"pi-frontier-sha256-{91:064x}",
+            action="pmw_search",
+            arguments={"query": "slow"},
+        )
+        responses: list[dict[str, object]] = []
+        request = threading.Thread(
+            target=lambda: responses.append(call_endpoint(endpoint, envelope))
+        )
+        request.start()
+        self.assertTrue(started.wait(1))
+        drained = threading.Event()
+
+        def drain() -> None:
+            self.broker.quiesce_and_wait(("life-a",))
+            drained.set()
+
+        waiter = threading.Thread(target=drain)
+        waiter.start()
+        time.sleep(0.03)
+        self.assertFalse(drained.is_set())
+        release.set()
+        request.join(2)
+        waiter.join(2)
+        self.assertTrue(drained.is_set())
+        self.assertTrue(self.broker.is_quiescent(("life-a",)))
+        self.assertTrue(responses[0]["ok"])
+        rejected = call_endpoint(endpoint, envelope)
+        self.assertEqual(rejected["code"], "BROKER_QUIESCING")
+        self.assertEqual(executions, 1)
 
 
 if __name__ == "__main__":

@@ -16,15 +16,28 @@ not authorize provider use.
 4. Never import the Frankl PMW world, `runs/`, evidence, workspace, summary,
    proof artifact, route, or authorization. Its pin is runtime reference only.
 5. Preserve the S0 barrier: peer ballots remain host-sealed until the complete
-   expected ballot set is released. C0 remains structurally one-target; M01
-   remains the neutral three-target projection.
+   expected ballot set is released. C0 remains structurally restricted to the
+   audited degree--diameter `(3,9)` target. M01 remains the neutral fourteen-
+   target experimental projection: 3 `audited_active` targets and 11
+   `experimental_active` targets. The latter label is eligibility for this
+   experiment, not an assertion that strict activation receipts exist. Preserve
+   the host-recorded deterministic per-life rotation of `portfolio_list`: all
+   lives receive the same set and exact card bytes, only the listing start
+   differs to reduce position anchoring.
 6. Preserve modality neutrality. Natural-language mathematics and auxiliary
    artifacts are first-class progress, but only `TARGET_CANDIDATE` invokes a
    target verifier. Do not add a natural-language pseudo-verifier or let an
    auxiliary obtain a PASS. Recognize closure only from the frozen
    target-specific exact verifier, or from an independently clean-built
-   no-sorry Lean root when a target card explicitly defines that closure path;
-   neither route silently establishes novelty or a broader claim.
+   no-sorry Lean root when a target card explicitly defines that closure path.
+   In this v2 projection all fourteen current candidate closure paths are the
+   exact executable contracts. A `proof_assistant` level records pinned
+   upstream statement metadata only: this campaign does not implement Lean-root
+   admission, so any Lean output remains auxiliary.
+   A machine PASS on an `experimental_active` target closes only its frozen
+   executable condition; it does not manufacture strict activation,
+   independent checker review, novelty, current-record status, Lean closure,
+   or a broader claim.
 7. Preserve the exact 33-tool surface, sequential sibling execution, sandbox,
    authorization-bound workspace quota, safe-Web boundary, source pins, exact
    `/v1/responses/input_tokens` gate, independent 516-per-life count and

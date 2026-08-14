@@ -22,6 +22,7 @@ import socket
 import socketserver
 import stat
 import threading
+import time
 from typing import Callable, Mapping
 
 
@@ -159,6 +160,9 @@ class _LifeDispatcher:
         self._maximum_calls = maximum_calls
         self._observation_sink = observation_sink
         self._lock = threading.RLock()
+        self._activity = threading.Condition()
+        self._outstanding = 0
+        self._accepting = True
         self._responses: dict[str, tuple[str, dict[str, object], int]] = {}
 
     def _error(self, code: str) -> dict[str, object]:
@@ -166,6 +170,23 @@ class _LifeDispatcher:
         return {"code": selected, "ok": False, "protocol": PROTOCOL}
 
     def dispatch(self, envelope: Mapping[str, object]) -> dict[str, object]:
+        # Count before entering the serial replay/handler lock.  A request
+        # queued behind a long verifier is therefore visible to the settlement
+        # barrier and cannot slip through a transient zero-active observation.
+        with self._activity:
+            if not self._accepting:
+                return self._error("BROKER_QUIESCING")
+            self._outstanding += 1
+        try:
+            return self._dispatch_serialized(envelope)
+        finally:
+            with self._activity:
+                self._outstanding -= 1
+                self._activity.notify_all()
+
+    def _dispatch_serialized(
+        self, envelope: Mapping[str, object]
+    ) -> dict[str, object]:
         with self._lock:
             request_bytes = b""
             request_hash = "0" * 64
@@ -273,6 +294,22 @@ class _LifeDispatcher:
             )
             return response
 
+    def seal_and_wait(self, deadline: float) -> bool:
+        """Reject new dispatches and drain every already queued/active one."""
+
+        with self._activity:
+            self._accepting = False
+            while self._outstanding:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                self._activity.wait(remaining)
+            return True
+
+    def quiescence_state(self) -> tuple[bool, int]:
+        with self._activity:
+            return (not self._accepting, self._outstanding)
+
     def _observe(
         self,
         *,
@@ -300,6 +337,10 @@ class _LifeDispatcher:
 
 class _ThreadingUnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     daemon_threads = False
+    # server_close is intentionally a drain barrier.  The coordinator seals
+    # and drains dispatchers before taking its world snapshot; final shutdown
+    # repeats that lossless policy instead of orphaning mutating handlers.
+    block_on_close = True
     allow_reuse_address = False
 
 
@@ -378,6 +419,7 @@ class FrontierToolBroker:
         observation_log: Path,
         life_handlers: Mapping[str, Mapping[str, ToolHandler]],
         maximum_calls_per_life: int,
+        quiescence_timeout_seconds: float = 555.0,
     ) -> None:
         self.socket_root = Path(socket_root)
         self.observation_log = Path(observation_log)
@@ -395,10 +437,17 @@ class FrontierToolBroker:
                 raise ValueError("invalid broker action")
         if type(maximum_calls_per_life) is not int or maximum_calls_per_life <= 0:
             raise ValueError("invalid call limit")
+        if (
+            type(quiescence_timeout_seconds) not in {int, float}
+            or not 0 < quiescence_timeout_seconds <= 900
+        ):
+            raise ValueError("invalid quiescence timeout")
         self._maximum_calls = maximum_calls_per_life
+        self.quiescence_timeout_seconds = float(quiescence_timeout_seconds)
         self._observation_lock = threading.RLock()
         self._sequence = 0
         self._servers: list[tuple[_ToolServer, threading.Thread]] = []
+        self._dispatchers: dict[str, _LifeDispatcher] = {}
         self._endpoints: dict[str, ToolEndpoint] = {}
 
     @property
@@ -453,6 +502,7 @@ class FrontierToolBroker:
             )
             thread.start()
             self._servers.append((server, thread))
+            self._dispatchers[life_id] = dispatcher
             self._endpoints[life_id] = ToolEndpoint(
                 life_id=life_id,
                 socket_path=path,
@@ -462,16 +512,61 @@ class FrontierToolBroker:
             )
         return self.endpoints
 
+    def quiesce_and_wait(self, life_ids: tuple[str, ...] | None = None) -> None:
+        selected = tuple(sorted(self._dispatchers)) if life_ids is None else life_ids
+        if (
+            not selected
+            or tuple(sorted(selected)) != selected
+            or len(set(selected)) != len(selected)
+            or any(life_id not in self._dispatchers for life_id in selected)
+        ):
+            raise RuntimeError("invalid broker quiescence life set")
+        deadline = time.monotonic() + self.quiescence_timeout_seconds
+        # Seal every life before waiting on any one life, so another life
+        # cannot enter while an earlier dispatcher is being drained.
+        for life_id in selected:
+            dispatcher = self._dispatchers[life_id]
+            with dispatcher._activity:
+                dispatcher._accepting = False
+        timed_out = [
+            life_id
+            for life_id in selected
+            if not self._dispatchers[life_id].seal_and_wait(deadline)
+        ]
+        if timed_out:
+            raise RuntimeError(
+                "broker quiescence deadline exceeded: " + ",".join(timed_out)
+            )
+
+    def is_quiescent(self, life_ids: tuple[str, ...]) -> bool:
+        return bool(life_ids) and all(
+            life_id in self._dispatchers
+            and self._dispatchers[life_id].quiescence_state() == (True, 0)
+            for life_id in life_ids
+        )
+
     def stop(self) -> None:
         failures: list[str] = []
         for server, _thread in self._servers:
             server.shutdown()
+        if self._dispatchers:
+            try:
+                self.quiesce_and_wait(tuple(sorted(self._dispatchers)))
+            except BaseException as exc:
+                failures.append(f"quiescence:{type(exc).__name__}")
         for server, thread in self._servers:
-            server.server_close()
+            try:
+                # block_on_close=True drains non-daemon request threads even
+                # after a quiescence timeout; shutdown can fail closed but may
+                # never orphan a late world mutation.
+                server.server_close()
+            except BaseException as exc:
+                failures.append(f"server-close:{type(exc).__name__}")
             thread.join(timeout=10)
             if thread.is_alive():
                 failures.append(thread.name)
         self._servers.clear()
+        self._dispatchers.clear()
         self._endpoints.clear()
         try:
             self.socket_root.rmdir()

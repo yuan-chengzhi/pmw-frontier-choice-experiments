@@ -1,0 +1,39 @@
+{
+  "evaluator": {
+    "artifact_sha256": "c133240e078ab9ff9da907d4f6e2f6579e478b574d131f6e52ae3787812ce5e8",
+    "assurance_scope": "MANIFEST_INTEGRITY_AND_OFFLINE_EXECUTION",
+    "deterministic": true,
+    "kind": "EXACT_EXECUTABLE",
+    "smoke_contract": "CANONICAL_EMPTY_OBJECT_MUST_RETURN_AUTHORITATIVE_REJECTION",
+    "suite_command": "python -m unittest tests.test_aim60_red_team tests.test_aim60_verifier tests.test_contracts tests.test_dd39_red_team tests.test_dd39_verifier tests.test_erdos64_red_team tests.test_erdos64_verifier tests.test_experimental_portfolio tests.test_experimental_verifiers tests.test_prepare_activation tests.test_stretched_lr_red_team tests.test_stretched_lr_verifier"
+  },
+  "independent_red_team": {
+    "independent_reviewer": null,
+    "source_receipt_path": null,
+    "source_receipt_sha256": null,
+    "status": "NOT_PERFORMED",
+    "test_vector_sha256": null
+  },
+  "issued_at": "2026-08-14T15:51:56.516245Z",
+  "issued_by": "campaign-host-local-preflight-v2; suite-output-sha256=8b97d61f21101c080a0f7064f93b2744dec55859cbf71f80eb2ee87df3f470fe; smoke-output-sha256=db62f43aa8e1c67eabd63d0bd4e953785871ea347976b7f147e9fd1eae7c87f2",
+  "passing_candidate_claim_ceiling": "EXACT_FROZEN_PREDICATE_ACCEPTED_NOT_STRICT_RESEARCH_CONCLUSION",
+  "portfolio_assurance": {
+    "claim_scope": "RECORD_IMPROVEMENT",
+    "formalization_level": "proof_assistant",
+    "hard_gates": {
+      "exact_target": "pass",
+      "open_status": "pass",
+      "reproducibility": "conditional",
+      "valuable_partial_progress": "pass",
+      "verification_path": "pass"
+    },
+    "portfolio_role": "experimental_active",
+    "strict_stage": "curated",
+    "verification_mode": "exact_graph_or_sat_certificate_then_lean"
+  },
+  "schema": "PMW_FRONTIER_VERIFIER_READINESS_RECEIPT_2",
+  "source_commit": "cd7ec71fd76541f3ee2a5134753aedd1b6ddbf8d",
+  "status": "PASS",
+  "target_card_sha256": "a5a10fa1c100ca492388ee729f04a897b33e1411aba3e844a6cf9cf1fe6f323d",
+  "target_id": "ramsey-r55"
+}

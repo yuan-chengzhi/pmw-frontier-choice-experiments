@@ -1,23 +1,38 @@
 {
   "evaluator": {
     "artifact_sha256": "4867432412b67c84c6705d00808b6bfbdb9a02a3de6acddc86093055a8779705",
-    "command": "-m unittest tests.test_dd39_verifier tests.test_dd39_red_team",
+    "assurance_scope": "MANIFEST_INTEGRITY_AND_OFFLINE_EXECUTION",
     "deterministic": true,
-    "kind": "EXACT_EXECUTABLE"
+    "kind": "EXACT_EXECUTABLE",
+    "smoke_contract": "CANONICAL_EMPTY_OBJECT_MUST_RETURN_AUTHORITATIVE_REJECTION",
+    "suite_command": "python -m unittest tests.test_aim60_red_team tests.test_aim60_verifier tests.test_contracts tests.test_dd39_red_team tests.test_dd39_verifier tests.test_erdos64_red_team tests.test_erdos64_verifier tests.test_experimental_portfolio tests.test_experimental_verifiers tests.test_prepare_activation tests.test_stretched_lr_red_team tests.test_stretched_lr_verifier"
   },
-  "issued_at": "2026-08-14T11:03:35.770524Z",
-  "issued_by": "campaign-host-local-preflight-v1; output-sha256=3a3f4264787b8e2ec5d9d857403244e2210cd78a8ad10eba28999bf918900fb9",
-  "red_team": {
+  "independent_red_team": {
     "independent_reviewer": "codex-verifier-red-team-2026-08-14",
-    "known_limitations": [
-      "Both exact graph checkers must agree; timeout, resource failure or disagreement is inconclusive rather than mathematical rejection.",
-      "Novelty must be refreshed against the live maintained table before any external record claim."
-    ],
+    "source_receipt_path": "targets/degree-diameter-3-9-record/evidence/receipts/red-team-pmw-frontier-choice-2026-08-14.json",
+    "source_receipt_sha256": "99389e6fcd026a48560f80c7ddc15628c408d9d465bf3cd56f5224f7ce373f69",
     "status": "PASS",
     "test_vector_sha256": "c463b509c38b3747dc1596ee79b26a2d22b40dfe74fc5dcf173ed207f7805b93"
   },
-  "schema": "PMW_FRONTIER_VERIFIER_READINESS_RECEIPT_1",
-  "source_commit": "f0bb28e5f1e2176fd9a42c356834eed1db9ccd0a",
+  "issued_at": "2026-08-14T15:51:56.116698Z",
+  "issued_by": "campaign-host-local-preflight-v2; suite-output-sha256=8b97d61f21101c080a0f7064f93b2744dec55859cbf71f80eb2ee87df3f470fe; smoke-output-sha256=abf51485feb2d2338bc8c0bdc81d1007eebab1307cbaede4e34ba1fc57881935",
+  "passing_candidate_claim_ceiling": "EXACT_FROZEN_PREDICATE_ACCEPTANCE_ELIGIBLE_FOR_STRICT_RESEARCH_REVIEW_NOT_AUTOMATIC_NOVELTY",
+  "portfolio_assurance": {
+    "claim_scope": "RECORD_IMPROVEMENT",
+    "formalization_level": "executable_spec",
+    "hard_gates": {
+      "exact_target": "pass",
+      "open_status": "pass",
+      "reproducibility": "pass",
+      "valuable_partial_progress": "pass",
+      "verification_path": "pass"
+    },
+    "portfolio_role": "audited_active",
+    "strict_stage": "active",
+    "verification_mode": "exact_degree_connectivity_and_bfs_diameter_checker"
+  },
+  "schema": "PMW_FRONTIER_VERIFIER_READINESS_RECEIPT_2",
+  "source_commit": "cd7ec71fd76541f3ee2a5134753aedd1b6ddbf8d",
   "status": "PASS",
   "target_card_sha256": "bdd8f93bcc0fac09eb2a06fff262525b96e92c86486acba50484cd7189d74391",
   "target_id": "degree-diameter-3-9-record"

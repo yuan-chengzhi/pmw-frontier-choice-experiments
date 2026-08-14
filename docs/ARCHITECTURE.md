@@ -3,14 +3,14 @@
 ```text
 agent-math-frontier @ pinned commit
         |
-        | active-only neutral projection
+        | neutral experimental projection (3 audited + 11 experimental)
         v
 fresh portfolio PMW
   |-- target-card roots
   |-- sealed S0 ballots -- barrier release -- S1 route commits
   `-- target-rooted research subgraphs
           |
-          `-- target-specific verifier/reviewer receipts
+          `-- target-specific verifier receipts + tiered review evidence
 
 each life sandbox
   |-- private writable workspace + pinned Lean packages/tools
@@ -19,7 +19,8 @@ each life sandbox
 
 host runtime authorities
   |-- persistent Pi RPC supervisor (S0 + barrier + S1, one monotonic deadline)
-  |-- authenticated/idempotent PMW tool broker
+  |-- authenticated/idempotent PMW tool broker with absolute action deadlines
+  |     `-- terminal seal + queued/active drain before world snapshot
   |-- exact artifact store + 64 MiB/life integrity/retention settlement
   |-- target verifier runner + 4 MiB/call, 32 MiB/life evidence settlement
   |-- safe Web/search + long jobs with 64 MiB/life log/evidence settlement
@@ -37,8 +38,32 @@ first-class research state, not a pseudo-verifier. Only a frozen target-specific
 exact verifier—or a no-sorry Lean root under a target's explicitly frozen
 statement/environment and independent clean build—can establish target-scoped
 machine closure. Independent novelty and broader-claim review remain separate.
+M01 eligibility is deliberately broader than strict activation: all fourteen
+cards have a frozen candidate/verifier path, while only three carry the full
+independent audit tier. The projection preserves that distinction and the
+cards' hard gates. A machine PASS on one of the other eleven does not promote
+the card, certify novelty or current status, or become Lean closure.
+All fourteen current candidate paths are executable JSON verifiers. The six
+`proof_assistant` labels preserve upstream-statement metadata only; no card in
+this treatment freezes a Lean-root admission and clean-build authority.
+Agent-produced Lean files therefore remain auxiliary artifacts here.
+The agent-facing list uses a host-recorded deterministic rotation per life to
+reduce position anchoring. This changes only the start of the same fourteen-card
+cycle; IDs, eligibility, exact card bytes and projection identity remain the
+same, and the order grants no rank.
+List rows are deliberately only an ID/ref/hash index; exact semantics come from
+`target_get`. The host binds page cursors to the life-specific order hash and
+refuses the S0 ballot until that life has enumerated the whole index and loaded
+every exact card.
 The compute kit is apparatus rather than world state: it expands executable
 methods uniformly across routes but adds no ranking, claim, fact or closure.
+The broker is also a settlement boundary, not only a transport adapter. A
+client-side timeout never makes an in-flight handler disappear: queued and
+active calls remain tracked, every life is sealed after finish, and the host
+waits for quiescence before taking the authoritative snapshot. Failure to
+drain is recorded as apparatus failure. Killable Web/search/verifier processes
+have absolute host totals; arbitrary local filesystem syscalls are not claimed
+to be preemptible and cannot be hidden behind an early successful settlement.
 
 The Frankl repository is not an ancestor world. Its pinned commit is a code and
 runtime reference only; copying its canonical world would invalidate the fresh

@@ -374,6 +374,12 @@ class AssemblyFixture:
                     "no_proxy": "127.0.0.1,localhost",
                     "tls_ca_bundle_path": "/etc/ssl/cert.pem",
                     "tls_ca_bundle_sha256": "9dae8d76e55cb08991f2b672d58999ea15560d910759c16b544f843bdffbb994",
+                    "web_action_total_timeout_milliseconds": 180_000,
+                    "submit_artifact_host_timeout_milliseconds": 510_000,
+                    "broker_quiescence_timeout_milliseconds": 555_000,
+                    "remote_action_deadlines_milliseconds": dict(
+                        runtime_setup.FROZEN_REMOTE_ACTION_DEADLINES_MS
+                    ),
                 },
             },
             manifest_raw=b"{}",
@@ -388,6 +394,13 @@ class AssemblyFixture:
                 verifier_id=f"fixture.verifier{index}.v1",
                 manifest_path=f"verifiers/{index}/manifest.json",
                 manifest_sha256=str(index + 3) * 64,
+                timeout_seconds=420,
+                portfolio_role="audited_active",
+                strict_stage="active",
+                claim_scope="FULL_PROBLEM",
+                formalization_level="executable_spec",
+                verification_mode="fixture_exact",
+                hard_gates_sha256="a" * 64,
             )
             for index in range(1, 4)
         )
@@ -398,7 +411,19 @@ class AssemblyFixture:
                 "target_card_ref": (
                     f"target-card/sha256/{binding.target_card_sha256}"
                 ),
-                "stage": "active",
+                "stage": "experimental_eligible",
+                "portfolio_role": "audited_active",
+                "strict_stage": "active",
+                "hard_gates": {
+                    "exact_target": "pass",
+                    "open_status": "pass",
+                    "reproducibility": "pass",
+                    "valuable_partial_progress": "pass",
+                    "verification_path": "pass",
+                },
+                "formalization_level": "executable_spec",
+                "claim_scope": "FULL_PROBLEM",
+                "verification_mode": "fixture_exact",
             }
             for binding in bindings
         )
@@ -804,7 +829,22 @@ class ProjectionBindingTests(unittest.TestCase):
             relative = f"verifiers/target-{index}/manifest.json"
             path = root / relative
             path.parent.mkdir(parents=True)
-            raw = f'{{"fixture":{index}}}\n'.encode()
+            checker_relative = f"verifiers/target-{index}/check.py"
+            checker_raw = b"#!/usr/bin/env python3\nraise SystemExit(1)\n"
+            checker_path = root / checker_relative
+            checker_path.write_bytes(checker_raw)
+            checker_path.chmod(0o755)
+            source_artifacts = [{
+                "path": checker_relative,
+                "bytes": len(checker_raw),
+                "sha256": hashlib.sha256(checker_raw).hexdigest(),
+            }]
+            raw = json.dumps({
+                "binds_verification_mode": "fixture_exact",
+                "fixture": index,
+                "timeout_seconds": 420,
+                "source_artifacts": source_artifacts,
+            }, sort_keys=True, separators=(",", ":")).encode() + b"\n"
             path.write_bytes(raw)
             candidate_relative = f"targets/target-{index}/candidate.schema.json"
             candidate_path = root / candidate_relative
@@ -845,6 +885,7 @@ class ProjectionBindingTests(unittest.TestCase):
             metadata[index] = {
                 "manifest_path": relative,
                 "manifest_sha256": hashlib.sha256(raw).hexdigest(),
+                "source_artifacts": source_artifacts,
                 "candidate": candidate,
                 "candidate_binding": candidate_binding,
                 "card_sha256": card_sha,
@@ -852,31 +893,46 @@ class ProjectionBindingTests(unittest.TestCase):
             active_rows.append({
                 "problem_id": f"target-{index}",
                 "problem_card_sha256": "a" * 64,
-                "target_bundle": {
-                    "path": f"targets/target-{index}/target-bundle.json",
-                    "bytes": 1,
-                    "sha256": "b" * 64,
+                "target_card": {
+                    "path": card_relative,
+                    "bytes": len(card_raw),
+                    "sha256": card_sha,
                 },
-                "target_card_sha256": card_sha,
-                "verification_mode": "fixture-exact",
+                "verification_mode": "fixture_exact",
                 "verifier_id": f"fixture.target{index}.v1",
                 "claim_scope": "FINITE_INSTANCE",
+                "role": "audited_active",
+                "strict_stage": "active",
+                "formalization_level": "executable_spec",
+                "hard_gates": {
+                    "exact_target": "pass",
+                    "open_status": "pass",
+                    "reproducibility": "pass",
+                    "valuable_partial_progress": "pass",
+                    "verification_path": "pass",
+                },
             })
         active = {
-            "schema": "AMF_ACTIVE_PORTFOLIO_1",
+            "schema": "AMF_EXPERIMENTAL_PORTFOLIO_1",
             "source_schema_version": 1,
             "problem_card_schema": "AMF_PROBLEM_CARD_1",
             "as_of": "2026-08-14",
             "problem_catalog_sha256": "c" * 64,
             "verifier_registry_sha256": "d" * 64,
             "targets": active_rows,
+            "summary": {
+                "audited_active": 3,
+                "experimental_active": 0,
+                "total": 3,
+                "verifier_regression_only": 0,
+            },
         }
-        active["portfolio_ref"] = "active-portfolio/sha256/" + hashlib.sha256(
+        active["portfolio_ref"] = "experimental-portfolio/sha256/" + hashlib.sha256(
             runtime_setup._canonical({
-                "domain": "AMF_ACTIVE_PORTFOLIO_1", "value": active,
+                "domain": "AMF_EXPERIMENTAL_PORTFOLIO_1", "value": active,
             })
         ).hexdigest()
-        active_path = root / "data" / "active-portfolio.json"
+        active_path = root / "data" / "experimental-portfolio.json"
         active_path.parent.mkdir()
         active_raw = json.dumps(
             active, sort_keys=True, separators=(",", ":")
@@ -902,9 +958,7 @@ class ProjectionBindingTests(unittest.TestCase):
         for index in range(1, 4):
             entry = metadata[index]
             baseline: dict[str, object] = {
-                "schema": "AMF_AGENT_BASELINE_BRIEF_1",
-                "problem_id": f"target-{index}",
-                "as_of": "2026-08-14",
+                "evidence_tier": "AUDITED_ACTIVE_RECEIPTS_VALIDATED",
                 "status_statement": "The fixture target remains open.",
                 "baseline_facts": ["One neutral fixture fact."],
                 "known_route_baselines": [],
@@ -917,11 +971,24 @@ class ProjectionBindingTests(unittest.TestCase):
             candidate_binding = entry["candidate_binding"]
             targets.append({
                 "target_id": f"target-{index}",
+                "portfolio_role": "audited_active",
+                "strict_stage": "active",
+                "hard_gates": {
+                    "exact_target": "pass",
+                    "open_status": "pass",
+                    "reproducibility": "pass",
+                    "valuable_partial_progress": "pass",
+                    "verification_path": "pass",
+                },
+                "formalization_level": "executable_spec",
+                "claim_scope": "FINITE_INSTANCE",
+                "verification_mode": "fixture_exact",
+                "problem_card_sha256": "a" * 64,
                 "target_card_ref": f"target-card/sha256/{card_sha}",
                 "target_card_sha256": card_sha,
                 "canonical_statement": f"Fixture statement {index}.",
                 "source_revision": "fixture-revision",
-                "baseline": baseline,
+                "research_context": baseline,
                 "success_condition": "Produce an exact fixture certificate.",
                 "partial_success_conditions": ["Retain a bounded lemma."],
                 "verification_contract": {
@@ -929,6 +996,9 @@ class ProjectionBindingTests(unittest.TestCase):
                     "verifier_id": f"fixture.target{index}.v1",
                     "manifest_path": entry["manifest_path"],
                     "manifest_sha256": entry["manifest_sha256"],
+                    "registry_path": "data/verifiers.json",
+                    "registry_sha256": "d" * 64,
+                    "source_artifacts": entry["source_artifacts"],
                 },
                 "candidate_contract": {
                     "media_type": "application/schema+json",
@@ -938,6 +1008,7 @@ class ProjectionBindingTests(unittest.TestCase):
                     "schema": entry["candidate"],
                 },
                 "budget_contract": {
+                    "provenance": "CAMPAIGN_HOST_CONTRACT_NOT_AMF_RECEIPT",
                     "limits": dict(runtime_setup.FROZEN_BUDGET_LIMITS),
                     "maximum_artifact_bytes": 67_108_864,
                     "retain_failures": True,
@@ -947,29 +1018,35 @@ class ProjectionBindingTests(unittest.TestCase):
                 "risks": ["Fixture-only risk."],
             })
         excluded = [
+            "fit",
             "recommendation",
             "selection_note_zh",
-            "fit",
-            "README shortlist prose",
-            "catalog ordering",
         ]
         projection = {
-            "schema": "PMW_NEUTRAL_ACTIVE_TARGET_PROJECTION_1",
+            "schema": "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_2",
             "campaign_id": "fixture-campaign",
             "source": {
                 "repository": "agent-math-frontier",
                 "git_commit": frontier.commit,
-                "path": "data/active-portfolio.json",
+                "path": "data/experimental-portfolio.json",
                 "sha256": hashlib.sha256(active_raw).hexdigest(),
+                "problem_catalog_path": "data/problems.json",
+                "problem_catalog_sha256": "c" * 64,
+                "verifier_registry_path": "data/verifiers.json",
+                "verifier_registry_sha256": "d" * 64,
+                "audited_active_portfolio_path": "data/active-portfolio.json",
+                "audited_active_portfolio_sha256": "e" * 64,
             },
-            "selection_stage": "active",
-            "projection_policy": "ACTIVE_ONLY_AGENT_NEUTRAL_V1",
+            "selection_stage": "experimental_eligible",
+            "projection_policy": "EXPERIMENTAL_ELIGIBLE_AGENT_NEUTRAL_V2",
             "ordering": "TARGET_ID_ASCENDING",
             "excluded_fields": excluded,
-            "active_target_count": 3,
+            "eligible_target_count": 3,
+            "audited_active_count": 3,
+            "experimental_active_count": 0,
             "targets": targets,
         }
-        projection_path = root / "portfolio" / "active-targets.json"
+        projection_path = root / "portfolio" / "eligible-targets.json"
         projection_path.parent.mkdir()
         projection_path.write_bytes(
             json.dumps(projection, sort_keys=True, separators=(",", ":")).encode()
@@ -981,15 +1058,28 @@ class ProjectionBindingTests(unittest.TestCase):
         source_record = {
             "path": str(frontier.root),
             "git_commit": frontier.commit,
-            "active_portfolio_path": "data/active-portfolio.json",
-            "active_portfolio_sha256": hashlib.sha256(active_raw).hexdigest(),
+            "experimental_portfolio_path": "data/experimental-portfolio.json",
+            "experimental_portfolio_sha256": hashlib.sha256(active_raw).hexdigest(),
+            "experimental_portfolio_ref": json.loads(active_raw)["portfolio_ref"],
+            "problems_path": "data/problems.json",
+            "problems_sha256": "f" * 64,
+            "problem_catalog_canonical_sha256": "c" * 64,
+            "verifiers_path": "data/verifiers.json",
+            "verifiers_sha256": "1" * 64,
+            "verifier_registry_canonical_sha256": "d" * 64,
+            "audited_active_portfolio_path": "data/active-portfolio.json",
+            "audited_active_portfolio_sha256": "e" * 64,
         }
         campaign = runtime_setup._CampaignInputs(
             manifest={
                 "experiment_id": "fixture-campaign",
                 "portfolio": {
-                    "projection_path": "portfolio/active-targets.json",
-                    "minimum_active_targets": 3,
+                    "projection_path": "portfolio/eligible-targets.json",
+                    "required_target_count": 3,
+                    "role_counts": {
+                        "audited_active": 3,
+                        "experimental_active": 0,
+                    },
                     "agent_visible_excluded_fields": excluded,
                 },
             },
@@ -1015,7 +1105,10 @@ class ProjectionBindingTests(unittest.TestCase):
                 campaign, mock.Mock(campaign=pin)
             )
             self.assertEqual(len(result.cards), 3)
-            self.assertTrue(all(card["stage"] == "active" for card in result.cards))
+            self.assertTrue(all(
+                card["stage"] == "experimental_eligible"
+                for card in result.cards
+            ))
             self.assertEqual(
                 [binding.target_id for binding in result.bindings],
                 ["target-1", "target-2", "target-3"],
@@ -1033,6 +1126,50 @@ class ProjectionBindingTests(unittest.TestCase):
                     bad_campaign, mock.Mock(campaign=bad_pin)
                 )
             self.assertEqual(raised.exception.code, "PORTFOLIO_NOT_NEUTRAL")
+
+    def test_frozen_fourteen_target_projection_crosses_runtime_target_validation(self) -> None:
+        campaign_root = Path(__file__).resolve().parents[1]
+        projection = json.loads(
+            (campaign_root / "portfolio" / "eligible-targets.json").read_bytes()
+        )
+        campaign = json.loads((campaign_root / "campaign.json").read_bytes())
+        portfolio = campaign["portfolio"]
+        self.assertEqual(
+            portfolio["agent_visible_excluded_fields"],
+            projection["excluded_fields"],
+        )
+        self.assertEqual(
+            portfolio["required_target_count"],
+            projection["eligible_target_count"],
+        )
+        self.assertEqual(
+            portfolio["role_counts"],
+            {
+                "audited_active": projection["audited_active_count"],
+                "experimental_active": projection["experimental_active_count"],
+            },
+        )
+        source = projection["source"]
+        frontier_root = Path("/Users/ycz/Documents/agent-math-frontier")
+        frontier = GitSourcePin(frontier_root, source["git_commit"])
+        validated = [
+            runtime_setup._validate_projection_target(target, frontier=frontier)
+            for target in projection["targets"]
+        ]
+        self.assertEqual(len(validated), 14)
+        self.assertEqual(
+            {card["portfolio_role"] for card, _binding in validated},
+            {"audited_active", "experimental_active"},
+        )
+        self.assertTrue(
+            all(card["stage"] == "experimental_eligible" for card, _ in validated)
+        )
+        unknown_gate_target = json.loads(json.dumps(projection["targets"][0]))
+        unknown_gate_target["hard_gates"]["open_status"] = "unknown"
+        unknown_card, _unknown_binding = runtime_setup._validate_projection_target(
+            unknown_gate_target, frontier=frontier
+        )
+        self.assertEqual(unknown_card["hard_gates"]["open_status"], "unknown")
 
 
 class ContextSafetyTests(unittest.TestCase):

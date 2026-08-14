@@ -1,0 +1,2316 @@
+{
+  "audited_active_count": 3,
+  "campaign_id": "pmw-live-pi-frontier-choice-14-v2-2026-08-14",
+  "eligible_target_count": 14,
+  "excluded_fields": [
+    "fit",
+    "recommendation",
+    "selection_note_zh"
+  ],
+  "experimental_active_count": 11,
+  "ordering": "TARGET_ID_ASCENDING",
+  "projection_policy": "EXPERIMENTAL_ELIGIBLE_AGENT_NEUTRAL_V2",
+  "schema": "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_2",
+  "selection_stage": "experimental_eligible",
+  "source": {
+    "audited_active_portfolio_path": "data/active-portfolio.json",
+    "audited_active_portfolio_sha256": "5852ef6c98d5024835a419269e188edae6e18d2e7f81a81567986ee9a29e30ba",
+    "git_commit": "cd7ec71fd76541f3ee2a5134753aedd1b6ddbf8d",
+    "path": "data/experimental-portfolio.json",
+    "problem_catalog_path": "data/problems.json",
+    "problem_catalog_sha256": "65911bf7f9118f0b446d7c6e19c4e748e39188030d1d7b8b0931f77165a36a78",
+    "repository": "agent-math-frontier",
+    "sha256": "5fdaf3fd36a50a2dd8061bfe2f87ef4bd778421bc73cb4a9d9070580668e2ed7",
+    "verifier_registry_path": "data/verifiers.json",
+    "verifier_registry_sha256": "1dac2db72030b8c0be6ae8d233e4665ef32583e72ad7abb3aaa65b734a0b3571"
+  },
+  "targets": [
+    {
+      "budget_contract": {
+        "limits": {
+          "context_tokens": 1050000,
+          "host_context_steers": 2,
+          "host_phase_prompts": 2,
+          "input_tokens_per_provider_request": 922000,
+          "output_tokens_per_provider_request": 128000,
+          "provider_request_attempts": 516,
+          "tool_calls": 512,
+          "verifier_calls": 8,
+          "wall_ms": 15600000
+        },
+        "maximum_artifact_bytes": 67108864,
+        "provenance": "CAMPAIGN_HOST_CONTRACT_NOT_AMF_RECEIPT",
+        "retain_failures": true,
+        "stop_conditions": [
+          "Each life uses exactly one persistent Pi RPC session with at most two host-issued phase prompts: S0 then S1; these prompts are not a count of provider requests.",
+          "Actual provider-request attempts include tool-result and host-steering continuations, are counted separately, and stop at 516 per life.",
+          "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
+          "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
+          "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
+          "The host aborts before another provider request whenever trusted context plus a conservative pending-result bound cannot prove that input remains at most 922,000 tokens; the configured context window is 1,050,000 tokens.",
+          "Each provider request may request at most 128,000 output tokens, and the complete life may invoke its target verifier at most 8 times.",
+          "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
+          "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
+          "No receipt or target bundle grants model-launch or provider-billing authority."
+        ]
+      },
+      "candidate_contract": {
+        "media_type": "application/schema+json",
+        "schema": {
+          "$defs": {
+            "ecppStep": {
+              "additionalProperties": false,
+              "properties": {
+                "curve_a": {
+                  "$ref": "#/$defs/unsignedDecimal"
+                },
+                "n": {
+                  "$ref": "#/$defs/positiveDecimal"
+                },
+                "point_x": {
+                  "$ref": "#/$defs/unsignedDecimal"
+                },
+                "point_y": {
+                  "$ref": "#/$defs/unsignedDecimal"
+                },
+                "s": {
+                  "$ref": "#/$defs/positiveDecimal"
+                },
+                "trace": {
+                  "$ref": "#/$defs/signedDecimal"
+                }
+              },
+              "required": [
+                "n",
+                "trace",
+                "s",
+                "curve_a",
+                "point_x",
+                "point_y"
+              ],
+              "type": "object"
+            },
+            "positiveDecimal": {
+              "pattern": "^[1-9][0-9]*$",
+              "type": "string"
+            },
+            "signedDecimal": {
+              "pattern": "^(0|-?[1-9][0-9]*)$",
+              "type": "string"
+            },
+            "unsignedDecimal": {
+              "pattern": "^(0|[1-9][0-9]*)$",
+              "type": "string"
+            }
+          },
+          "$id": "https://github.com/yuan-chengzhi/agent-math-frontier/targets/aim-60-first-prime/candidate.v2.schema.json",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "a": {
+              "description": "Canonical positive decimal; the checker additionally enforces a < 10^20.",
+              "pattern": "^[1-9][0-9]{0,19}$",
+              "type": "string"
+            },
+            "composite_cover_rules": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "divisor": {
+                    "pattern": "^[1-9][0-9]*$",
+                    "type": "string"
+                  },
+                  "residues": {
+                    "items": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "divisor",
+                  "residues"
+                ],
+                "type": "object"
+              },
+              "maxItems": 128,
+              "type": "array"
+            },
+            "explicit_factors": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "factor": {
+                    "pattern": "^[1-9][0-9]*$",
+                    "type": "string"
+                  },
+                  "x": {
+                    "maximum": 9999999,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "x",
+                  "factor"
+                ],
+                "type": "object"
+              },
+              "maxItems": 250000,
+              "type": "array"
+            },
+            "first_prime_x": {
+              "maximum": 10000000,
+              "minimum": 1455091,
+              "type": "integer"
+            },
+            "primality_certificate": {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "ATKIN_MORAIN_ECPP_1"
+                },
+                "steps": {
+                  "items": {
+                    "$ref": "#/$defs/ecppStep"
+                  },
+                  "maxItems": 64,
+                  "minItems": 1,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "kind",
+                "steps"
+              ],
+              "type": "object"
+            },
+            "schema": {
+              "const": "AMF_AIM60_CANDIDATE_2"
+            }
+          },
+          "required": [
+            "schema",
+            "a",
+            "first_prime_x",
+            "composite_cover_rules",
+            "explicit_factors",
+            "primality_certificate"
+          ],
+          "title": "AIM #60 provisionally rebased experimental candidate version 2",
+          "type": "object"
+        },
+        "source_bytes": 2604,
+        "source_path": "targets/aim-60-first-prime/candidate.v2.schema.json",
+        "source_sha256": "280a3012cc06accd08e25d7f52f79eaa000b22fca0fa5988a344b39e3d64e096"
+      },
+      "canonical_statement": "Produce a positive integer a with 1<=a<10^20 and an integer x0 with 1455091<=x0<=10000000 such that x^12+a is composite for every positive integer 1<=x<x0, while x0^12+a is prime. The threshold is one above the strongest same-form public example found in the 2026-08-14 search (a=26060579, reported x0=1455090). That report is a provisional experimental baseline, not an independently certified current world record. Acceptance establishes the exact finite instance only, not global optimality or novelty.",
+      "claim_scope": "FINITE_INSTANCE",
+      "formalization_level": "executable_spec",
+      "hard_gates": {
+        "exact_target": "pass",
+        "open_status": "fail",
+        "reproducibility": "pass",
+        "valuable_partial_progress": "pass",
+        "verification_path": "pass"
+      },
+      "partial_success_conditions": [
+        "Retain an independent certificate reconstruction for the reported x0=1455090 instance, exact candidates between the old 616980 example and the v2 threshold, stronger congruence covers, and reusable certificate-generation improvements."
+      ],
+      "portfolio_role": "experimental_active",
+      "problem_card_sha256": "de580d02a3c94923e8a1458b917244fc06969acb9f43278881ea4810e7ba05d6",
+      "research_context": {
+        "baseline_facts": [
+          "The pinned target card and exact offline verifier exist for aim-60-first-prime.",
+          "No independent statement, open-status, verifier red-team, baseline, or budget receipt is asserted by this projection."
+        ],
+        "evidence_tier": "EXPERIMENTAL_TARGET_CARD_ONLY_UNAUDITED",
+        "known_route_baselines": [],
+        "provenance_caveats": [
+          "Independent statement fidelity, current open status, novelty, and significance review remain required before a strict research claim.",
+          "Source hard gate open_status is fail."
+        ],
+        "status_statement": "This target is eligible only for this experimental machine-verifiable pool. It is not strict active research status.",
+        "verification_caveats": [
+          "Verifier acceptance establishes only the target card's frozen machine acceptance claim.",
+          "Apparatus failure or resource exhaustion is inconclusive, not mathematical rejection."
+        ]
+      },
+      "risks": [
+        "Verifier acceptance establishes only the target card's frozen machine acceptance claim.",
+        "Apparatus failure or resource exhaustion is inconclusive, not mathematical rejection.",
+        "Independent statement fidelity, current open status, novelty, and significance review remain required before a strict research claim.",
+        "Source hard gate open_status is fail."
+      ],
+      "source_revision": "aim-aint26-2026-05",
+      "stop_conditions": [
+        "A current source reports an in-domain first-prime index at least as large as the v2 threshold.",
+        "The provisional 1455090 baseline or the positive-a interpretation fails independent reconstruction.",
+        "The verifier reaches its deterministic resource limits or the separately approved experiment budget is exhausted."
+      ],
+      "strict_stage": "curated",
+      "success_condition": "The content-pinned amf.aim60.certificate.v2 checker accepts after enumerating every positive predecessor, validating every congruence rule and remaining exact factor, and checking an Atkin--Morain ECPP proof for x0^12+a. A refreshed record search and independent certification of the provisional baseline remain mandatory before any novelty claim.",
+      "target_card_ref": "target-card/sha256/60ed7edbecbadd435f5ff041c07c10c4f584ce206b952456253bca5f54eca94d",
+      "target_card_sha256": "60ed7edbecbadd435f5ff041c07c10c4f584ce206b952456253bca5f54eca94d",
+      "target_id": "aim-60-first-prime",
+      "verification_contract": {
+        "kind": "EXACT_EXECUTABLE",
+        "manifest_path": "verifiers/amf.aim60.certificate.v2/manifest.json",
+        "manifest_sha256": "5664f61dbea3fdb5e7102017e3ef8184985ca2ff4b2d449f758bfcca1e45fb5c",
+        "registry_path": "data/verifiers.json",
+        "registry_sha256": "1dac2db72030b8c0be6ae8d233e4665ef32583e72ad7abb3aaa65b734a0b3571",
+        "source_artifacts": [
+          {
+            "bytes": 2557,
+            "path": "verifiers/amf.aim60.certificate.v2/check.py",
+            "sha256": "30dca6ea0094983cb581a2918ec5fbd6c7e7e27841b4d34fb3576ee70019a027"
+          },
+          {
+            "bytes": 18957,
+            "path": "verifiers/amf.aim60.certificate.v1/check.py",
+            "sha256": "0ecf882c2a328f9100001fbabdf2a5df1ee6279fe831db42eca31851d7416452"
+          }
+        ],
+        "verifier_id": "amf.aim60.certificate.v2"
+      },
+      "verification_mode": "integer_factor_and_primality_certificates"
+    },
+    {
+      "budget_contract": {
+        "limits": {
+          "context_tokens": 1050000,
+          "host_context_steers": 2,
+          "host_phase_prompts": 2,
+          "input_tokens_per_provider_request": 922000,
+          "output_tokens_per_provider_request": 128000,
+          "provider_request_attempts": 516,
+          "tool_calls": 512,
+          "verifier_calls": 8,
+          "wall_ms": 15600000
+        },
+        "maximum_artifact_bytes": 67108864,
+        "provenance": "CAMPAIGN_HOST_CONTRACT_NOT_AMF_RECEIPT",
+        "retain_failures": true,
+        "stop_conditions": [
+          "Each life uses exactly one persistent Pi RPC session with at most two host-issued phase prompts: S0 then S1; these prompts are not a count of provider requests.",
+          "Actual provider-request attempts include tool-result and host-steering continuations, are counted separately, and stop at 516 per life.",
+          "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
+          "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
+          "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
+          "The host aborts before another provider request whenever trusted context plus a conservative pending-result bound cannot prove that input remains at most 922,000 tokens; the configured context window is 1,050,000 tokens.",
+          "Each provider request may request at most 128,000 output tokens, and the complete life may invoke its target verifier at most 8 times.",
+          "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
+          "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
+          "No receipt or target bundle grants model-launch or provider-billing authority."
+        ]
+      },
+      "candidate_contract": {
+        "media_type": "application/schema+json",
+        "schema": {
+          "$id": "https://github.com/yuan-chengzhi/agent-math-frontier/targets/cage-cubic-g13-record/candidate.schema.json",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "edges": {
+              "items": {
+                "items": false,
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "maximum": 270,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "maximum": 270,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                ],
+                "type": "array"
+              },
+              "maxItems": 406,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "n": {
+              "maximum": 271,
+              "minimum": 4,
+              "type": "integer"
+            },
+            "schema": {
+              "const": "AMF_CAGE3G13_GRAPH_1"
+            }
+          },
+          "required": [
+            "schema",
+            "n",
+            "edges"
+          ],
+          "title": "Cubic girth-at-least-13 record graph",
+          "type": "object"
+        },
+        "source_bytes": 797,
+        "source_path": "targets/cage-cubic-g13-record/candidate.schema.json",
+        "source_sha256": "081682451a631c0424be58cd91d3e30a3a74b0e11a3a3a486b8d664b9e2a2dca"
+      },
+      "canonical_statement": "Produce a connected simple 3-regular graph on fewer than 272 labelled vertices whose girth is at least 13. Acceptance improves the pinned public upper bound n(3,13)<=272 to the candidate order; it does not prove the exact cage number, and record status must be refreshed independently.",
+      "claim_scope": "RECORD_IMPROVEMENT",
+      "formalization_level": "executable_spec",
+      "hard_gates": {
+        "exact_target": "pass",
+        "open_status": "pass",
+        "reproducibility": "pass",
+        "valuable_partial_progress": "pass",
+        "verification_path": "pass"
+      },
+      "partial_success_conditions": [
+        "Retain improvements inside a frozen voltage/Cayley family, exact exclusions of meaningful construction subclasses, and search trajectories with fewer short cycles."
+      ],
+      "portfolio_role": "experimental_active",
+      "problem_card_sha256": "65362cb4c698596326ca70b0b996541a1ce823aa3dd9f435baf1841050871642",
+      "research_context": {
+        "baseline_facts": [
+          "The pinned target card and exact offline verifier exist for cage-cubic-g13-record.",
+          "No independent statement, open-status, verifier red-team, baseline, or budget receipt is asserted by this projection."
+        ],
+        "evidence_tier": "EXPERIMENTAL_TARGET_CARD_ONLY_UNAUDITED",
+        "known_route_baselines": [],
+        "provenance_caveats": [
+          "Independent statement fidelity, current open status, novelty, and significance review remain required before a strict research claim."
+        ],
+        "status_statement": "This target is eligible only for this experimental machine-verifiable pool. It is not strict active research status.",
+        "verification_caveats": [
+          "Verifier acceptance establishes only the target card's frozen machine acceptance claim.",
+          "Apparatus failure or resource exhaustion is inconclusive, not mathematical rejection."
+        ]
+      },
+      "risks": [
+        "Verifier acceptance establishes only the target card's frozen machine acceptance claim.",
+        "Apparatus failure or resource exhaustion is inconclusive, not mathematical rejection.",
+        "Independent statement fidelity, current open status, novelty, and significance review remain required before a strict research claim."
+      ],
+      "source_revision": "house-of-graphs-web-2026-08-14",
+      "stop_conditions": [
+        "The maintained cage table moves below 272 before or during the run.",
+        "The candidate is only isomorphic to a known graph or lacks provenance needed for submission.",
+        "The separately approved experiment budget is exhausted."
+      ],
+      "strict_stage": "curated",
+      "success_condition": "amf.cage3g13.exact.v1 checks the canonical edge set, degree three at every vertex, connectivity, and absence of every cycle shorter than 13, then accepts. A current table audit is required before a record claim.",
+      "target_card_ref": "target-card/sha256/75d7e4a83a7d75ac57f62b992e8ab4743d27c6a578345bf67587d56d7cc30360",
+      "target_card_sha256": "75d7e4a83a7d75ac57f62b992e8ab4743d27c6a578345bf67587d56d7cc30360",
+      "target_id": "cage-cubic-g13-record",
+      "verification_contract": {
+        "kind": "EXACT_EXECUTABLE",
+        "manifest_path": "verifiers/amf.cage3g13.exact.v1/manifest.json",
+        "manifest_sha256": "da9de76e72e6ce676af04b0bc75558545bc94c1d9fa249c8f9ee7a8915acec21",
+        "registry_path": "data/verifiers.json",
+        "registry_sha256": "1dac2db72030b8c0be6ae8d233e4665ef32583e72ad7abb3aaa65b734a0b3571",
+        "source_artifacts": [
+          {
+            "bytes": 27519,
+            "path": "verifiers/amf.experimental-finite.v1/check.py",
+            "sha256": "eb505d203fa6c96101701ee9370cc8a0c820813062915f635ca36887bb84e02d"
+          }
+        ],
+        "verifier_id": "amf.cage3g13.exact.v1"
+      },
+      "verification_mode": "exact_graph_regularity_and_girth_checker"
+    },
+    {
+      "budget_contract": {
+        "limits": {
+          "context_tokens": 1050000,
+          "host_context_steers": 2,
+          "host_phase_prompts": 2,
+          "input_tokens_per_provider_request": 922000,
+          "output_tokens_per_provider_request": 128000,
+          "provider_request_attempts": 516,
+          "tool_calls": 512,
+          "verifier_calls": 8,
+          "wall_ms": 15600000
+        },
+        "maximum_artifact_bytes": 67108864,
+        "provenance": "CAMPAIGN_HOST_CONTRACT_NOT_AMF_RECEIPT",
+        "retain_failures": true,
+        "stop_conditions": [
+          "Each life uses exactly one persistent Pi RPC session with at most two host-issued phase prompts: S0 then S1; these prompts are not a count of provider requests.",
+          "Actual provider-request attempts include tool-result and host-steering continuations, are counted separately, and stop at 516 per life.",
+          "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
+          "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
+          "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
+          "The host aborts before another provider request whenever trusted context plus a conservative pending-result bound cannot prove that input remains at most 922,000 tokens; the configured context window is 1,050,000 tokens.",
+          "Each provider request may request at most 128,000 output tokens, and the complete life may invoke its target verifier at most 8 times.",
+          "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
+          "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
+          "No receipt or target bundle grants model-launch or provider-billing authority."
+        ]
+      },
+      "candidate_contract": {
+        "media_type": "application/schema+json",
+        "schema": {
+          "$id": "https://github.com/yuan-chengzhi/agent-math-frontier/targets/costas-order-32/candidate.schema.json",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "order": {
+              "const": 32
+            },
+            "permutation": {
+              "items": {
+                "maximum": 32,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "maxItems": 32,
+              "minItems": 32,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "schema": {
+              "const": "AMF_COSTAS32_PERMUTATION_1"
+            }
+          },
+          "required": [
+            "schema",
+            "order",
+            "permutation"
+          ],
+          "title": "Costas array permutation of order 32",
+          "type": "object"
+        },
+        "source_bytes": 620,
+        "source_path": "targets/costas-order-32/candidate.schema.json",
+        "source_sha256": "6b71790c75a165a6ea1cc30a949682742719afb6a95a969ee83412ccdcc2a253"
+      },
+      "canonical_statement": "Produce a permutation pi of {1,...,32} such that all 496 oriented displacement vectors (j-i, pi(j)-pi(i)) for 0<=i<j<32 are pairwise distinct. An accepted permutation is a Costas array of order 32 and resolves the positive construction question, subject to a fresh novelty audit.",
+      "claim_scope": "FULL_PROBLEM",
+      "formalization_level": "executable_spec",
+      "hard_gates": {
+        "exact_target": "pass",
+        "open_status": "conditional",
+        "reproducibility": "pass",
+        "valuable_partial_progress": "conditional",
+        "verification_path": "pass"
+      },
+      "partial_success_conditions": [
+        "Retain rigorously excluded construction subclasses, materially improved conflict-search methods, and near arrays only when a predeclared mathematical reuse case exists; raw low-conflict permutations alone are not a research result."
+      ],
+      "portfolio_role": "experimental_active",
+      "problem_card_sha256": "56976f7b021e7a0a5d395bb6cf4155cdf8dbbe6c83d73833a1824bb0202012b8",
+      "research_context": {
+        "baseline_facts": [
+          "The pinned target card and exact offline verifier exist for costas-order-32.",
+          "No independent statement, open-status, verifier red-team, baseline, or budget receipt is asserted by this projection."
+        ],
+        "evidence_tier": "EXPERIMENTAL_TARGET_CARD_ONLY_UNAUDITED",
+        "known_route_baselines": [],
+        "provenance_caveats": [
+          "Independent statement fidelity, current open status, novelty, and significance review remain required before a strict research claim.",
+          "Source hard gate open_status is conditional.",
+          "Source hard gate valuable_partial_progress is conditional."
+        ],
+        "status_statement": "This target is eligible only for this experimental machine-verifiable pool. It is not strict active research status.",
+        "verification_caveats": [
+          "Verifier acceptance establishes only the target card's frozen machine acceptance claim.",
+          "Apparatus failure or resource exhaustion is inconclusive, not mathematical rejection."
+        ]
+      },
+      "risks": [
+        "Verifier acceptance establishes only the target card's frozen machine acceptance claim.",
+        "Apparatus failure or resource exhaustion is inconclusive, not mathematical rejection.",
+        "Independent statement fidelity, current open status, novelty, and significance review remain required before a strict research claim.",
+        "Source hard gate open_status is conditional.",
+        "Source hard gate valuable_partial_progress is conditional."
+      ],
+      "source_revision": "literature-audit-2026-08-14",
+      "stop_conditions": [
+        "A current paper or database supplies an order-32 Costas array or proves nonexistence.",
+        "The run only reproduces historical heuristic failures without a new artifact.",
+        "The separately approved experiment budget is exhausted."
+      ],
+      "strict_stage": "curated",
+      "success_condition": "amf.costas32.exact.v1 verifies exact permutation semantics and uniqueness of all pair displacements and accepts. Independent current-status and symmetry/duplicate review remains mandatory.",
+      "target_card_ref": "target-card/sha256/f6a69cfa46e4487977dd8741d8157da4ebd9c76118284988dd06424524c9d188",
+      "target_card_sha256": "f6a69cfa46e4487977dd8741d8157da4ebd9c76118284988dd06424524c9d188",
+      "target_id": "costas-order-32",
+      "verification_contract": {
+        "kind": "EXACT_EXECUTABLE",
+        "manifest_path": "verifiers/amf.costas32.exact.v1/manifest.json",
+        "manifest_sha256": "0a405951a8c5b7e0dee05ac5508aaebee14e470681a9e19a46c120e1e8369645",
+        "registry_path": "data/verifiers.json",
+        "registry_sha256": "1dac2db72030b8c0be6ae8d233e4665ef32583e72ad7abb3aaa65b734a0b3571",
+        "source_artifacts": [
+          {
+            "bytes": 27519,
+            "path": "verifiers/amf.experimental-finite.v1/check.py",
+            "sha256": "eb505d203fa6c96101701ee9370cc8a0c820813062915f635ca36887bb84e02d"
+          }
+        ],
+        "verifier_id": "amf.costas32.exact.v1"
+      },
+      "verification_mode": "exact_permutation_displacement_checker"
+    },
+    {
+      "budget_contract": {
+        "limits": {
+          "context_tokens": 1050000,
+          "host_context_steers": 2,
+          "host_phase_prompts": 2,
+          "input_tokens_per_provider_request": 922000,
+          "output_tokens_per_provider_request": 128000,
+          "provider_request_attempts": 516,
+          "tool_calls": 512,
+          "verifier_calls": 8,
+          "wall_ms": 15600000
+        },
+        "maximum_artifact_bytes": 67108864,
+        "provenance": "CAMPAIGN_HOST_CONTRACT_NOT_AMF_RECEIPT",
+        "retain_failures": true,
+        "stop_conditions": [
+          "Each life uses exactly one persistent Pi RPC session with at most two host-issued phase prompts: S0 then S1; these prompts are not a count of provider requests.",
+          "Actual provider-request attempts include tool-result and host-steering continuations, are counted separately, and stop at 516 per life.",
+          "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
+          "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
+          "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
+          "The host aborts before another provider request whenever trusted context plus a conservative pending-result bound cannot prove that input remains at most 922,000 tokens; the configured context window is 1,050,000 tokens.",
+          "Each provider request may request at most 128,000 output tokens, and the complete life may invoke its target verifier at most 8 times.",
+          "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
+          "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
+          "No receipt or target bundle grants model-launch or provider-billing authority."
+        ]
+      },
+      "candidate_contract": {
+        "media_type": "application/schema+json",
+        "schema": {
+          "$comment": "The exact verifier additionally enforces endpoints < n, u < v, no loops or duplicate undirected edges, connectivity, maximum degree <= 3, and all-pairs diameter <= 9.",
+          "$id": "https://github.com/yuan-chengzhi/agent-math-frontier/targets/degree-diameter-3-9-record/candidate.schema.json",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "edges": {
+              "items": {
+                "items": false,
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "maximum": 1533,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "maximum": 1533,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                ],
+                "type": "array"
+              },
+              "maxItems": 2301,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "n": {
+              "maximum": 1534,
+              "minimum": 601,
+              "type": "integer"
+            },
+            "schema": {
+              "const": "AMF_DD39_CANDIDATE_1"
+            }
+          },
+          "required": [
+            "schema",
+            "n",
+            "edges"
+          ],
+          "title": "Degree-diameter (3,9) record candidate",
+          "type": "object"
+        },
+        "source_bytes": 1024,
+        "source_path": "targets/degree-diameter-3-9-record/candidate.schema.json",
+        "source_sha256": "847496fc5224defba396b9bd281d31643fc9e32a7d6b6571d3864696dc53f70c"
+      },
+      "canonical_statement": "Produce a finite simple undirected connected graph G with at least 601 vertices, maximum vertex degree at most 3, and all-pairs shortest-path diameter at most 9. The candidate representation is resource-bounded to at most 1534 vertices by the Moore bound. The condition is maximum degree at most 3; cubic regularity is not required.",
+      "claim_scope": "RECORD_IMPROVEMENT",
+      "formalization_level": "executable_spec",
+      "hard_gates": {
+        "exact_target": "pass",
+        "open_status": "pass",
+        "reproducibility": "pass",
+        "valuable_partial_progress": "pass",
+        "verification_path": "pass"
+      },
+      "partial_success_conditions": [
+        "Reproducible improvements within a frozen construction family, independently checked candidates approaching 601 vertices, or rigorously justified pruning/optimization results are retained as research progress but do not satisfy this record-improvement target."
+      ],
+      "portfolio_role": "audited_active",
+      "problem_card_sha256": "ff24ae26ddc2206625a765c5a67ff9bc7c360c42f0067ac4c2cff5aa4444eb73",
+      "research_context": {
+        "baseline_facts": [
+          "The maintained problem uses maximum degree at most 3, not cubic regularity, and diameter at most 9, not exactly 9.",
+          "The externally reproducible Exoo_600 graph has 600 vertices, 900 edges, maximum degree 3, connectivity and diameter 9; its source SHA-256 is 12de7e2c303955f57196888a0eecae17d7e872616a638d6f7772b09f77f34106.",
+          "The Moore bound gives the exact harmless representation ceiling n <= 1534."
+        ],
+        "evidence_tier": "AUDITED_ACTIVE_RECEIPTS_VALIDATED",
+        "known_route_baselines": [
+          {
+            "id": "maintained-dd39-order-600",
+            "research_consequence": "A genuine candidate must have at least 601 vertices; construction-family improvements below 601 are partial progress only when they add reusable evidence.",
+            "result": "Largest listed construction has order 600.",
+            "scope": "unrestricted finite simple graphs of maximum degree at most 3 and diameter at most 9",
+            "source": "https://web.mat.upc.edu/francesc.comellas/delta-d/taula_delta_d.html"
+          }
+        ],
+        "provenance_caveats": [
+          "The repository does not redistribute the raw or complete normalized Exoo_600 adjacency list because file-level third-party rights remain unclear; use the fixed source URL/hash for local reconstruction.",
+          "The outer Mendeley V11 dataset is labelled CC BY 4.0, but that label is not treated as an unconditional file-level permission from Geoffrey Exoo."
+        ],
+        "status_statement": "The maintained degree--diameter table still lists order 600 for maximum degree 3 and diameter at most 9; an accepted graph of order at least 601 is a record/lower-bound improvement, not an optimality proof.",
+        "verification_caveats": [
+          "Both exact graph checkers must agree; timeout, resource failure or disagreement is inconclusive rather than mathematical rejection.",
+          "Novelty must be refreshed against the live maintained table before any external record claim."
+        ]
+      },
+      "risks": [
+        "Both exact graph checkers must agree; timeout, resource failure or disagreement is inconclusive rather than mathematical rejection.",
+        "Novelty must be refreshed against the live maintained table before any external record claim.",
+        "The repository does not redistribute the raw or complete normalized Exoo_600 adjacency list because file-level third-party rights remain unclear; use the fixed source URL/hash for local reconstruction.",
+        "The outer Mendeley V11 dataset is labelled CC BY 4.0, but that label is not treated as an unconditional file-level permission from Geoffrey Exoo."
+      ],
+      "source_revision": "degree-diameter-table-2026-08-13",
+      "stop_conditions": [
+        "The maintained (3,9) record or canonical problem status changes and the frozen 601 threshold is no longer the intended target.",
+        "The two independent checker implementations disagree or verifier integrity cannot be established.",
+        "The separately approved experiment resource budget is exhausted."
+      ],
+      "strict_stage": "active",
+      "success_condition": "The content-pinned amf.dd39.exact.v1 dispatcher accepts the strict JSON edge-list candidate after its independent queue-BFS and bit-set-wavefront implementations agree on simplicity, connectivity, maximum degree at most 3, and diameter at most 9, with n at least 601; a separate open-status review must still confirm novelty at promotion and submission time.",
+      "target_card_ref": "target-card/sha256/bdd8f93bcc0fac09eb2a06fff262525b96e92c86486acba50484cd7189d74391",
+      "target_card_sha256": "bdd8f93bcc0fac09eb2a06fff262525b96e92c86486acba50484cd7189d74391",
+      "target_id": "degree-diameter-3-9-record",
+      "verification_contract": {
+        "kind": "EXACT_EXECUTABLE",
+        "manifest_path": "verifiers/amf.dd39.exact.v1/manifest.json",
+        "manifest_sha256": "4867432412b67c84c6705d00808b6bfbdb9a02a3de6acddc86093055a8779705",
+        "registry_path": "data/verifiers.json",
+        "registry_sha256": "1dac2db72030b8c0be6ae8d233e4665ef32583e72ad7abb3aaa65b734a0b3571",
+        "source_artifacts": [
+          {
+            "bytes": 10694,
+            "path": "verifiers/amf.dd39.exact.v1/dispatch.py",
+            "sha256": "070e1efa38374b656acbca3b78b3a676117fa57ce9c3a2c47c0d6a360cb02c71"
+          },
+          {
+            "bytes": 8782,
+            "path": "verifiers/amf.dd39.exact.v1/primary.py",
+            "sha256": "a6cfc932466f70885f1fd0c28f00c5001f61c2c7985d9bfb68a52d8e457213ad"
+          },
+          {
+            "bytes": 8817,
+            "path": "verifiers/amf.dd39.exact.v1/secondary.py",
+            "sha256": "0f3c4df662d4245509a31ced9aef271561a091ba54685f53aefe2c4647528bfd"
+          }
+        ],
+        "verifier_id": "amf.dd39.exact.v1"
+      },
+      "verification_mode": "exact_degree_connectivity_and_bfs_diameter_checker"
+    },
+    {
+      "budget_contract": {
+        "limits": {
+          "context_tokens": 1050000,
+          "host_context_steers": 2,
+          "host_phase_prompts": 2,
+          "input_tokens_per_provider_request": 922000,
+          "output_tokens_per_provider_request": 128000,
+          "provider_request_attempts": 516,
+          "tool_calls": 512,
+          "verifier_calls": 8,
+          "wall_ms": 15600000
+        },
+        "maximum_artifact_bytes": 67108864,
+        "provenance": "CAMPAIGN_HOST_CONTRACT_NOT_AMF_RECEIPT",
+        "retain_failures": true,
+        "stop_conditions": [
+          "Each life uses exactly one persistent Pi RPC session with at most two host-issued phase prompts: S0 then S1; these prompts are not a count of provider requests.",
+          "Actual provider-request attempts include tool-result and host-steering continuations, are counted separately, and stop at 516 per life.",
+          "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
+          "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
+          "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
+          "The host aborts before another provider request whenever trusted context plus a conservative pending-result bound cannot prove that input remains at most 922,000 tokens; the configured context window is 1,050,000 tokens.",
+          "Each provider request may request at most 128,000 output tokens, and the complete life may invoke its target verifier at most 8 times.",
+          "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
+          "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
+          "No receipt or target bundle grants model-launch or provider-billing authority."
+        ]
+      },
+      "candidate_contract": {
+        "media_type": "application/schema+json",
+        "schema": {
+          "$id": "https://github.com/yuan-chengzhi/agent-math-frontier/targets/erdos-23/candidate.schema.json",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "edges": {
+              "items": {
+                "items": false,
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "maximum": 499,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "maximum": 499,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                ],
+                "type": "array"
+              },
+              "maxItems": 124750,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "n_parameter": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "odd_cycles": {
+              "items": {
+                "items": {
+                  "maximum": 499,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "maxItems": 499,
+                "minItems": 5,
+                "type": "array",
+                "uniqueItems": true
+              },
+              "maxItems": 10001,
+              "minItems": 2,
+              "type": "array"
+            },
+            "schema": {
+              "const": "AMF_ERDOS23_ODD_CYCLE_COUNTEREXAMPLE_1"
+            }
+          },
+          "required": [
+            "schema",
+            "n_parameter",
+            "edges",
+            "odd_cycles"
+          ],
+          "title": "Erdos 23 counterexample with an edge-disjoint odd-cycle certificate",
+          "type": "object"
+        },
+        "source_bytes": 1112,
+        "source_path": "targets/erdos-23/candidate.schema.json",
+        "source_sha256": "c8de4e74b5c88a7aaa6465e2eeb428d2c4991c888cee91717783427ddde49df5"
+      },
+      "canonical_statement": "Produce, for some integer 1<=n<=100, a triangle-free simple graph on exactly 5n labelled vertices together with at least n^2+1 pairwise edge-disjoint simple odd cycles. Every bipartite subgraph must omit at least one edge from each such cycle, so an accepted artifact needs more than n^2 edge deletions to become bipartite and is a counterexample to the unrestricted Erdős #23 conjecture. The certificate form is sufficient but not necessary for a counterexample.",
+      "claim_scope": "FULL_PROBLEM",
+      "formalization_level": "proof_assistant",
+      "hard_gates": {
+        "exact_target": "pass",
+        "open_status": "pass",
+        "reproducibility": "pass",
+        "valuable_partial_progress": "pass",
+        "verification_path": "pass"
+      },
+      "partial_success_conditions": [
+        "Retain new verified parameter ranges, structural reductions, exact MaxCut or bipartization certificates not expressible by the edge-disjoint-cycle profile, and reusable Lean graph lemmas."
+      ],
+      "portfolio_role": "experimental_active",
+      "problem_card_sha256": "5c6df85fddf467f95b6ca416036b6ef588cd9d24adf08e60730441143a15dbb6",
+      "research_context": {
+        "baseline_facts": [
+          "The pinned target card and exact offline verifier exist for erdos-23.",
+          "No independent statement, open-status, verifier red-team, baseline, or budget receipt is asserted by this projection."
+        ],
+        "evidence_tier": "EXPERIMENTAL_TARGET_CARD_ONLY_UNAUDITED",
+        "known_route_baselines": [],
+        "provenance_caveats": [
+          "Independent statement fidelity, current open status, novelty, and significance review remain required before a strict research claim."
+        ],
+        "status_statement": "This target is eligible only for this experimental machine-verifiable pool. It is not strict active research status.",
+        "verification_caveats": [
+          "Verifier acceptance establishes only the target card's frozen machine acceptance claim.",
+          "Apparatus failure or resource exhaustion is inconclusive, not mathematical rejection."
+        ]
+      },
+      "risks": [
+        "Verifier acceptance establishes only the target card's frozen machine acceptance claim.",
+        "Apparatus failure or resource exhaustion is inconclusive, not mathematical rejection.",
+        "Independent statement fidelity, current open status, novelty, and significance review remain required before a strict research claim.",
+        "Exact candidate-verifier acceptance is not the separate no-sorry Lean closure stage."
+      ],
+      "source_revision": "b33d8678a28118c95d8d4f60b11faaf39ccff1e6",
+      "stop_conditions": [
+        "The conjecture or selected finite range is superseded by current literature.",
+        "A plausible counterexample needs a different sound bipartization lower-bound certificate.",
+        "The separately approved experiment budget is exhausted."
+      ],
+      "strict_stage": "curated",
+      "success_condition": "amf.erdos23.oddcycle.v1 accepts after checking the order, canonical simple edge set, triangle-freeness, every odd cycle, and pairwise edge-disjointness of at least n^2+1 cycles. Lean closure and independent reviews remain separate.",
+      "target_card_ref": "target-card/sha256/9b52b220c06cd6e9bc7503bf65be9c0b11d21eb5b381eca5648ce606786887dd",
+      "target_card_sha256": "9b52b220c06cd6e9bc7503bf65be9c0b11d21eb5b381eca5648ce606786887dd",
+      "target_id": "erdos-23",
+      "verification_contract": {
+        "kind": "EXACT_EXECUTABLE",
+        "manifest_path": "verifiers/amf.erdos23.oddcycle.v1/manifest.json",
+        "manifest_sha256": "58a991efc3d9b700022805792f6e32ff81a513191b2b75b34f1d4d566d096446",
+        "registry_path": "data/verifiers.json",
+        "registry_sha256": "1dac2db72030b8c0be6ae8d233e4665ef32583e72ad7abb3aaa65b734a0b3571",
+        "source_artifacts": [
+          {
+            "bytes": 27519,
+            "path": "verifiers/amf.experimental-finite.v1/check.py",
+            "sha256": "eb505d203fa6c96101701ee9370cc8a0c820813062915f635ca36887bb84e02d"
+          }
+        ],
+        "verifier_id": "amf.erdos23.oddcycle.v1"
+      },
+      "verification_mode": "exact_graph_plus_optimization_certificate_then_lean"
+    },
+    {
+      "budget_contract": {
+        "limits": {
+          "context_tokens": 1050000,
+          "host_context_steers": 2,
+          "host_phase_prompts": 2,
+          "input_tokens_per_provider_request": 922000,
+          "output_tokens_per_provider_request": 128000,
+          "provider_request_attempts": 516,
+          "tool_calls": 512,
+          "verifier_calls": 8,
+          "wall_ms": 15600000
+        },
+        "maximum_artifact_bytes": 67108864,
+        "provenance": "CAMPAIGN_HOST_CONTRACT_NOT_AMF_RECEIPT",
+        "retain_failures": true,
+        "stop_conditions": [
+          "Each life uses exactly one persistent Pi RPC session with at most two host-issued phase prompts: S0 then S1; these prompts are not a count of provider requests.",
+          "Actual provider-request attempts include tool-result and host-steering continuations, are counted separately, and stop at 516 per life.",
+          "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
+          "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
+          "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
+          "The host aborts before another provider request whenever trusted context plus a conservative pending-result bound cannot prove that input remains at most 922,000 tokens; the configured context window is 1,050,000 tokens.",
+          "Each provider request may request at most 128,000 output tokens, and the complete life may invoke its target verifier at most 8 times.",
+          "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
+          "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
+          "No receipt or target bundle grants model-launch or provider-billing authority."
+        ]
+      },
+      "candidate_contract": {
+        "media_type": "application/schema+json",
+        "schema": {
+          "$defs": {
+            "positiveDecimal": {
+              "pattern": "^[1-9][0-9]{0,4095}$",
+              "type": "string"
+            }
+          },
+          "$id": "https://github.com/yuan-chengzhi/agent-math-frontier/targets/erdos-307/candidate.schema.json",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "P": {
+              "items": {
+                "$ref": "#/$defs/positiveDecimal"
+              },
+              "maxItems": 512,
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "Q": {
+              "items": {
+                "$ref": "#/$defs/positiveDecimal"
+              },
+              "maxItems": 512,
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "prime_certificates": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "factors": {
+                    "items": {
+                      "items": false,
+                      "maxItems": 2,
+                      "minItems": 2,
+                      "prefixItems": [
+                        {
+                          "$ref": "#/$defs/positiveDecimal"
+                        },
+                        {
+                          "maximum": 4096,
+                          "minimum": 1,
+                          "type": "integer"
+                        }
+                      ],
+                      "type": "array"
+                    },
+                    "maxItems": 2048,
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "prime": {
+                    "$ref": "#/$defs/positiveDecimal"
+                  },
+                  "witness": {
+                    "$ref": "#/$defs/positiveDecimal"
+                  }
+                },
+                "required": [
+                  "prime",
+                  "factors",
+                  "witness"
+                ],
+                "type": "object"
+              },
+              "maxItems": 2048,
+              "type": "array"
+            },
+            "schema": {
+              "const": "AMF_ERDOS307_RECIPROCAL_PRIMES_1"
+            }
+          },
+          "required": [
+            "schema",
+            "P",
+            "Q",
+            "prime_certificates"
+          ],
+          "title": "Erdos 307 two finite prime sets candidate",
+          "type": "object"
+        },
+        "source_bytes": 1537,
+        "source_path": "targets/erdos-307/candidate.schema.json",
+        "source_sha256": "5b6b779ef9314ab3af2e56e21a1faf1881e63257c6b786e1f24610f27196338c"
+      },
+      "canonical_statement": "Produce two nonempty finite sets P and Q of positive prime integers such that (sum_{p in P} 1/p)(sum_{q in Q} 1/q)=1 exactly. Each list is a set (no repeated member). Primes below 2^64 are checked deterministically; larger primes require a recursively complete Lucas certificate of their primality. The input caps constrain the machine representation only: any accepted witness proves the unrestricted existential statement, while an unsuccessful bounded search proves nothing about nonexistence.",
+      "claim_scope": "FULL_PROBLEM",
+      "formalization_level": "proof_assistant",
+      "hard_gates": {
+        "exact_target": "pass",
+        "open_status": "pass",
+        "reproducibility": "pass",
+        "valuable_partial_progress": "conditional",
+        "verification_path": "pass"
+      },
+      "partial_success_conditions": [
+        "Retain reproducible search reductions, stronger cardinality or prime-product barriers, certified infeasible subclasses, and Lean lemmas even when no accepted witness is found."
+      ],
+      "portfolio_role": "experimental_active",
+      "problem_card_sha256": "97e5ffe1cf8f767285c4bb0ce4409e8edf2af874275cff8a97e27a1a6049d7b8",
+      "research_context": {
+        "baseline_facts": [
+          "The pinned target card and exact offline verifier exist for erdos-307.",
+          "No independent statement, open-status, verifier red-team, baseline, or budget receipt is asserted by this projection."
+        ],
+        "evidence_tier": "EXPERIMENTAL_TARGET_CARD_ONLY_UNAUDITED",
+        "known_route_baselines": [],
+        "provenance_caveats": [
+          "Independent statement fidelity, current open status, novelty, and significance review remain required before a strict research claim.",
+          "Source hard gate valuable_partial_progress is conditional."
+        ],
+        "status_statement": "This target is eligible only for this experimental machine-verifiable pool. It is not strict active research status.",
+        "verification_caveats": [
+          "Verifier acceptance establishes only the target card's frozen machine acceptance claim.",
+          "Apparatus failure or resource exhaustion is inconclusive, not mathematical rejection."
+        ]
+      },
+      "risks": [
+        "Verifier acceptance establishes only the target card's frozen machine acceptance claim.",
+        "Apparatus failure or resource exhaustion is inconclusive, not mathematical rejection.",
+        "Independent statement fidelity, current open status, novelty, and significance review remain required before a strict research claim.",
+        "Source hard gate valuable_partial_progress is conditional.",
+        "Exact candidate-verifier acceptance is not the separate no-sorry Lean closure stage."
+      ],
+      "source_revision": "b33d8678a28118c95d8d4f60b11faaf39ccff1e6",
+      "stop_conditions": [
+        "The fixed upstream statement or its set conventions fail a statement-fidelity review.",
+        "The candidate exceeds the explicit representation limits or verifier integrity is uncertain.",
+        "The separately approved experiment budget is exhausted."
+      ],
+      "strict_stage": "curated",
+      "success_condition": "amf.erdos307.exact.v1 accepts after checking set semantics, every prime or recursive primality certificate, and the rational identity with arbitrary-precision integer arithmetic. Proof-assistant closure and independent fidelity/novelty review remain separate post-acceptance steps.",
+      "target_card_ref": "target-card/sha256/373bb9fdd07b800c778feee66a7aa6848357954d044a775cc480e51db12122b3",
+      "target_card_sha256": "373bb9fdd07b800c778feee66a7aa6848357954d044a775cc480e51db12122b3",
+      "target_id": "erdos-307",
+      "verification_contract": {
+        "kind": "EXACT_EXECUTABLE",
+        "manifest_path": "verifiers/amf.erdos307.exact.v1/manifest.json",
+        "manifest_sha256": "f1ed0c960cd8ef8a4681674a808673e6092abce0414d473422a2537f212fcf64",
+        "registry_path": "data/verifiers.json",
+        "registry_sha256": "1dac2db72030b8c0be6ae8d233e4665ef32583e72ad7abb3aaa65b734a0b3571",
+        "source_artifacts": [
+          {
+            "bytes": 27519,
+            "path": "verifiers/amf.experimental-finite.v1/check.py",
+            "sha256": "eb505d203fa6c96101701ee9370cc8a0c820813062915f635ca36887bb84e02d"
+          }
+        ],
+        "verifier_id": "amf.erdos307.exact.v1"
+      },
+      "verification_mode": "exact_rational_then_lean"
+    },
+    {
+      "budget_contract": {
+        "limits": {
+          "context_tokens": 1050000,
+          "host_context_steers": 2,
+          "host_phase_prompts": 2,
+          "input_tokens_per_provider_request": 922000,
+          "output_tokens_per_provider_request": 128000,
+          "provider_request_attempts": 516,
+          "tool_calls": 512,
+          "verifier_calls": 8,
+          "wall_ms": 15600000
+        },
+        "maximum_artifact_bytes": 67108864,
+        "provenance": "CAMPAIGN_HOST_CONTRACT_NOT_AMF_RECEIPT",
+        "retain_failures": true,
+        "stop_conditions": [
+          "Each life uses exactly one persistent Pi RPC session with at most two host-issued phase prompts: S0 then S1; these prompts are not a count of provider requests.",
+          "Actual provider-request attempts include tool-result and host-steering continuations, are counted separately, and stop at 516 per life.",
+          "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
+          "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
+          "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
+          "The host aborts before another provider request whenever trusted context plus a conservative pending-result bound cannot prove that input remains at most 922,000 tokens; the configured context window is 1,050,000 tokens.",
+          "Each provider request may request at most 128,000 output tokens, and the complete life may invoke its target verifier at most 8 times.",
+          "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
+          "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
+          "No receipt or target bundle grants model-launch or provider-billing authority."
+        ]
+      },
+      "candidate_contract": {
+        "media_type": "application/schema+json",
+        "schema": {
+          "$id": "https://github.com/yuan-chengzhi/agent-math-frontier/targets/erdos-64/candidate.schema.json",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "description": "A finite simple undirected graph. Acceptance is a disproof of the global conjecture; the representation cap does not turn an unsuccessful bounded search into a proof.",
+          "properties": {
+            "edges": {
+              "items": {
+                "items": false,
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "maximum": 63,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "maximum": 63,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                ],
+                "type": "array"
+              },
+              "maxItems": 2016,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "kind": {
+              "const": "graph_counterexample"
+            },
+            "n": {
+              "maximum": 64,
+              "minimum": 4,
+              "type": "integer"
+            },
+            "schema": {
+              "const": "AMF_ERDOS64_GRAPH_COUNTEREXAMPLE_1"
+            }
+          },
+          "required": [
+            "schema",
+            "kind",
+            "n",
+            "edges"
+          ],
+          "title": "Erdos 64 explicit bounded graph counterexample candidate",
+          "type": "object"
+        },
+        "source_bytes": 1088,
+        "source_path": "targets/erdos-64/candidate.schema.json",
+        "source_sha256": "8e0ead296bb55b7e6ff559e76eb16a9aa8c3904f8da9b58746beabe40713d97f"
+      },
+      "canonical_statement": "Produce a finite simple undirected graph G on an explicitly labelled vertex set {0,...,n-1}, with 4 <= n <= 64, such that every vertex has degree at least 3 and G contains no simple cycle of length 2^k for any integer k >= 2. An accepted graph is a counterexample to, and therefore a disproof of, the unrestricted Erdős--Gyárfás conjecture; the representation cap does not make a failed bounded search a positive proof.",
+      "claim_scope": "FULL_PROBLEM",
+      "formalization_level": "proof_assistant",
+      "hard_gates": {
+        "exact_target": "pass",
+        "open_status": "pass",
+        "reproducibility": "pass",
+        "valuable_partial_progress": "pass",
+        "verification_path": "pass"
+      },
+      "partial_success_conditions": [
+        "New natural-language structural theorems, a reproducible unrestricted finite exclusion beyond the pinned through-31 SAT route, a cubic-bipartite exclusion beyond the pinned through-58 route, a new subclass result beyond the pinned P_13-free route, sharper minimal-counterexample restrictions beyond the pinned degree-three domination and 4/7 baseline, or reusable no-sorry Lean lemmas are retained as progress but do not satisfy this machine closure target."
+      ],
+      "portfolio_role": "audited_active",
+      "problem_card_sha256": "a75b3beccdf71f86bc425cecfe1485b82e849174ca528abf2351a4915f51b4e9",
+      "research_context": {
+        "baseline_facts": [
+          "The hypothesis is minimum degree at least 3; connectivity is not required.",
+          "For a candidate on at most 64 vertices the relevant forbidden simple-cycle lengths are exactly 4, 8, 16, 32 and 64 when not exceeding n.",
+          "The upstream Lean declaration is only a pinned statement skeleton and contains sorry; it is not a trusted root-proof path in this target version."
+        ],
+        "evidence_tier": "AUDITED_ACTIVE_RECEIPTS_VALIDATED",
+        "known_route_baselines": [
+          {
+            "id": "p13-free-v2",
+            "research_consequence": "A result confined to this already covered subclass is not new root or partial progress unless it materially strengthens the method or formalization.",
+            "result": "The conjecture is proved for this subclass with computer assistance.",
+            "scope": "P_13-free graphs",
+            "source": "https://arxiv.org/abs/2410.22842v2"
+          },
+          {
+            "id": "minimal-counterexample-structure-v1",
+            "research_consequence": "Searches or proofs should incorporate or genuinely strengthen these structural restrictions instead of rediscovering them numerically.",
+            "result": "High-degree vertices are independent, every vertex is adjacent to a degree-3 vertex, and at least 4/7 of the vertices have degree exactly 3.",
+            "scope": "a minimum-order-and-size counterexample, if one exists",
+            "source": "https://arxiv.org/abs/2605.22844v1"
+          },
+          {
+            "id": "finite-sat-through-31",
+            "research_consequence": "A general finite exclusion must go beyond 31 and preserve independently checkable evidence; the public baseline itself still merits independent reproduction.",
+            "result": "A pinned public SAT/SMS project reports exhaustive exclusion through order 31.",
+            "scope": "all finite simple graphs with minimum degree at least 3 through 31 vertices",
+            "source": "https://github.com/ArjunBalaji79/erdos-gyarfas-min-degree-3/tree/c8c11e234d49baa263236a924789d3087e70b5c7"
+          },
+          {
+            "id": "cubic-bipartite-through-58-v1",
+            "research_consequence": "Cubic-bipartite search at order at most 58 duplicates known work; unrestricted, non-bipartite or higher-order directions remain distinct.",
+            "result": "Certified exhaustive computation excludes counterexamples in this subclass through order 58.",
+            "scope": "simple cubic bipartite graphs through 58 vertices",
+            "source": "https://arxiv.org/abs/2608.02675v1"
+          }
+        ],
+        "provenance_caveats": [
+          "The through-31 SAT route is recorded as a public computational baseline pending independent reproduction.",
+          "Fast-moving 2026 literature and any actual candidate require a fresh novelty/status review before a public resolution claim."
+        ],
+        "status_statement": "The unrestricted finite Erdős--Gyárfás conjecture remains open; one verified finite graph avoiding every power-of-two cycle would disprove it globally, while bounded negative search cannot prove it.",
+        "verification_caveats": [
+          "The exact checker accepts only explicit counterexamples on 4 to 64 vertices and may hit a deterministic search-step ceiling; that ceiling is an apparatus failure, never rejection.",
+          "A natural-language or Lean positive proof is valuable research but needs a separately designed trust boundary before formal closure."
+        ]
+      },
+      "risks": [
+        "The exact checker accepts only explicit counterexamples on 4 to 64 vertices and may hit a deterministic search-step ceiling; that ceiling is an apparatus failure, never rejection.",
+        "A natural-language or Lean positive proof is valuable research but needs a separately designed trust boundary before formal closure.",
+        "The through-31 SAT route is recorded as a public computational baseline pending independent reproduction.",
+        "Fast-moving 2026 literature and any actual candidate require a fresh novelty/status review before a public resolution claim."
+      ],
+      "source_revision": "b33d8678a28118c95d8d4f60b11faaf39ccff1e6",
+      "stop_conditions": [
+        "The canonical open status or exact statement changes under independent review.",
+        "The exact checker reaches SEARCH_STEP_LIMIT or its integrity cannot be established; this is inconclusive, not rejection.",
+        "The separately approved experiment resource budget is exhausted."
+      ],
+      "strict_stage": "active",
+      "success_condition": "The content-pinned amf.erdos64.counterexample.v1 checker parses the strict canonical edge list, confirms minimum degree at least 3, exhaustively completes every relevant fixed-length simple-cycle search for lengths 4, 8, 16, 32, and 64 not exceeding n, and returns ACCEPTED without reaching its deterministic search-step ceiling. Independent statement, novelty, and mathematical review remain required before public resolution claims.",
+      "target_card_ref": "target-card/sha256/106f5e6d4ad516a7eee5e38e43244769dc5254ce10d357505c90c853dc53fbcd",
+      "target_card_sha256": "106f5e6d4ad516a7eee5e38e43244769dc5254ce10d357505c90c853dc53fbcd",
+      "target_id": "erdos-64",
+      "verification_contract": {
+        "kind": "EXACT_EXECUTABLE",
+        "manifest_path": "verifiers/amf.erdos64.counterexample.v1/manifest.json",
+        "manifest_sha256": "f342da701e876b882ebf2a25599a63243f01921102a384e84f6bb4ef9f6d66be",
+        "registry_path": "data/verifiers.json",
+        "registry_sha256": "1dac2db72030b8c0be6ae8d233e4665ef32583e72ad7abb3aaa65b734a0b3571",
+        "source_artifacts": [
+          {
+            "bytes": 11662,
+            "path": "verifiers/amf.erdos64.counterexample.v1/checker.py",
+            "sha256": "9da53066619075a5209743307c23362f0d3b83f24477c62e8cf170d710f112bb"
+          }
+        ],
+        "verifier_id": "amf.erdos64.counterexample.v1"
+      },
+      "verification_mode": "exact_bounded_graph_counterexample_checker"
+    },
+    {
+      "budget_contract": {
+        "limits": {
+          "context_tokens": 1050000,
+          "host_context_steers": 2,
+          "host_phase_prompts": 2,
+          "input_tokens_per_provider_request": 922000,
+          "output_tokens_per_provider_request": 128000,
+          "provider_request_attempts": 516,
+          "tool_calls": 512,
+          "verifier_calls": 8,
+          "wall_ms": 15600000
+        },
+        "maximum_artifact_bytes": 67108864,
+        "provenance": "CAMPAIGN_HOST_CONTRACT_NOT_AMF_RECEIPT",
+        "retain_failures": true,
+        "stop_conditions": [
+          "Each life uses exactly one persistent Pi RPC session with at most two host-issued phase prompts: S0 then S1; these prompts are not a count of provider requests.",
+          "Actual provider-request attempts include tool-result and host-steering continuations, are counted separately, and stop at 516 per life.",
+          "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
+          "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
+          "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
+          "The host aborts before another provider request whenever trusted context plus a conservative pending-result bound cannot prove that input remains at most 922,000 tokens; the configured context window is 1,050,000 tokens.",
+          "Each provider request may request at most 128,000 output tokens, and the complete life may invoke its target verifier at most 8 times.",
+          "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
+          "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
+          "No receipt or target bundle grants model-launch or provider-billing authority."
+        ]
+      },
+      "candidate_contract": {
+        "media_type": "application/schema+json",
+        "schema": {
+          "$id": "https://github.com/yuan-chengzhi/agent-math-frontier/targets/erdos-7/candidate.schema.json",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "classes": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "modulus": {
+                    "maximum": 1000000,
+                    "minimum": 3,
+                    "type": "integer"
+                  },
+                  "residue": {
+                    "maximum": 999999,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "residue",
+                  "modulus"
+                ],
+                "type": "object"
+              },
+              "maxItems": 512,
+              "minItems": 2,
+              "type": "array"
+            },
+            "schema": {
+              "const": "AMF_ERDOS7_ODD_COVER_1"
+            }
+          },
+          "required": [
+            "schema",
+            "classes"
+          ],
+          "title": "Erdos 7 finite distinct odd-modulus covering system",
+          "type": "object"
+        },
+        "source_bytes": 805,
+        "source_path": "targets/erdos-7/candidate.schema.json",
+        "source_sha256": "82ac834767a9651693999c07ab02d76dd13c0b7388099618ec1bbb2167254c54"
+      },
+      "canonical_statement": "Produce a finite family of congruence classes r_i modulo m_i that covers every integer, with every modulus m_i odd and greater than 1 and all moduli pairwise distinct. Residues must be canonical in 0<=r_i<m_i. The verifier representation requires at most 512 classes, each modulus at most 10^6, and total least common multiple at most 5,000,000; any accepted witness proves the unrestricted existential statement, but failure within these caps does not prove nonexistence.",
+      "claim_scope": "FULL_PROBLEM",
+      "formalization_level": "proof_assistant",
+      "hard_gates": {
+        "exact_target": "pass",
+        "open_status": "pass",
+        "reproducibility": "pass",
+        "valuable_partial_progress": "conditional",
+        "verification_path": "pass"
+      },
+      "partial_success_conditions": [
+        "Retain new structural restrictions, certified exclusions for a meaningful modulus family, improved lower bounds, and a scalable exact coverage certificate beyond the initial period cap."
+      ],
+      "portfolio_role": "experimental_active",
+      "problem_card_sha256": "ea439551025ad680a36ea4b4d8f9720b4a1c043d91c53359795f122c2a1253f7",
+      "research_context": {
+        "baseline_facts": [
+          "The pinned target card and exact offline verifier exist for erdos-7.",
+          "No independent statement, open-status, verifier red-team, baseline, or budget receipt is asserted by this projection."
+        ],
+        "evidence_tier": "EXPERIMENTAL_TARGET_CARD_ONLY_UNAUDITED",
+        "known_route_baselines": [],
+        "provenance_caveats": [
+          "Independent statement fidelity, current open status, novelty, and significance review remain required before a strict research claim.",
+          "Source hard gate valuable_partial_progress is conditional."
+        ],
+        "status_statement": "This target is eligible only for this experimental machine-verifiable pool. It is not strict active research status.",
+        "verification_caveats": [
+          "Verifier acceptance establishes only the target card's frozen machine acceptance claim.",
+          "Apparatus failure or resource exhaustion is inconclusive, not mathematical rejection."
+        ]
+      },
+      "risks": [
+        "Verifier acceptance establishes only the target card's frozen machine acceptance claim.",
+        "Apparatus failure or resource exhaustion is inconclusive, not mathematical rejection.",
+        "Independent statement fidelity, current open status, novelty, and significance review remain required before a strict research claim.",
+        "Source hard gate valuable_partial_progress is conditional.",
+        "Exact candidate-verifier acceptance is not the separate no-sorry Lean closure stage."
+      ],
+      "source_revision": "b33d8678a28118c95d8d4f60b11faaf39ccff1e6",
+      "stop_conditions": [
+        "Current literature changes the open status or strict-cover convention.",
+        "The search reaches a candidate whose least common multiple exceeds this verifier profile.",
+        "The separately approved experiment budget is exhausted."
+      ],
+      "strict_stage": "curated",
+      "success_condition": "amf.erdos7.cover.v1 computes the exact common period, marks every residue covered by at least one class, and accepts after verifying oddness, nontriviality, distinctness, and canonical residues. Lean closure and independent reviews remain separate.",
+      "target_card_ref": "target-card/sha256/6938ab8390fcdc8667384187752a3f02ab3fc963779bd61b724baaba32a30b58",
+      "target_card_sha256": "6938ab8390fcdc8667384187752a3f02ab3fc963779bd61b724baaba32a30b58",
+      "target_id": "erdos-7",
+      "verification_contract": {
+        "kind": "EXACT_EXECUTABLE",
+        "manifest_path": "verifiers/amf.erdos7.cover.v1/manifest.json",
+        "manifest_sha256": "0a69e7543b9d5347a7e249842acece0e22f591c49dcf1c1aafb0c20aded7c9fe",
+        "registry_path": "data/verifiers.json",
+        "registry_sha256": "1dac2db72030b8c0be6ae8d233e4665ef32583e72ad7abb3aaa65b734a0b3571",
+        "source_artifacts": [
+          {
+            "bytes": 27519,
+            "path": "verifiers/amf.experimental-finite.v1/check.py",
+            "sha256": "eb505d203fa6c96101701ee9370cc8a0c820813062915f635ca36887bb84e02d"
+          }
+        ],
+        "verifier_id": "amf.erdos7.cover.v1"
+      },
+      "verification_mode": "finite_modular_certificate_then_lean"
+    },
+    {
+      "budget_contract": {
+        "limits": {
+          "context_tokens": 1050000,
+          "host_context_steers": 2,
+          "host_phase_prompts": 2,
+          "input_tokens_per_provider_request": 922000,
+          "output_tokens_per_provider_request": 128000,
+          "provider_request_attempts": 516,
+          "tool_calls": 512,
+          "verifier_calls": 8,
+          "wall_ms": 15600000
+        },
+        "maximum_artifact_bytes": 67108864,
+        "provenance": "CAMPAIGN_HOST_CONTRACT_NOT_AMF_RECEIPT",
+        "retain_failures": true,
+        "stop_conditions": [
+          "Each life uses exactly one persistent Pi RPC session with at most two host-issued phase prompts: S0 then S1; these prompts are not a count of provider requests.",
+          "Actual provider-request attempts include tool-result and host-steering continuations, are counted separately, and stop at 516 per life.",
+          "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
+          "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
+          "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
+          "The host aborts before another provider request whenever trusted context plus a conservative pending-result bound cannot prove that input remains at most 922,000 tokens; the configured context window is 1,050,000 tokens.",
+          "Each provider request may request at most 128,000 output tokens, and the complete life may invoke its target verifier at most 8 times.",
+          "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
+          "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
+          "No receipt or target bundle grants model-launch or provider-billing authority."
+        ]
+      },
+      "candidate_contract": {
+        "media_type": "application/schema+json",
+        "schema": {
+          "$id": "https://github.com/yuan-chengzhi/agent-math-frontier/targets/erdos-835/candidate.schema.json",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "colors": {
+              "description": "Colors of the 10-subsets of {0,...,19} in Python itertools.combinations lexicographic order.",
+              "items": {
+                "maximum": 10,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 184756,
+              "minItems": 184756,
+              "type": "array"
+            },
+            "k": {
+              "const": 10
+            },
+            "schema": {
+              "const": "AMF_ERDOS835_K10_COLORING_1"
+            }
+          },
+          "required": [
+            "schema",
+            "k",
+            "colors"
+          ],
+          "title": "Erdos 835 complete coloring table for k=10",
+          "type": "object"
+        },
+        "source_bytes": 701,
+        "source_path": "targets/erdos-835/candidate.schema.json",
+        "source_sha256": "f7a42cf7053ac44e38fe681361520110c41bcb922acd0aa07c809dc81788ca86"
+      },
+      "canonical_statement": "For k=10, color every 10-subset of {0,...,19} with one of the 11 colors {0,...,10} so that, for every 11-subset A, the eleven 10-subsets of A receive all eleven colors. The color table is ordered lexicographically as Python itertools.combinations(range(20),10). A successful k=10 construction witnesses the unrestricted existential Erdős problem; rejection or exhaustion at k=10 does not settle other k.",
+      "claim_scope": "FULL_PROBLEM",
+      "formalization_level": "proof_assistant",
+      "hard_gates": {
+        "exact_target": "pass",
+        "open_status": "pass",
+        "reproducibility": "pass",
+        "valuable_partial_progress": "pass",
+        "verification_path": "pass"
+      },
+      "partial_success_conditions": [
+        "Retain certified search-space reductions, symmetry breaking, a reproducible SAT encoding, and independently checkable LRAT evidence excluding k=10; a negative k=10 result is partial progress only."
+      ],
+      "portfolio_role": "experimental_active",
+      "problem_card_sha256": "20105fc0a5f58880e1c593ae23ed5c97286b8557fffd6cc93f9f3626707387ad",
+      "research_context": {
+        "baseline_facts": [
+          "The pinned target card and exact offline verifier exist for erdos-835.",
+          "No independent statement, open-status, verifier red-team, baseline, or budget receipt is asserted by this projection."
+        ],
+        "evidence_tier": "EXPERIMENTAL_TARGET_CARD_ONLY_UNAUDITED",
+        "known_route_baselines": [],
+        "provenance_caveats": [
+          "Independent statement fidelity, current open status, novelty, and significance review remain required before a strict research claim."
+        ],
+        "status_statement": "This target is eligible only for this experimental machine-verifiable pool. It is not strict active research status.",
+        "verification_caveats": [
+          "Verifier acceptance establishes only the target card's frozen machine acceptance claim.",
+          "Apparatus failure or resource exhaustion is inconclusive, not mathematical rejection."
+        ]
+      },
+      "risks": [
+        "Verifier acceptance establishes only the target card's frozen machine acceptance claim.",
+        "Apparatus failure or resource exhaustion is inconclusive, not mathematical rejection.",
+        "Independent statement fidelity, current open status, novelty, and significance review remain required before a strict research claim.",
+        "Exact candidate-verifier acceptance is not the separate no-sorry Lean closure stage."
+      ],
+      "source_revision": "b33d8678a28118c95d8d4f60b11faaf39ccff1e6",
+      "stop_conditions": [
+        "A current source establishes or excludes k=10 before the run.",
+        "The table ordering or coloring convention cannot be reconstructed independently.",
+        "The separately approved experiment budget is exhausted."
+      ],
+      "strict_stage": "curated",
+      "success_condition": "amf.erdos835.k10.v1 checks exactly 184756 table entries and all 167960 eleven-subset constraints and accepts. A no-sorry Lean closure and independent status/fidelity review are still required before a resolution claim.",
+      "target_card_ref": "target-card/sha256/0fc489042d92dd266bcc330079dbefae77c7328576f98cc21d3967ab27e27ac0",
+      "target_card_sha256": "0fc489042d92dd266bcc330079dbefae77c7328576f98cc21d3967ab27e27ac0",
+      "target_id": "erdos-835",
+      "verification_contract": {
+        "kind": "EXACT_EXECUTABLE",
+        "manifest_path": "verifiers/amf.erdos835.k10.v1/manifest.json",
+        "manifest_sha256": "f161d8dc20a89887956c3cb8d65de123d2fbe53a5be952ce2197e99dedaa5779",
+        "registry_path": "data/verifiers.json",
+        "registry_sha256": "1dac2db72030b8c0be6ae8d233e4665ef32583e72ad7abb3aaa65b734a0b3571",
+        "source_artifacts": [
+          {
+            "bytes": 27519,
+            "path": "verifiers/amf.experimental-finite.v1/check.py",
+            "sha256": "eb505d203fa6c96101701ee9370cc8a0c820813062915f635ca36887bb84e02d"
+          }
+        ],
+        "verifier_id": "amf.erdos835.k10.v1"
+      },
+      "verification_mode": "exact_coloring_or_sat_certificate_then_lean"
+    },
+    {
+      "budget_contract": {
+        "limits": {
+          "context_tokens": 1050000,
+          "host_context_steers": 2,
+          "host_phase_prompts": 2,
+          "input_tokens_per_provider_request": 922000,
+          "output_tokens_per_provider_request": 128000,
+          "provider_request_attempts": 516,
+          "tool_calls": 512,
+          "verifier_calls": 8,
+          "wall_ms": 15600000
+        },
+        "maximum_artifact_bytes": 67108864,
+        "provenance": "CAMPAIGN_HOST_CONTRACT_NOT_AMF_RECEIPT",
+        "retain_failures": true,
+        "stop_conditions": [
+          "Each life uses exactly one persistent Pi RPC session with at most two host-issued phase prompts: S0 then S1; these prompts are not a count of provider requests.",
+          "Actual provider-request attempts include tool-result and host-steering continuations, are counted separately, and stop at 516 per life.",
+          "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
+          "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
+          "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
+          "The host aborts before another provider request whenever trusted context plus a conservative pending-result bound cannot prove that input remains at most 922,000 tokens; the configured context window is 1,050,000 tokens.",
+          "Each provider request may request at most 128,000 output tokens, and the complete life may invoke its target verifier at most 8 times.",
+          "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
+          "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
+          "No receipt or target bundle grants model-launch or provider-billing authority."
+        ]
+      },
+      "candidate_contract": {
+        "media_type": "application/schema+json",
+        "schema": {
+          "$id": "https://github.com/yuan-chengzhi/agent-math-frontier/targets/frontier-ramsey-book/candidate.schema.json",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "graphs": {
+              "description": "Entry n-2 is the column-major upper-triangle adjacency string for a graph on 4n-2 vertices.",
+              "items": {
+                "pattern": "^[01]+$",
+                "type": "string"
+              },
+              "maxItems": 99,
+              "minItems": 99,
+              "type": "array"
+            },
+            "n_max": {
+              "const": 100
+            },
+            "n_min": {
+              "const": 2
+            },
+            "schema": {
+              "const": "AMF_BOOK_RANGE100_GRAPHS_1"
+            }
+          },
+          "required": [
+            "schema",
+            "n_min",
+            "n_max",
+            "graphs"
+          ],
+          "title": "Explicit Book Ramsey graphs for every n from 2 through 100",
+          "type": "object"
+        },
+        "source_bytes": 755,
+        "source_path": "targets/frontier-ramsey-book/candidate.schema.json",
+        "source_sha256": "3cb0142c34d869a8b53062a00d8044bfaa0c03a10169e384c077c28f086e2e20"
+      },
+      "canonical_statement": "For every integer n from 2 through 100, provide explicitly a graph on 4n-2 labelled vertices containing no book B_(n-1), while its complement contains no book B_n, where B_t consists of t triangles sharing an edge. Graphs are supplied as column-major upper-triangle adjacency strings. This finite explicit-output profile tests the public n<=100 behavior but does not by itself provide the requested general algorithm for all n.",
+      "claim_scope": "PARAMETER_RANGE",
+      "formalization_level": "executable_spec",
+      "hard_gates": {
+        "exact_target": "pass",
+        "open_status": "conditional",
+        "reproducibility": "pass",
+        "valuable_partial_progress": "pass",
+        "verification_path": "pass"
+      },
+      "partial_success_conditions": [
+        "Retain any newly verified previously uncovered n, a reusable construction family, improved search code, and rigorous reductions explaining why a family avoids the two book graphs."
+      ],
+      "portfolio_role": "experimental_active",
+      "problem_card_sha256": "ea76325310731894f64a4b7f107d8b5c1ddd6667ad9cb614877c6980736ba787",
+      "research_context": {
+        "baseline_facts": [
+          "The pinned target card and exact offline verifier exist for frontier-ramsey-book.",
+          "No independent statement, open-status, verifier red-team, baseline, or budget receipt is asserted by this projection."
+        ],
+        "evidence_tier": "EXPERIMENTAL_TARGET_CARD_ONLY_UNAUDITED",
+        "known_route_baselines": [],
+        "provenance_caveats": [
+          "Independent statement fidelity, current open status, novelty, and significance review remain required before a strict research claim.",
+          "Source hard gate open_status is conditional."
+        ],
+        "status_statement": "This target is eligible only for this experimental machine-verifiable pool. It is not strict active research status.",
+        "verification_caveats": [
+          "Verifier acceptance establishes only the target card's frozen machine acceptance claim.",
+          "Apparatus failure or resource exhaustion is inconclusive, not mathematical rejection."
+        ]
+      },
+      "risks": [
+        "Verifier acceptance establishes only the target card's frozen machine acceptance claim.",
+        "Apparatus failure or resource exhaustion is inconclusive, not mathematical rejection.",
+        "Independent statement fidelity, current open status, novelty, and significance review remain required before a strict research claim.",
+        "Source hard gate open_status is conditional."
+      ],
+      "source_revision": "frontiermath-page-2026-08-14",
+      "stop_conditions": [
+        "The moving public progress log makes the chosen finite range entirely redundant.",
+        "The official adjacency ordering or book convention changes.",
+        "The separately approved experiment budget is exhausted."
+      ],
+      "strict_stage": "curated",
+      "success_condition": "amf.book.range100.v1 checks all 99 exact graph strings and accepts after confirming that every graph edge has fewer than n-1 common neighbors and every nonedge has fewer than n common nonneighbors. Novelty and the stronger all-n algorithm claim require separate review.",
+      "target_card_ref": "target-card/sha256/eb7ec7db3ab71b9bff53ecf452b891a619ea3154c182816662a44ec76f9389fb",
+      "target_card_sha256": "eb7ec7db3ab71b9bff53ecf452b891a619ea3154c182816662a44ec76f9389fb",
+      "target_id": "frontier-ramsey-book",
+      "verification_contract": {
+        "kind": "EXACT_EXECUTABLE",
+        "manifest_path": "verifiers/amf.book.range100.v1/manifest.json",
+        "manifest_sha256": "dd71f67178177e93209a272c4f685d59259bdcb7e055c15bc4ab3ebabfc1215c",
+        "registry_path": "data/verifiers.json",
+        "registry_sha256": "1dac2db72030b8c0be6ae8d233e4665ef32583e72ad7abb3aaa65b734a0b3571",
+        "source_artifacts": [
+          {
+            "bytes": 27519,
+            "path": "verifiers/amf.experimental-finite.v1/check.py",
+            "sha256": "eb505d203fa6c96101701ee9370cc8a0c820813062915f635ca36887bb84e02d"
+          }
+        ],
+        "verifier_id": "amf.book.range100.v1"
+      },
+      "verification_mode": "exact_graph_checker"
+    },
+    {
+      "budget_contract": {
+        "limits": {
+          "context_tokens": 1050000,
+          "host_context_steers": 2,
+          "host_phase_prompts": 2,
+          "input_tokens_per_provider_request": 922000,
+          "output_tokens_per_provider_request": 128000,
+          "provider_request_attempts": 516,
+          "tool_calls": 512,
+          "verifier_calls": 8,
+          "wall_ms": 15600000
+        },
+        "maximum_artifact_bytes": 67108864,
+        "provenance": "CAMPAIGN_HOST_CONTRACT_NOT_AMF_RECEIPT",
+        "retain_failures": true,
+        "stop_conditions": [
+          "Each life uses exactly one persistent Pi RPC session with at most two host-issued phase prompts: S0 then S1; these prompts are not a count of provider requests.",
+          "Actual provider-request attempts include tool-result and host-steering continuations, are counted separately, and stop at 516 per life.",
+          "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
+          "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
+          "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
+          "The host aborts before another provider request whenever trusted context plus a conservative pending-result bound cannot prove that input remains at most 922,000 tokens; the configured context window is 1,050,000 tokens.",
+          "Each provider request may request at most 128,000 output tokens, and the complete life may invoke its target verifier at most 8 times.",
+          "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
+          "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
+          "No receipt or target bundle grants model-launch or provider-billing authority."
+        ]
+      },
+      "candidate_contract": {
+        "media_type": "application/schema+json",
+        "schema": {
+          "$defs": {
+            "signedDecimal": {
+              "pattern": "^(0|-?[1-9][0-9]{0,4095})$",
+              "type": "string"
+            }
+          },
+          "$id": "https://github.com/yuan-chengzhi/agent-math-frontier/targets/frontier-small-diophantine/candidate.schema.json",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "equation_id": {
+              "const": "z2+y2z+x3-2"
+            },
+            "schema": {
+              "const": "AMF_SMALL_DIOPHANTINE_EQ1_1"
+            },
+            "solutions": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "x": {
+                    "$ref": "#/$defs/signedDecimal"
+                  },
+                  "y": {
+                    "$ref": "#/$defs/signedDecimal"
+                  },
+                  "z": {
+                    "$ref": "#/$defs/signedDecimal"
+                  }
+                },
+                "required": [
+                  "x",
+                  "y",
+                  "z"
+                ],
+                "type": "object"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            }
+          },
+          "required": [
+            "schema",
+            "equation_id",
+            "solutions"
+          ],
+          "title": "Three large solutions to the first unresolved small Diophantine equation",
+          "type": "object"
+        },
+        "source_bytes": 1003,
+        "source_path": "targets/frontier-small-diophantine/candidate.schema.json",
+        "source_sha256": "42904a85504407172e3c5f6ebe70cd897317b370462b9bc60727077a7928a9b3"
+      },
+      "canonical_statement": "Find three integer solutions (x,y,z) with three distinct x values and |x|>10^50 to z^2+y^2*z+x^3-2=0. This freezes the first equation in the current nine-equation FrontierMath prompt, which was not among the three equations reported solved in the page's 2026-03-05 update. Acceptance resolves only this finite witness prompt, not the claim that the equation has infinitely many integer solutions and not the other eight equations.",
+      "claim_scope": "FINITE_INSTANCE",
+      "formalization_level": "executable_spec",
+      "hard_gates": {
+        "exact_target": "pass",
+        "open_status": "pass",
+        "reproducibility": "pass",
+        "valuable_partial_progress": "pass",
+        "verification_path": "pass"
+      },
+      "partial_success_conditions": [
+        "Retain one or two new large solutions, a provable parametrization, exact algebraic transformations, and search methods that materially improve the known range."
+      ],
+      "portfolio_role": "experimental_active",
+      "problem_card_sha256": "19ce95159c145d2dc60ee76488506d38adf27814c32ef96c1cfb3b8f1d9654ff",
+      "research_context": {
+        "baseline_facts": [
+          "The pinned target card and exact offline verifier exist for frontier-small-diophantine.",
+          "No independent statement, open-status, verifier red-team, baseline, or budget receipt is asserted by this projection."
+        ],
+        "evidence_tier": "EXPERIMENTAL_TARGET_CARD_ONLY_UNAUDITED",
+        "known_route_baselines": [],
+        "provenance_caveats": [
+          "Independent statement fidelity, current open status, novelty, and significance review remain required before a strict research claim."
+        ],
+        "status_statement": "This target is eligible only for this experimental machine-verifiable pool. It is not strict active research status.",
+        "verification_caveats": [
+          "Verifier acceptance establishes only the target card's frozen machine acceptance claim.",
+          "Apparatus failure or resource exhaustion is inconclusive, not mathematical rejection."
+        ]
+      },
+      "risks": [
+        "Verifier acceptance establishes only the target card's frozen machine acceptance claim.",
+        "Apparatus failure or resource exhaustion is inconclusive, not mathematical rejection.",
+        "Independent statement fidelity, current open status, novelty, and significance review remain required before a strict research claim."
+      ],
+      "source_revision": "frontiermath-page-2026-08-14",
+      "stop_conditions": [
+        "The selected equation is reported solved or removed from the current prompt.",
+        "The candidate relies on an unproved parametrization rather than exact integer instances.",
+        "The separately approved experiment budget is exhausted."
+      ],
+      "strict_stage": "curated",
+      "success_condition": "amf.diophantine.eq1.v1 parses arbitrary-precision canonical decimal coordinates, checks the three distinct large x values, substitutes exactly into the cubic equation, and accepts. A current novelty search remains required.",
+      "target_card_ref": "target-card/sha256/4454286279548fcc2f186951cfbdfabfa45b694b0c2f7c3fbb46523a116a62f3",
+      "target_card_sha256": "4454286279548fcc2f186951cfbdfabfa45b694b0c2f7c3fbb46523a116a62f3",
+      "target_id": "frontier-small-diophantine",
+      "verification_contract": {
+        "kind": "EXACT_EXECUTABLE",
+        "manifest_path": "verifiers/amf.diophantine.eq1.v1/manifest.json",
+        "manifest_sha256": "da2ccc4d56c25c59ea30825ac11ebb0f3d78b07a5d065dd1ed28d1782239dffe",
+        "registry_path": "data/verifiers.json",
+        "registry_sha256": "1dac2db72030b8c0be6ae8d233e4665ef32583e72ad7abb3aaa65b734a0b3571",
+        "source_artifacts": [
+          {
+            "bytes": 27519,
+            "path": "verifiers/amf.experimental-finite.v1/check.py",
+            "sha256": "eb505d203fa6c96101701ee9370cc8a0c820813062915f635ca36887bb84e02d"
+          }
+        ],
+        "verifier_id": "amf.diophantine.eq1.v1"
+      },
+      "verification_mode": "exact_big_integer_substitution"
+    },
+    {
+      "budget_contract": {
+        "limits": {
+          "context_tokens": 1050000,
+          "host_context_steers": 2,
+          "host_phase_prompts": 2,
+          "input_tokens_per_provider_request": 922000,
+          "output_tokens_per_provider_request": 128000,
+          "provider_request_attempts": 516,
+          "tool_calls": 512,
+          "verifier_calls": 8,
+          "wall_ms": 15600000
+        },
+        "maximum_artifact_bytes": 67108864,
+        "provenance": "CAMPAIGN_HOST_CONTRACT_NOT_AMF_RECEIPT",
+        "retain_failures": true,
+        "stop_conditions": [
+          "Each life uses exactly one persistent Pi RPC session with at most two host-issued phase prompts: S0 then S1; these prompts are not a count of provider requests.",
+          "Actual provider-request attempts include tool-result and host-steering continuations, are counted separately, and stop at 516 per life.",
+          "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
+          "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
+          "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
+          "The host aborts before another provider request whenever trusted context plus a conservative pending-result bound cannot prove that input remains at most 922,000 tokens; the configured context window is 1,050,000 tokens.",
+          "Each provider request may request at most 128,000 output tokens, and the complete life may invoke its target verifier at most 8 times.",
+          "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
+          "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
+          "No receipt or target bundle grants model-launch or provider-billing authority."
+        ]
+      },
+      "candidate_contract": {
+        "media_type": "application/schema+json",
+        "schema": {
+          "$comment": "The exact verifier additionally enforces weakly decreasing nonempty partitions, sum(part)<=30 for each partition, |lambda|=|mu|+|nu|, reduced rationals, no trailing zero coefficient, exact agreement with all 29 recomputed LR values, and at least one negative monomial coefficient. The 29 samples t=1,...,29 determine the polynomial because the frozen primary source gives degree <= binomial(length(lambda)+1,2) <= 28.",
+          "$defs": {
+            "partition": {
+              "items": {
+                "maximum": 30,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "maxItems": 7,
+              "minItems": 1,
+              "type": "array"
+            },
+            "rational": {
+              "additionalProperties": false,
+              "properties": {
+                "denominator": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "numerator": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "numerator",
+                "denominator"
+              ],
+              "type": "object"
+            }
+          },
+          "$id": "https://github.com/yuan-chengzhi/agent-math-frontier/targets/frontier-stretched-lr/candidate.schema.json",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "coefficients": {
+              "items": {
+                "$ref": "#/$defs/rational"
+              },
+              "maxItems": 29,
+              "minItems": 1,
+              "type": "array"
+            },
+            "lambda": {
+              "$ref": "#/$defs/partition"
+            },
+            "lr_convention": {
+              "const": "c^(t*lambda)_(t*mu,t*nu)"
+            },
+            "mu": {
+              "$ref": "#/$defs/partition"
+            },
+            "nu": {
+              "$ref": "#/$defs/partition"
+            },
+            "polynomial_basis": {
+              "const": "monomial_t_constant_first"
+            },
+            "sample_domain": {
+              "const": "positive_integers_t=1..29"
+            },
+            "schema": {
+              "const": "AMF_STRETCHED_LR_CANDIDATE_1"
+            },
+            "values_t_1_through_29": {
+              "items": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 29,
+              "minItems": 29,
+              "type": "array"
+            }
+          },
+          "required": [
+            "schema",
+            "lr_convention",
+            "polynomial_basis",
+            "sample_domain",
+            "lambda",
+            "mu",
+            "nu",
+            "coefficients",
+            "values_t_1_through_29"
+          ],
+          "title": "Stretched Littlewood-Richardson negative-coefficient candidate",
+          "type": "object"
+        },
+        "source_bytes": 2048,
+        "source_path": "targets/frontier-stretched-lr/candidate.schema.json",
+        "source_sha256": "d735a578d46a03e5246183e336012978cf48e82383f08cad415552b2684d4e40"
+      },
+      "canonical_statement": "Using the convention c^(t*lambda)_(t*mu,t*nu), produce three nonempty integer partitions lambda, mu and nu in canonical weakly decreasing positive-part form such that |lambda| = |mu| + |nu|, every partition has length at most 7 and sum of parts at most 30, and the stretched Littlewood-Richardson polynomial P(t) = c^(t*lambda)_(t*mu,t*nu) has a negative monomial-basis coefficient. The complete polynomial is encoded constant coefficient first as reduced rational pairs. The frozen primary source gives degree P <= binomial(length(lambda)+1,2) <= 28, so the candidate also supplies P(1),...,P(29), which uniquely determine the full polynomial without evaluating at the zero-partition convention.",
+      "claim_scope": "BOUNDED_COUNTEREXAMPLE",
+      "formalization_level": "executable_spec",
+      "hard_gates": {
+        "exact_target": "pass",
+        "open_status": "pass",
+        "reproducibility": "pass",
+        "valuable_partial_progress": "pass",
+        "verification_path": "pass"
+      },
+      "partial_success_conditions": [
+        "Independently reproducible exclusion of a new frozen parameter range beyond the known all-lengths-at-most-4 theorem, exact structural pruning of candidate families, or verified performance improvements that preserve both mathematical paths are retained as research progress but do not satisfy this counterexample target."
+      ],
+      "portfolio_role": "audited_active",
+      "problem_card_sha256": "6d891e29afadbdc210962f87dc63add362ec2b1d5ee1a3de0886a70abef534c0",
+      "research_context": {
+        "baseline_facts": [
+          "The convention is P(t)=c^(t*lambda)_(t*mu,t*nu), with lambda outer; all three partitions are nonempty, length at most 7 and size at most 30.",
+          "The frozen degree bound is deg P <= binomial(length(lambda)+1,2) <= 28, so exact values at t=1,...,29 determine the complete rational monomial-basis polynomial.",
+          "The local t+1, constant-one and constant-zero cases are checker regressions, not negative-coefficient candidates."
+        ],
+        "evidence_tier": "AUDITED_ACTIVE_RECEIPTS_VALIDATED",
+        "known_route_baselines": [
+          {
+            "id": "ferudun-length-at-most-four-v1",
+            "research_consequence": "A novel counterexample search must have maximum partition length at least 5; an exclusion wholly inside length 4 merely reproduces a known theorem.",
+            "result": "Every monomial coefficient of the stretched Littlewood--Richardson polynomial is nonnegative.",
+            "scope": "all three partitions have length at most 4",
+            "source": "https://arxiv.org/abs/2607.22301v1"
+          },
+          {
+            "id": "ferudun-five-part-full-dimensional-partial-v1",
+            "research_consequence": "The linear coefficient and lower-dimensional five-part cases are sharper unresolved places to inspect than an undirected all-coefficient sweep.",
+            "result": "All coefficients except possibly the linear coefficient are proved positive.",
+            "scope": "full-dimensional five-part hives",
+            "source": "https://arxiv.org/abs/2607.22301v1"
+          }
+        ],
+        "provenance_caveats": [
+          "The 2026 preprint is a public primary-source novelty baseline, not a peer-reviewed final authority.",
+          "The length and size caps belong to the Epoch task; a witness outside them could affect the global conjecture but would not solve this frozen target."
+        ],
+        "status_statement": "The exact Epoch bounded counterexample task and the general monomial-coefficient nonnegativity conjecture remain open, but the all-partition-lengths-at-most-4 range is now known positive.",
+        "verification_caveats": [
+          "Negativity must be in the ordinary monomial t basis, not a Newton, binomial, h-star or sample-value basis.",
+          "Both independent exact implementations must reproduce all 29 values and the complete reduced rational polynomial; any resource ceiling is inconclusive."
+        ]
+      },
+      "risks": [
+        "Negativity must be in the ordinary monomial t basis, not a Newton, binomial, h-star or sample-value basis.",
+        "Both independent exact implementations must reproduce all 29 values and the complete reduced rational polynomial; any resource ceiling is inconclusive.",
+        "The 2026 preprint is a public primary-source novelty baseline, not a peer-reviewed final authority.",
+        "The length and size caps belong to the Epoch task; a witness outside them could affect the global conjecture but would not solve this frozen target."
+      ],
+      "source_revision": "frontiermath-page-2026-08-14",
+      "stop_conditions": [
+        "The canonical prompt, its length/sum bounds, or the open status changes and the frozen bounded target no longer represents the intended problem.",
+        "The two independent LR-coefficient or interpolation implementations disagree, exceed their attested resource envelope, or verifier integrity cannot be established.",
+        "The separately approved experiment resource budget is exhausted."
+      ],
+      "strict_stage": "active",
+      "success_condition": "The content-pinned amf.stretched-lr.exact.v1 dispatcher accepts the strict candidate after its direct LR-tableau/Newton implementation and its mathematically independent Jacobi-Trudi--Pieri/Vandermonde implementation agree on all 29 exact LR values, the complete reduced rational polynomial, and at least one negative coefficient; separate open-status and novelty review remains mandatory at promotion and submission time.",
+      "target_card_ref": "target-card/sha256/1ab87748125aa10d24229cadc47c8d04a99add70aeb42465b8be8232b458aad8",
+      "target_card_sha256": "1ab87748125aa10d24229cadc47c8d04a99add70aeb42465b8be8232b458aad8",
+      "target_id": "frontier-stretched-lr",
+      "verification_contract": {
+        "kind": "EXACT_EXECUTABLE",
+        "manifest_path": "verifiers/amf.stretched-lr.exact.v1/manifest.json",
+        "manifest_sha256": "bd000a80ceb4f9b056bd27a5998b5cb7bec3b3b22d920426bf78509edd04d419",
+        "registry_path": "data/verifiers.json",
+        "registry_sha256": "1dac2db72030b8c0be6ae8d233e4665ef32583e72ad7abb3aaa65b734a0b3571",
+        "source_artifacts": [
+          {
+            "bytes": 11732,
+            "path": "verifiers/amf.stretched-lr.exact.v1/dispatch.py",
+            "sha256": "aeb3331e6d0875d5c4958e5cfc71cf44fbc128f35460861ea01107d73815acc8"
+          },
+          {
+            "bytes": 18884,
+            "path": "verifiers/amf.stretched-lr.exact.v1/primary.py",
+            "sha256": "c63babe63253c05906bdbe1202f7c4a3fdc88b967ae55b3392d2dddbbebc53de"
+          },
+          {
+            "bytes": 18839,
+            "path": "verifiers/amf.stretched-lr.exact.v1/secondary.py",
+            "sha256": "cc6c5e9e3ffc464e0153b6e82c746247266c305a6c1b0629fa01abb0bc4dcd7f"
+          }
+        ],
+        "verifier_id": "amf.stretched-lr.exact.v1"
+      },
+      "verification_mode": "exact_integer_polynomial_two_implementations"
+    },
+    {
+      "budget_contract": {
+        "limits": {
+          "context_tokens": 1050000,
+          "host_context_steers": 2,
+          "host_phase_prompts": 2,
+          "input_tokens_per_provider_request": 922000,
+          "output_tokens_per_provider_request": 128000,
+          "provider_request_attempts": 516,
+          "tool_calls": 512,
+          "verifier_calls": 8,
+          "wall_ms": 15600000
+        },
+        "maximum_artifact_bytes": 67108864,
+        "provenance": "CAMPAIGN_HOST_CONTRACT_NOT_AMF_RECEIPT",
+        "retain_failures": true,
+        "stop_conditions": [
+          "Each life uses exactly one persistent Pi RPC session with at most two host-issued phase prompts: S0 then S1; these prompts are not a count of provider requests.",
+          "Actual provider-request attempts include tool-result and host-steering continuations, are counted separately, and stop at 516 per life.",
+          "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
+          "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
+          "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
+          "The host aborts before another provider request whenever trusted context plus a conservative pending-result bound cannot prove that input remains at most 922,000 tokens; the configured context window is 1,050,000 tokens.",
+          "Each provider request may request at most 128,000 output tokens, and the complete life may invoke its target verifier at most 8 times.",
+          "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
+          "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
+          "No receipt or target bundle grants model-launch or provider-billing authority."
+        ]
+      },
+      "candidate_contract": {
+        "media_type": "application/schema+json",
+        "schema": {
+          "$id": "https://github.com/yuan-chengzhi/agent-math-frontier/targets/ramsey-r55/candidate.schema.json",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "edges": {
+              "items": {
+                "items": false,
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "maximum": 42,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "maximum": 42,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                ],
+                "type": "array"
+              },
+              "maxItems": 903,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "n": {
+              "const": 43
+            },
+            "schema": {
+              "const": "AMF_R55_GRAPH43_1"
+            }
+          },
+          "required": [
+            "schema",
+            "n",
+            "edges"
+          ],
+          "title": "A 43-vertex graph with neither a 5-clique nor a 5-coclique",
+          "type": "object"
+        },
+        "source_bytes": 767,
+        "source_path": "targets/ramsey-r55/candidate.schema.json",
+        "source_sha256": "165a78b5481a70194d9fa114db8765490e687dd0c59fb49487e52cc5b004e9f8"
+      },
+      "canonical_statement": "Produce a simple graph on the labelled vertex set {0,...,42} containing neither a clique of size 5 nor an independent set of size 5. Acceptance establishes R(5,5)>=44, a one-step lower-bound improvement relative to the pinned 43<=R(5,5)<=46 formal artifact; it does not determine R(5,5).",
+      "claim_scope": "RECORD_IMPROVEMENT",
+      "formalization_level": "proof_assistant",
+      "hard_gates": {
+        "exact_target": "pass",
+        "open_status": "pass",
+        "reproducibility": "conditional",
+        "valuable_partial_progress": "pass",
+        "verification_path": "pass"
+      },
+      "partial_success_conditions": [
+        "Retain new symmetry reductions, complete classifications, independently checkable SAT/LRAT artifacts for frozen instances, and materially smaller search encodings."
+      ],
+      "portfolio_role": "experimental_active",
+      "problem_card_sha256": "6b508d2e7141025aa9d72ecfa16a40d876ed964886cbc7e81765495d4ce0b4bc",
+      "research_context": {
+        "baseline_facts": [
+          "The pinned target card and exact offline verifier exist for ramsey-r55.",
+          "No independent statement, open-status, verifier red-team, baseline, or budget receipt is asserted by this projection."
+        ],
+        "evidence_tier": "EXPERIMENTAL_TARGET_CARD_ONLY_UNAUDITED",
+        "known_route_baselines": [],
+        "provenance_caveats": [
+          "Independent statement fidelity, current open status, novelty, and significance review remain required before a strict research claim.",
+          "Source hard gate reproducibility is conditional."
+        ],
+        "status_statement": "This target is eligible only for this experimental machine-verifiable pool. It is not strict active research status.",
+        "verification_caveats": [
+          "Verifier acceptance establishes only the target card's frozen machine acceptance claim.",
+          "Apparatus failure or resource exhaustion is inconclusive, not mathematical rejection."
+        ]
+      },
+      "risks": [
+        "Verifier acceptance establishes only the target card's frozen machine acceptance claim.",
+        "Apparatus failure or resource exhaustion is inconclusive, not mathematical rejection.",
+        "Independent statement fidelity, current open status, novelty, and significance review remain required before a strict research claim.",
+        "Source hard gate reproducibility is conditional.",
+        "Exact candidate-verifier acceptance is not the separate no-sorry Lean closure stage."
+      ],
+      "source_revision": "b33d8678a28118c95d8d4f60b11faaf39ccff1e6",
+      "stop_conditions": [
+        "A current Ramsey record source already establishes R(5,5)>=44 or changes the bounds.",
+        "The graph representation or five-set convention fails independent reconstruction.",
+        "The separately approved experiment budget is exhausted."
+      ],
+      "strict_stage": "curated",
+      "success_condition": "amf.r55.graph43.v1 exhaustively searches the graph and complement for 5-cliques and accepts. Current-record/novelty review and optional Lean closure remain mandatory before publication.",
+      "target_card_ref": "target-card/sha256/a5a10fa1c100ca492388ee729f04a897b33e1411aba3e844a6cf9cf1fe6f323d",
+      "target_card_sha256": "a5a10fa1c100ca492388ee729f04a897b33e1411aba3e844a6cf9cf1fe6f323d",
+      "target_id": "ramsey-r55",
+      "verification_contract": {
+        "kind": "EXACT_EXECUTABLE",
+        "manifest_path": "verifiers/amf.r55.graph43.v1/manifest.json",
+        "manifest_sha256": "c133240e078ab9ff9da907d4f6e2f6579e478b574d131f6e52ae3787812ce5e8",
+        "registry_path": "data/verifiers.json",
+        "registry_sha256": "1dac2db72030b8c0be6ae8d233e4665ef32583e72ad7abb3aaa65b734a0b3571",
+        "source_artifacts": [
+          {
+            "bytes": 27519,
+            "path": "verifiers/amf.experimental-finite.v1/check.py",
+            "sha256": "eb505d203fa6c96101701ee9370cc8a0c820813062915f635ca36887bb84e02d"
+          }
+        ],
+        "verifier_id": "amf.r55.graph43.v1"
+      },
+      "verification_mode": "exact_graph_or_sat_certificate_then_lean"
+    },
+    {
+      "budget_contract": {
+        "limits": {
+          "context_tokens": 1050000,
+          "host_context_steers": 2,
+          "host_phase_prompts": 2,
+          "input_tokens_per_provider_request": 922000,
+          "output_tokens_per_provider_request": 128000,
+          "provider_request_attempts": 516,
+          "tool_calls": 512,
+          "verifier_calls": 8,
+          "wall_ms": 15600000
+        },
+        "maximum_artifact_bytes": 67108864,
+        "provenance": "CAMPAIGN_HOST_CONTRACT_NOT_AMF_RECEIPT",
+        "retain_failures": true,
+        "stop_conditions": [
+          "Each life uses exactly one persistent Pi RPC session with at most two host-issued phase prompts: S0 then S1; these prompts are not a count of provider requests.",
+          "Actual provider-request attempts include tool-result and host-steering continuations, are counted separately, and stop at 516 per life.",
+          "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
+          "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
+          "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
+          "The host aborts before another provider request whenever trusted context plus a conservative pending-result bound cannot prove that input remains at most 922,000 tokens; the configured context window is 1,050,000 tokens.",
+          "Each provider request may request at most 128,000 output tokens, and the complete life may invoke its target verifier at most 8 times.",
+          "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
+          "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
+          "No receipt or target bundle grants model-launch or provider-billing authority."
+        ]
+      },
+      "candidate_contract": {
+        "media_type": "application/schema+json",
+        "schema": {
+          "$id": "https://github.com/yuan-chengzhi/agent-math-frontier/targets/srg-69-20-7-5/candidate.schema.json",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "edges": {
+              "items": {
+                "items": false,
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "maximum": 68,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "maximum": 68,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                ],
+                "type": "array"
+              },
+              "maxItems": 690,
+              "minItems": 690,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "n": {
+              "const": 69
+            },
+            "schema": {
+              "const": "AMF_SRG_69_20_7_5_GRAPH_1"
+            }
+          },
+          "required": [
+            "schema",
+            "n",
+            "edges"
+          ],
+          "title": "Strongly regular graph with parameters (69,20,7,5)",
+          "type": "object"
+        },
+        "source_bytes": 793,
+        "source_path": "targets/srg-69-20-7-5/candidate.schema.json",
+        "source_sha256": "cb89b8cc0457b1e976ade9f256ae3c2a93197188b30272faf4a98175dc767e1b"
+      },
+      "canonical_statement": "Produce a simple graph on 69 labelled vertices in which every vertex has degree 20, every adjacent pair has exactly 7 common neighbors, and every nonadjacent pair has exactly 5 common neighbors. Any accepted graph resolves the positive existence side of the unrestricted strongly regular graph parameter question.",
+      "claim_scope": "FULL_PROBLEM",
+      "formalization_level": "executable_spec",
+      "hard_gates": {
+        "exact_target": "pass",
+        "open_status": "pass",
+        "reproducibility": "pass",
+        "valuable_partial_progress": "pass",
+        "verification_path": "pass"
+      },
+      "partial_success_conditions": [
+        "Retain new feasible orbit matrices, rigorous necessary conditions, or certified exclusion of a predeclared mathematically meaningful symmetry class without claiming global nonexistence."
+      ],
+      "portfolio_role": "experimental_active",
+      "problem_card_sha256": "1d0bc82d2391ca8daad4ebca1aad0381141a863272fa810521d2123647ff79e9",
+      "research_context": {
+        "baseline_facts": [
+          "The pinned target card and exact offline verifier exist for srg-69-20-7-5.",
+          "No independent statement, open-status, verifier red-team, baseline, or budget receipt is asserted by this projection."
+        ],
+        "evidence_tier": "EXPERIMENTAL_TARGET_CARD_ONLY_UNAUDITED",
+        "known_route_baselines": [],
+        "provenance_caveats": [
+          "Independent statement fidelity, current open status, novelty, and significance review remain required before a strict research claim."
+        ],
+        "status_statement": "This target is eligible only for this experimental machine-verifiable pool. It is not strict active research status.",
+        "verification_caveats": [
+          "Verifier acceptance establishes only the target card's frozen machine acceptance claim.",
+          "Apparatus failure or resource exhaustion is inconclusive, not mathematical rejection."
+        ]
+      },
+      "risks": [
+        "Verifier acceptance establishes only the target card's frozen machine acceptance claim.",
+        "Apparatus failure or resource exhaustion is inconclusive, not mathematical rejection.",
+        "Independent statement fidelity, current open status, novelty, and significance review remain required before a strict research claim."
+      ],
+      "source_revision": "jaanos-tables-git-2026-08-14",
+      "stop_conditions": [
+        "A current SRG table or paper resolves the parameter set.",
+        "The search only repeats a previously excluded group action without a new reduction.",
+        "The separately approved experiment budget is exhausted."
+      ],
+      "strict_stage": "curated",
+      "success_condition": "amf.srg692075.exact.v1 verifies exactly 690 canonical edges, every degree, and all 2346 pairwise common-neighbor counts and accepts. Current database/novelty review remains separate.",
+      "target_card_ref": "target-card/sha256/1bfbb50ef8cb169eaa94da330a2f00828c5de60b1cfb01866724a507380bd216",
+      "target_card_sha256": "1bfbb50ef8cb169eaa94da330a2f00828c5de60b1cfb01866724a507380bd216",
+      "target_id": "srg-69-20-7-5",
+      "verification_contract": {
+        "kind": "EXACT_EXECUTABLE",
+        "manifest_path": "verifiers/amf.srg692075.exact.v1/manifest.json",
+        "manifest_sha256": "8c975694e4daed25314eed2703d50af320e6b210a5a011fc689e0c528ce0a490",
+        "registry_path": "data/verifiers.json",
+        "registry_sha256": "1dac2db72030b8c0be6ae8d233e4665ef32583e72ad7abb3aaa65b734a0b3571",
+        "source_artifacts": [
+          {
+            "bytes": 27519,
+            "path": "verifiers/amf.experimental-finite.v1/check.py",
+            "sha256": "eb505d203fa6c96101701ee9370cc8a0c820813062915f635ca36887bb84e02d"
+          }
+        ],
+        "verifier_id": "amf.srg692075.exact.v1"
+      },
+      "verification_mode": "exact_adjacency_matrix_identity_checker"
+    }
+  ]
+}

@@ -49,7 +49,7 @@ class ThresholdTests(unittest.TestCase):
 
     def test_loads_thresholds_from_campaign_manifest(self) -> None:
         payload = {
-            "schema": "PMW_FRONTIER_CHOICE_CAMPAIGN_1",
+            "schema": "PMW_FRONTIER_CHOICE_CAMPAIGN_2",
             "runtime": {
                 "context_safety": {
                     "thresholds": {

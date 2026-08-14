@@ -1,5 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Fourteen-target verifier apparatus readiness receipt",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -8,44 +9,148 @@
     "target_id",
     "target_card_sha256",
     "source_commit",
+    "portfolio_assurance",
     "evaluator",
-    "red_team",
+    "independent_red_team",
+    "passing_candidate_claim_ceiling",
     "issued_by",
     "issued_at"
   ],
   "properties": {
-    "schema": {"const": "PMW_FRONTIER_VERIFIER_READINESS_RECEIPT_1"},
+    "schema": {"const": "PMW_FRONTIER_VERIFIER_READINESS_RECEIPT_2"},
     "status": {"const": "PASS"},
     "target_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"},
-    "target_card_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "target_card_sha256": {"$ref": "#/$defs/sha256"},
     "source_commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "portfolio_assurance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "portfolio_role",
+        "strict_stage",
+        "formalization_level",
+        "hard_gates",
+        "claim_scope",
+        "verification_mode"
+      ],
+      "properties": {
+        "portfolio_role": {"enum": ["audited_active", "experimental_active"]},
+        "strict_stage": {"enum": ["active", "curated"]},
+        "formalization_level": {"enum": ["proof_assistant", "executable_spec"]},
+        "hard_gates": {"$ref": "#/$defs/hardGates"},
+        "claim_scope": {"$ref": "#/$defs/claimScope"},
+        "verification_mode": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"portfolio_role": {"const": "audited_active"}}},
+          "then": {"properties": {"strict_stage": {"const": "active"}}},
+          "else": {"properties": {"strict_stage": {"const": "curated"}}}
+        }
+      ]
+    },
     "evaluator": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["kind", "artifact_sha256", "command", "deterministic"],
+      "required": [
+        "kind",
+        "artifact_sha256",
+        "suite_command",
+        "smoke_contract",
+        "deterministic",
+        "assurance_scope"
+      ],
       "properties": {
-        "kind": {"enum": ["PROOF_ASSISTANT", "EXACT_EXECUTABLE", "CERTIFIED_CAS", "EXPERT_REVIEW"]},
-        "artifact_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-        "command": {"type": ["string", "null"], "maxLength": 4000},
-        "deterministic": {"type": "boolean"}
+        "kind": {"const": "EXACT_EXECUTABLE"},
+        "artifact_sha256": {"$ref": "#/$defs/sha256"},
+        "suite_command": {"type": "string", "minLength": 1, "maxLength": 4000},
+        "smoke_contract": {"const": "CANONICAL_EMPTY_OBJECT_MUST_RETURN_AUTHORITATIVE_REJECTION"},
+        "deterministic": {"const": true},
+        "assurance_scope": {"const": "MANIFEST_INTEGRITY_AND_OFFLINE_EXECUTION"}
       }
     },
-    "red_team": {
+    "independent_red_team": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["status", "independent_reviewer", "test_vector_sha256", "known_limitations"],
+      "required": [
+        "status",
+        "independent_reviewer",
+        "test_vector_sha256",
+        "source_receipt_path",
+        "source_receipt_sha256"
+      ],
       "properties": {
-        "status": {"const": "PASS"},
-        "independent_reviewer": {"type": "string", "minLength": 1, "maxLength": 300},
-        "test_vector_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-        "known_limitations": {
-          "type": "array",
-          "maxItems": 32,
-          "items": {"type": "string", "minLength": 1, "maxLength": 4000}
+        "status": {"enum": ["PASS", "NOT_PERFORMED"]},
+        "independent_reviewer": {"type": ["string", "null"], "maxLength": 300},
+        "test_vector_sha256": {"oneOf": [{"$ref": "#/$defs/sha256"}, {"type": "null"}]},
+        "source_receipt_path": {"type": ["string", "null"], "maxLength": 1000},
+        "source_receipt_sha256": {"oneOf": [{"$ref": "#/$defs/sha256"}, {"type": "null"}]}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"status": {"const": "PASS"}}},
+          "then": {
+            "properties": {
+              "independent_reviewer": {"type": "string", "minLength": 1},
+              "test_vector_sha256": {"$ref": "#/$defs/sha256"},
+              "source_receipt_path": {"type": "string", "minLength": 1},
+              "source_receipt_sha256": {"$ref": "#/$defs/sha256"}
+            }
+          },
+          "else": {
+            "properties": {
+              "independent_reviewer": {"type": "null"},
+              "test_vector_sha256": {"type": "null"},
+              "source_receipt_path": {"type": "null"},
+              "source_receipt_sha256": {"type": "null"}
+            }
+          }
         }
+      ]
+    },
+    "passing_candidate_claim_ceiling": {
+      "enum": [
+        "EXACT_FROZEN_PREDICATE_ACCEPTANCE_ELIGIBLE_FOR_STRICT_RESEARCH_REVIEW_NOT_AUTOMATIC_NOVELTY",
+        "EXACT_FROZEN_PREDICATE_ACCEPTED_NOT_STRICT_RESEARCH_CONCLUSION"
+      ]
+    },
+    "issued_by": {
+      "type": "string",
+      "pattern": "^campaign-host-local-preflight-v2; suite-output-sha256=[0-9a-f]{64}; smoke-output-sha256=[0-9a-f]{64}$"
+    },
+    "issued_at": {"type": "string", "format": "date-time"}
+  },
+  "$defs": {
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "gate": {"enum": ["pass", "conditional", "fail", "unknown"]},
+    "hardGates": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "exact_target",
+        "open_status",
+        "reproducibility",
+        "valuable_partial_progress",
+        "verification_path"
+      ],
+      "properties": {
+        "exact_target": {"$ref": "#/$defs/gate"},
+        "open_status": {"$ref": "#/$defs/gate"},
+        "reproducibility": {"$ref": "#/$defs/gate"},
+        "valuable_partial_progress": {"$ref": "#/$defs/gate"},
+        "verification_path": {"$ref": "#/$defs/gate"}
       }
     },
-    "issued_by": {"type": "string", "minLength": 1, "maxLength": 300},
-    "issued_at": {"type": "string", "format": "date-time"}
+    "claimScope": {
+      "enum": [
+        "FULL_PROBLEM",
+        "RECORD_IMPROVEMENT",
+        "BOUNDED_COUNTEREXAMPLE",
+        "FINITE_INSTANCE",
+        "PARAMETER_RANGE",
+        "SUBCLASS_RESULT",
+        "FORMALIZATION_MILESTONE"
+      ]
+    }
   }
 }

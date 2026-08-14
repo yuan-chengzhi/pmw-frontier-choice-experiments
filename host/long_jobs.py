@@ -176,6 +176,16 @@ class _Job:
 class LongJobManager:
     """Run bounded commands under one already-reviewed sandbox profile."""
 
+    START_TOTAL_TIMEOUT_SECONDS = 15
+    STATUS_TOTAL_TIMEOUT_SECONDS = 60
+
+    @staticmethod
+    def _require_action_deadline(deadline: float, code: str) -> float:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise LongJobError(code)
+        return remaining
+
     def __init__(
         self,
         *,
@@ -332,6 +342,7 @@ class LongJobManager:
         command: str,
         timeout_seconds: int,
     ) -> dict[str, object]:
+        action_deadline = time.monotonic() + self.START_TOTAL_TIMEOUT_SECONDS
         if life_id not in self.workspaces:
             raise LongJobError("UNKNOWN_LIFE")
         if (
@@ -348,6 +359,11 @@ class LongJobManager:
         ):
             raise LongJobError("INVALID_TIMEOUT")
         self._audit_workspace(life_id=life_id, trigger="LONG_JOB_START_PRE")
+        # A slow quota scan may fail this request, but it may never create a
+        # job after the host action budget has expired.
+        self._require_action_deadline(
+            action_deadline, "LONG_JOB_START_TOTAL_TIMEOUT"
+        )
         with self._lock:
             if self._closed:
                 raise LongJobError("MANAGER_CLOSED")
@@ -374,6 +390,9 @@ class LongJobManager:
                 "-f",
                 "-c",
                 command,
+            )
+            self._require_action_deadline(
+                action_deadline, "LONG_JOB_START_TOTAL_TIMEOUT"
             )
             try:
                 process = subprocess.Popen(
@@ -832,13 +851,21 @@ class LongJobManager:
         job_id: str,
         wait_ms: int = 0,
     ) -> dict[str, object]:
+        action_deadline = time.monotonic() + self.STATUS_TOTAL_TIMEOUT_SECONDS
         if _JOB_ID.fullmatch(job_id) is None or type(wait_ms) is not int or not 0 <= wait_ms <= 30_000:
             raise LongJobError("MALFORMED_STATUS_REQUEST")
         with self._lock:
             job = self._jobs.get(job_id)
         if job is None or job.life_id != life_id:
             raise LongJobError("UNKNOWN_JOB")
-        job.terminal.wait(wait_ms / 1000)
+        job.terminal.wait(
+            min(wait_ms / 1000, self._require_action_deadline(
+                action_deadline, "LONG_JOB_STATUS_TOTAL_TIMEOUT"
+            ))
+        )
+        self._require_action_deadline(
+            action_deadline, "LONG_JOB_STATUS_TOTAL_TIMEOUT"
+        )
         if not job.terminal.is_set():
             try:
                 self._audit_workspace(
@@ -849,9 +876,15 @@ class LongJobManager:
             except LongJobError:
                 self._terminate_process_group(job)
                 job.terminal.wait(self.limits.terminate_grace_seconds + 1)
+            self._require_action_deadline(
+                action_deadline, "LONG_JOB_STATUS_TOTAL_TIMEOUT"
+            )
         with job.lock:
             result = self._record(job)
         result["tail"] = self._tail(job.log_path)
+        self._require_action_deadline(
+            action_deadline, "LONG_JOB_STATUS_TOTAL_TIMEOUT"
+        )
         return result
 
     def _tail(self, path: Path) -> str:

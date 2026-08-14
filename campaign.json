@@ -1,18 +1,26 @@
 {
-  "schema": "PMW_FRONTIER_CHOICE_CAMPAIGN_1",
-  "experiment_id": "pmw-live-pi-frontier-choice-2026-08-14",
+  "schema": "PMW_FRONTIER_CHOICE_CAMPAIGN_2",
+  "experiment_id": "pmw-live-pi-frontier-choice-14-v2-2026-08-14",
   "status": "APPARATUS_PREPARATION_NO_RESEARCH_MODEL_CALLS",
   "design_class": "EXPLORATORY_FRONTIER_SELECTION_AND_LIVE_COORDINATION_NOT_CAUSAL_ATTRIBUTION",
   "source_pins": {
     "agent_math_frontier": {
       "path": "/Users/ycz/Documents/agent-math-frontier",
-      "git_commit": "f0bb28e5f1e2176fd9a42c356834eed1db9ccd0a",
-      "active_portfolio_path": "data/active-portfolio.json",
-      "active_portfolio_sha256": "af6e026ba012858ccdb0ce8fc6768da3e10c87c2a638f61b89849ccbceb64eed",
+      "git_commit": "cd7ec71fd76541f3ee2a5134753aedd1b6ddbf8d",
+      "experimental_portfolio_path": "data/experimental-portfolio.json",
+      "experimental_portfolio_sha256": "5fdaf3fd36a50a2dd8061bfe2f87ef4bd778421bc73cb4a9d9070580668e2ed7",
+      "experimental_portfolio_ref": "experimental-portfolio/sha256/b712e19eafa99920a14c4d6330c60b18ea6bbbffccf48bb4e623859a9817e236",
+      "audited_active_portfolio_path": "data/active-portfolio.json",
+      "audited_active_portfolio_sha256": "5852ef6c98d5024835a419269e188edae6e18d2e7f81a81567986ee9a29e30ba",
+      "audited_active_portfolio_ref": "active-portfolio/sha256/1c1cc00d4ad7094786036c80de673042e84bfdef0350a9877ae7a8c0a31345b2",
       "problems_path": "data/problems.json",
-      "problems_sha256": "e6a1d6436f6ca318a0c2df535651f919fba22abde0185e1c1047a28bc0f82ee7",
+      "problems_sha256": "add677bd274155c93f6e5631af611e2ad76de13fc8119b64a2fffcab1ecdb66c",
+      "problem_catalog_canonical_sha256": "65911bf7f9118f0b446d7c6e19c4e748e39188030d1d7b8b0931f77165a36a78",
+      "verifiers_path": "data/verifiers.json",
+      "verifiers_sha256": "41eabb8463c3412c8327fb513d1143e628bfca80bc4584c15ce58867ee9c261d",
+      "verifier_registry_canonical_sha256": "1dac2db72030b8c0be6ae8d233e4665ef32583e72ad7abb3aaa65b734a0b3571",
       "methodology_path": "METHODOLOGY.md",
-      "methodology_sha256": "b5e6c833e2f5295f3df1ce1ea9fe12b53bdc799a36a2be7971e7914b64718f54"
+      "methodology_sha256": "0064c074be1e13bc2d327099ca8a868a56484b9633552df20eccc2725eddfe25"
     },
     "pmw": {
       "path": "/Users/ycz/Documents/persistent-mathematical-worlds-r2-c07-apparatus-fix",
@@ -38,20 +46,30 @@
     "frankl_world_inherited": false,
     "predecessor_snapshot_ref": null,
     "predecessor_admission_refs": [],
-    "genesis_policy": "FRESH_WORLD_SEEDED_ONLY_FROM_FROZEN_ACTIVE_TARGET_CARDS",
+    "genesis_policy": "FRESH_WORLD_SEEDED_ONLY_FROM_FROZEN_EXPERIMENTAL_ELIGIBLE_TARGET_CARDS",
     "world_status": "NOT_INITIALIZED"
   },
   "portfolio": {
-    "projection_path": "portfolio/active-targets.json",
-    "projection_schema_path": "schemas/active-targets.schema.json",
-    "minimum_active_targets": 3,
-    "selection_source_stage": "active",
+    "projection_path": "portfolio/eligible-targets.json",
+    "projection_schema_path": "schemas/eligible-targets.schema.json",
+    "required_target_count": 14,
+    "selection_source_stage": "experimental_eligible",
+    "role_counts": {
+      "audited_active": 3,
+      "experimental_active": 11
+    },
+    "required_agent_visible_fields": [
+      "portfolio_role",
+      "strict_stage",
+      "hard_gates",
+      "formalization_level",
+      "claim_scope",
+      "verification_mode"
+    ],
     "agent_visible_excluded_fields": [
-      "recommendation",
-      "selection_note_zh",
       "fit",
-      "README shortlist prose",
-      "catalog ordering"
+      "recommendation",
+      "selection_note_zh"
     ]
   },
   "protocol": {
@@ -92,9 +110,17 @@
   "authority": {
     "single_global_lean_root": false,
     "closure_scope": "PER_TARGET_CARD",
+    "all_target_candidate_paths_are_exact_executable": true,
+    "lean_root_admission_implemented": false,
+    "proof_assistant_level_semantics": "PINNED_UPSTREAM_STATEMENT_METADATA_NOT_A_CURRENT_CLOSURE_PATH",
     "verifier_receipt_schema_path": "schemas/verifier-receipt.schema.json",
     "verifier_receipt_directory": "attestations/verifier-readiness",
-    "solver_may_self_verify_final_result": false
+    "solver_may_self_verify_final_result": false,
+    "machine_pass_claim": "EXACT_FROZEN_PREDICATE_ACCEPTED",
+    "machine_pass_is_lean_root_closure": false,
+    "machine_pass_is_strict_research_conclusion": false,
+    "strict_research_candidate_roles": ["audited_active"],
+    "result_aggregation_policy": "NO_UNTYPED_SOLVE_COUNT"
   },
   "runtime": {
     "runner_implemented": true,
@@ -141,6 +167,35 @@
     "maximum_workspace_file_bytes": 67108864,
     "maximum_workspace_depth": 256,
     "workspace_audit_interval_milliseconds": 500,
+    "web_action_total_timeout_milliseconds": 180000,
+    "submit_artifact_host_timeout_milliseconds": 510000,
+    "broker_quiescence_timeout_milliseconds": 555000,
+    "remote_action_deadlines_milliseconds": {
+      "commit_route": 30000,
+      "long_job_cancel": 30000,
+      "long_job_start": 30000,
+      "long_job_status": 75000,
+      "pivot": 30000,
+      "pmw_get": 30000,
+      "pmw_graph_ancestors": 30000,
+      "pmw_graph_children": 30000,
+      "pmw_graph_descendants": 30000,
+      "pmw_list": 30000,
+      "pmw_propose": 30000,
+      "pmw_query_relations": 30000,
+      "pmw_search": 30000,
+      "pmw_updates_since": 30000,
+      "portfolio_list": 30000,
+      "publish_update": 30000,
+      "read_released_ballots": 30000,
+      "seal_selection": 30000,
+      "submit_artifact": 540000,
+      "target_get": 30000,
+      "verifier_feedback": 30000,
+      "web_download": 195000,
+      "web_fetch": 195000,
+      "web_search": 45000
+    },
     "minimum_capability_probe_input_tokens": 895000,
     "maximum_capability_probe_input_tokens": 905000,
     "http_proxy": "http://127.0.0.1:7890",
@@ -175,7 +230,7 @@
       "run_root": "runs/C0"
     },
     "M01": {
-      "purpose": "FOUR_LIFE_SEALED_CHOICE_AND_LIVE_RESEARCH",
+      "purpose": "FOUR_LIFE_SEALED_CHOICE_ACROSS_FOURTEEN_EXPERIMENTAL_ELIGIBLE_TARGETS_AND_LIVE_RESEARCH",
       "life_ids": ["m01-a", "m01-b", "m01-c", "m01-d"],
       "fixed_target_id": null,
       "fresh_world": true,

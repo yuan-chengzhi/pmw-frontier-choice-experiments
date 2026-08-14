@@ -11,22 +11,33 @@ target candidates, and settle runtime evidence.
 ### Frozen problem ledger
 
 `agent-math-frontier` is the source authority for problem status, canonical
-statements, baselines, partial-progress criteria, candidate schemas, verifier
-manifests, and resource budgets. The campaign pins one exact source commit and
-projects only cards independently promoted to `active`. Curator recommendation,
-fit vectors, selection notes, README prose, and catalog order are excluded from
+statements, baselines, partial-progress criteria, candidate schemas and verifier
+manifests. Strict audited bundles may also carry target-specific budget
+receipts; the campaign supplies the same host resource envelope to the other
+eligible cards without inventing such receipts. The campaign pins one exact
+source commit and projects its exact fourteen-card experimental portfolio. Curator
+recommendation, fit vectors, selection notes and README prose are excluded from
 the agent-facing projection.
 
-The current frozen portfolio contains three targets:
+The pool has two evidence tiers:
 
-1. improve the degree--diameter `(3,9)` record from 600 to at least 601
-   vertices;
-2. find an Erdős--Gyárfás counterexample on at most 64 vertices; and
-3. find a bounded stretched Littlewood--Richardson polynomial with a negative
-   ordinary monomial coefficient.
+- 3 `audited_active` targets have the complete strict activation package:
+  degree--diameter `(3,9)`, Erdős--Gyárfás, and bounded stretched
+  Littlewood--Richardson;
+- 11 `experimental_active` targets have frozen cards, candidate schemas and
+  offline verifiers but not the complete independent statement/status review,
+  verifier red-team, baseline and budget receipts.
 
-These are target cards, not PMW conclusions. Their human-literature baselines
-remain subject to a fresh status audit during research.
+Together they comprise 6 cards whose upstream statement is fixed in Lean and
+8 cards with executable specifications. Experimental eligibility is not strict
+activation. Roles, hard gates, claim scopes and caveats remain visible; notably
+AIM #60 retains `open_status=fail` and defines only a provisional finite
+instance. These are target cards, not PMW conclusions. Their human-literature
+baselines remain subject to a fresh status audit during research.
+`portfolio_list` reduces a simple position confound with a host-recorded
+deterministic per-life rotation. All four lives see the same fourteen IDs,
+projection identity and exact card bytes; only the listing start differs, and
+neither source order nor presentation order is a ranking.
 
 ### Fresh PMW world
 
@@ -44,8 +55,10 @@ Typed records distinguish ballots, route commits, checkpoints, Needs,
 candidate results, pivots, and final handoffs. Raw notes remain available for
 exploration but cannot masquerade as typed protocol state.
 
-Each treatment starts from a fresh genesis containing only the frozen target
-cards. No Frankl record, route, proof artifact, snapshot, or agenda is imported.
+Each treatment starts from a fresh genesis containing only its frozen target
+cards: C0 has the single audited degree--diameter card, while M01 has all
+fourteen eligible cards. No Frankl record, route, proof artifact, snapshot, or
+agenda is imported.
 
 ### Exact artifact and verifier stores
 
@@ -75,7 +88,16 @@ card explicitly freezes the exact statement, environment, and independent
 clean-build authority. A proof sketch, auxiliary Lean lemma, agent-local build,
 or generic “proof checker” cannot impersonate either route. Verifier PASS closes
 only the frozen executable target condition; it does not by itself establish
-current novelty or a broader theorem.
+current novelty or a broader theorem. On an `experimental_active` card it also
+does not establish strict activation, independent checker review,
+current-record status, or Lean closure.
+
+For this campaign version, all fourteen actual `TARGET_CANDIDATE` routes use
+their exact executable JSON verifier. Six cards retain `proof_assistant`
+metadata because the upstream full statement exists in pinned Lean, but this
+treatment implements no Lean-root admission or independent clean-build
+authority. A no-sorry Lean file can be preserved as `AUXILIARY`; it is not a
+closure receipt.
 
 ### Host runtime and evidence
 
@@ -157,7 +179,7 @@ lives, and host-authored summaries are disabled.
 ## 3. Coordination lifecycle
 
 ```text
-frozen active cards
+frozen eligible experimental cards
         |
         v
 S0: every life reads all cards and seals one private ballot
@@ -185,7 +207,8 @@ Intermediate writes are essential. PMW is not an end-of-session idea queue:
 an early checkpoint lets a peer avoid duplication, challenge an assumption,
 replicate a candidate, or rationally change route while work is still live.
 Agents are told the exact number of concurrent lives and that same-wave writes
-are immediately visible after the S0 barrier.
+are immediately visible after the S0 barrier. Four lives sample a fourteen-card
+pool; an unselected target is neither rejected nor covered.
 The ordering is structural: shared PMW is unreadable before one's own route is
 committed, and durable research is gated until the whole orientation snapshot
 has been paged. Later deltas start only from the host's last fully read
@@ -195,26 +218,36 @@ have completed orientation with no partially read delta. It independently
 re-reads the final phase states, released ballot set, PMW snapshot, and world
 audit rather than trusting only the coordinator's returned object.
 
-M01 handoffs are formatted for future successors, but v1 does not automatically
-enroll or launch any post-M01 life. A continuation needs its own versioned
-treatment, explicit predecessor snapshot, and authorization.
+M01 handoffs are formatted for future successors, but this treatment does not
+automatically enroll or launch any post-M01 life. A continuation needs its own
+versioned treatment, explicit predecessor snapshot, and authorization.
 
 ## 4. Experimental treatments
 
-`C0` is a one-life, fixed-target end-to-end canary on the degree--diameter
-target. It tests the actual prompt/session/barrier/tool/verifier/evidence path,
-not autonomous target selection. Its fresh world cannot seed the main run.
+`C0` is a one-life, fixed-target end-to-end canary on the audited
+degree--diameter target. It tests the actual
+prompt/session/barrier/tool/verifier/evidence path, not autonomous target
+selection. Its fresh world cannot seed the main run.
 
 `M01` is the four-life experiment. Every life receives the same neutral
-three-card projection, chooses independently behind the S0 barrier, and then
-sees all ballots before committing its live route. The host neither assigns
+fourteen-card experimental projection, pages every card, chooses independently
+behind the S0 barrier, and then sees all ballots before committing its live
+route. S0 is comparative orientation, not fourteen deep literature audits; S1
+requires a serious status audit for the chosen route. The host neither assigns
 one problem per agent nor rewards diversity; genuine convergence and genuine
 dispersion are both observable outcomes.
 
+The S0 read requirement is enforced. `portfolio_list` provides a rotated
+ID/ref/hash index whose cursor is bound to the life-specific order hash;
+`target_get` supplies the detailed card. The host tracks the two coverage sets
+separately and rejects `seal_selection` until both cover all fourteen IDs.
+
 The pilot is descriptive. Without a separately authorized files/Git-only
-control arm, it may report choices, pivots, duplication, PMW reuse, verified
-target-specific candidates, failures, and context/tool behavior, but it may not
-claim that PMW caused superior mathematics.
+control arm, it may report choices, pivots, duplication, PMW reuse,
+target-specific machine results, failures, and context/tool behavior, but it
+may not claim that PMW caused superior mathematics. Reports retain evidence
+tier, claim scope, closure mechanism and artifact provenance; they do not sum
+heterogeneous PASS outcomes into a “problems solved” total.
 
 ## 5. Launch gates
 
@@ -222,8 +255,10 @@ A real run is permitted only after all of the following bind the same clean
 campaign commit and frozen projection:
 
 1. source, tool, runtime, sandbox, and compute-kit identity checks pass;
-2. every target verifier and its red-team corpus pass offline preflight, with
-   the resulting apparatus attestations committed in the clean campaign tree;
+2. every eligible target's frozen verifier path passes offline preflight, the
+   three audited targets' independent red-team evidence also passes, and the
+   resulting tier-preserving apparatus attestations are committed in the clean
+   campaign tree;
 3. a separately consented direct-provider canary attests the intended 1M route;
 4. a pinned context-safety manifest is derived from that receipt;
 5. valid provider credentials are available in the isolated Pi profile;

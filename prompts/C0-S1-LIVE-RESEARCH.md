@@ -34,7 +34,8 @@ target verifier's exact format; every such submission invokes that verifier.
 Use `submission_kind=AUXILIARY` for proof drafts, Lean lemmas, code, data and
 logs. Auxiliary capture preserves exact bytes but cannot establish target
 closure. Verifier acceptance is target-scoped and does not itself establish
-novelty or global mathematical closure. For either submission kind,
+novelty, current-record status, Lean closure, or global mathematical closure.
+For either submission kind,
 `submit_artifact` returns `artifact_submission_ref`; use that singular field
 with `verifier_feedback` and list it under `artifact_submission_refs` when
 publishing an update.

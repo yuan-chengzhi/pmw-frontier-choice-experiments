@@ -7,12 +7,18 @@ immediate same-wave PMW visibility. This world is intended to outlive the
 present wave: later research lives may continue exact records you leave here,
 so write for both current peers and long-term successors.
 
+M01 exposes the same 14-target experimental pool seen in S0: 3
+`audited_active` targets and 11 `experimental_active` targets. Four lives are a
+sample of research choices, not coverage of fourteen targets. Do not interpret
+an unselected card as a negative mathematical or portfolio judgment.
+
 First call `read_released_ballots`. Compare your independent S0 judgment with
 the released judgments, then call `commit_route` once. You may keep your
 primary route, join a complementary effort, deliberately replicate a crucial
-claim, pivot to another active target, or abstain when the evidence warrants
-it. Convergence is not itself good or bad: distinguish shared insight from
-herding, and avoid accidental duplication unless replication has value.
+claim, pivot to another eligible experimental target, or abstain when the
+evidence warrants it. Convergence is not itself good or bad: distinguish
+shared insight from herding, and avoid accidental duplication unless
+replication has value.
 
 Immediately after the route commit, take one global orientation snapshot with
 `pmw_list`: page to completion while reusing the first page's `snapshot_ref`,
@@ -38,12 +44,21 @@ and preserve useful exact artifacts with `submit_artifact`. Invoke the target
 verifier only through a genuine `TARGET_CANDIDATE`; do not install over or
 attribute authority to the shared kit.
 
+This treatment's fourteen current target-candidate closure paths are all the
+frozen executable verifiers. The six `proof_assistant` labels preserve pinned
+upstream-statement metadata, not a host Lean-root admission path. Preserve
+useful no-sorry Lean work as `AUXILIARY`; do not report it as target closure.
+
 The S0 ballot was deliberately provisional and lightweight. Perform the
 serious primary-source/status audit now, before investing deeply in a route,
 and publish it as a checkpoint rather than retroactively treating the S0 memo
 as established frontier knowledge. Prefer routes whose next step has expected
 information value for the frozen target, not merely a numerically larger bound
 or an easy formal bookkeeping delta already subsumed by the human literature.
+For every `experimental_active` route, explicitly preserve the missing audit
+ceiling. If its card has any failed, conditional, or unknown hard gate, recheck
+that specific limitation before a deep attack; an accepted candidate still
+has only the card's frozen claim scope until independent review.
 
 PMW is a live research workspace, not an end-of-session idea queue. Read recent
 updates while the route is still changeable. Publish an early route-defining
@@ -83,7 +98,12 @@ neutral `artifact_submission_ref` for either kind; pass that exact reference to
 `artifact_submission_refs`.
 Leave novelty/open-status claims for independent review. Each target has its
 own closure contract; no result closes a different target or the whole
-portfolio.
+portfolio. Record whether an accepted artifact is a new construction, a
+reproduction of a public artifact, or of uncertain provenance. A machine PASS
+on an `experimental_active` target is a target-scoped machine result, not
+strict activation, independent verifier review, novelty, current-record status,
+or Lean closure. Preserve the card's exact claim scope in every result and
+handoff.
 
 Use `context_status` periodically and before a large new branch. Treat host
 checkpoint/finalize steering as an operational safety boundary, not a

@@ -38,13 +38,14 @@ from host.pi_session import (
     PROVIDER_REQUEST_CAP_ENFORCEMENT,
     PROVIDER_REQUEST_MEASUREMENT_POINT,
 )
+from host.tool_authority import REMOTE_ACTIONS
 
 
 AUTHORIZATION_SCHEMA = "PMW_FRONTIER_LAUNCH_AUTHORIZATION_2"
 CONSENT_SCHEMA = "PMW_FRONTIER_RESEARCH_BILLING_CONSENT_2"
 CONSUMPTION_SCHEMA = "PMW_FRONTIER_LAUNCH_CONSUMPTION_2"
 SETTLEMENT_SCHEMA = "PMW_FRONTIER_TREATMENT_SETTLEMENT_2"
-EMERGENCY_FINISH_TIMEOUT_SECONDS = 30.0
+EMERGENCY_FINISH_TIMEOUT_SECONDS = 150.0
 
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -75,6 +76,19 @@ FROZEN_MAXIMUM_WORKSPACE_ENTRIES_PER_LIFE = 100_000
 FROZEN_MAXIMUM_WORKSPACE_FILE_BYTES = 67_108_864
 FROZEN_MAXIMUM_WORKSPACE_DEPTH = 256
 FROZEN_WORKSPACE_AUDIT_INTERVAL_MILLISECONDS = 500
+FROZEN_WEB_ACTION_TOTAL_TIMEOUT_MILLISECONDS = 180_000
+FROZEN_SUBMIT_ARTIFACT_HOST_TIMEOUT_MILLISECONDS = 510_000
+FROZEN_BROKER_QUIESCENCE_TIMEOUT_MILLISECONDS = 555_000
+FROZEN_REMOTE_ACTION_DEADLINES_MILLISECONDS = {
+    action: (
+        540_000 if action == "submit_artifact"
+        else 195_000 if action in {"web_fetch", "web_download"}
+        else 75_000 if action == "long_job_status"
+        else 45_000 if action == "web_search"
+        else 30_000
+    )
+    for action in sorted(REMOTE_ACTIONS)
+}
 FROZEN_WORKSPACE_LIMIT_RECORD = {
     "maximum_total_bytes": FROZEN_MAXIMUM_WORKSPACE_TOTAL_BYTES_PER_LIFE,
     "maximum_entries": FROZEN_MAXIMUM_WORKSPACE_ENTRIES_PER_LIFE,
@@ -101,6 +115,40 @@ FROZEN_PROVIDER_PROFILE = {
     "base_url": "https://api.openai.com/v1",
     "thinking": "max",
 }
+VERIFIER_APPARATUS_SCOPE = "MANIFEST_INTEGRITY_AND_OFFLINE_EXECUTION"
+VERIFIER_APPARATUS_SUITE_LABEL = (
+    "python -m unittest "
+    "tests.test_aim60_red_team tests.test_aim60_verifier "
+    "tests.test_contracts tests.test_dd39_red_team tests.test_dd39_verifier "
+    "tests.test_erdos64_red_team tests.test_erdos64_verifier "
+    "tests.test_experimental_portfolio tests.test_experimental_verifiers "
+    "tests.test_prepare_activation tests.test_stretched_lr_red_team "
+    "tests.test_stretched_lr_verifier"
+)
+VERIFIER_SMOKE_CONTRACT = (
+    "CANONICAL_EMPTY_OBJECT_MUST_RETURN_AUTHORITATIVE_REJECTION"
+)
+AUDITED_PASS_CEILING = (
+    "EXACT_FROZEN_PREDICATE_ACCEPTANCE_ELIGIBLE_FOR_STRICT_RESEARCH_REVIEW_"
+    "NOT_AUTOMATIC_NOVELTY"
+)
+EXPERIMENTAL_PASS_CEILING = (
+    "EXACT_FROZEN_PREDICATE_ACCEPTED_NOT_STRICT_RESEARCH_CONCLUSION"
+)
+AUDITED_RED_TEAM_RECEIPTS = {
+    "degree-diameter-3-9-record": (
+        "targets/degree-diameter-3-9-record/evidence/receipts/"
+        "red-team-pmw-frontier-choice-2026-08-14.json"
+    ),
+    "erdos-64": (
+        "targets/erdos-64/evidence/receipts/"
+        "red-team-pmw-frontier-choice-2026-08-14.json"
+    ),
+    "frontier-stretched-lr": (
+        "targets/frontier-stretched-lr/evidence/receipts/"
+        "red-team-pmw-frontier-choice-2026-08-14.json"
+    ),
+}
 TREATMENT_CONTRACTS: dict[str, dict[str, object]] = {
     "C0": {
         "mode": "C0_ONE_LIFE_FIXED_TARGET_APPARATUS_CANARY",
@@ -112,7 +160,7 @@ TREATMENT_CONTRACTS: dict[str, dict[str, object]] = {
     },
     "M01": {
         "mode": "M01_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH",
-        "purpose": "FOUR_LIFE_SEALED_CHOICE_AND_LIVE_RESEARCH",
+        "purpose": "FOUR_LIFE_SEALED_CHOICE_ACROSS_FOURTEEN_EXPERIMENTAL_ELIGIBLE_TARGETS_AND_LIVE_RESEARCH",
         "life_ids": ("m01-a", "m01-b", "m01-c", "m01-d"),
         "fixed_target_id": None,
         "authorization_path": ".launch/authorizations/M01.json",
@@ -594,6 +642,7 @@ class RuntimeAssemblyLike(Protocol):
     world: object
     phase_gate: object
     authority: object
+    broker: object
     workspace_quota: object
     sessions: Mapping[str, object]
     configs: Mapping[str, object]
@@ -614,6 +663,7 @@ class CoordinatorLike(Protocol):
     projection_sha256: str
     world: object
     phase_gate: object
+    broker: object
     sessions: Mapping[str, object]
     evidence_path: Path
 
@@ -661,7 +711,7 @@ def _validate_campaign_treatment(
     spec: LaunchSpec, manifest: Mapping[str, object]
 ) -> tuple[str, str, tuple[str, ...], str | None]:
     expected = TREATMENT_CONTRACTS[spec.treatment]
-    if manifest.get("schema") != "PMW_FRONTIER_CHOICE_CAMPAIGN_1":
+    if manifest.get("schema") != "PMW_FRONTIER_CHOICE_CAMPAIGN_2":
         _fail("CAMPAIGN_LAUNCH_CONTRACT_INVALID", "schema")
     campaign_id = manifest.get("experiment_id")
     runtime = manifest.get("runtime")
@@ -752,6 +802,14 @@ def _validate_campaign_treatment(
         != FROZEN_MAXIMUM_WORKSPACE_DEPTH
         or runtime.get("workspace_audit_interval_milliseconds")
         != FROZEN_WORKSPACE_AUDIT_INTERVAL_MILLISECONDS
+        or runtime.get("web_action_total_timeout_milliseconds")
+        != FROZEN_WEB_ACTION_TOTAL_TIMEOUT_MILLISECONDS
+        or runtime.get("submit_artifact_host_timeout_milliseconds")
+        != FROZEN_SUBMIT_ARTIFACT_HOST_TIMEOUT_MILLISECONDS
+        or runtime.get("broker_quiescence_timeout_milliseconds")
+        != FROZEN_BROKER_QUIESCENCE_TIMEOUT_MILLISECONDS
+        or runtime.get("remote_action_deadlines_milliseconds")
+        != FROZEN_REMOTE_ACTION_DEADLINES_MILLISECONDS
     ):
         _fail("RUNTIME_BUDGET_DRIFT")
     return campaign_id, str(expected["mode"]), life_ids, expected["fixed_target_id"]  # type: ignore[return-value]
@@ -767,29 +825,72 @@ def _projection_boundary(
     if _git(spec.campaign_root, "show", f"{head}:{relative}", binary=True) != raw:
         _fail("PROJECTION_NOT_COMMITTED")
     portfolio = manifest.get("portfolio")
+    authority = manifest.get("authority")
     if (
         type(portfolio) is not dict
-        or projection.get("schema") != "PMW_NEUTRAL_ACTIVE_TARGET_PROJECTION_1"
+        or type(authority) is not dict
+        or projection.get("schema") != "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_2"
         or projection.get("campaign_id") != manifest.get("experiment_id")
-        or projection.get("selection_stage") != "active"
-        or projection.get("projection_policy") != "ACTIVE_ONLY_AGENT_NEUTRAL_V1"
+        or projection.get("selection_stage") != "experimental_eligible"
+        or projection.get("projection_policy") != "EXPERIMENTAL_ELIGIBLE_AGENT_NEUTRAL_V2"
         or projection.get("ordering") != "TARGET_ID_ASCENDING"
         or projection.get("excluded_fields") != portfolio.get("agent_visible_excluded_fields")
+        or authority.get("all_target_candidate_paths_are_exact_executable") is not True
+        or authority.get("lean_root_admission_implemented") is not False
+        or authority.get("proof_assistant_level_semantics")
+        != "PINNED_UPSTREAM_STATEMENT_METADATA_NOT_A_CURRENT_CLOSURE_PATH"
+        or authority.get("machine_pass_claim")
+        != "EXACT_FROZEN_PREDICATE_ACCEPTED"
+        or authority.get("machine_pass_is_lean_root_closure") is not False
+        or authority.get("machine_pass_is_strict_research_conclusion") is not False
+        or authority.get("result_aggregation_policy") != "NO_UNTYPED_SOLVE_COUNT"
     ):
         _fail("PROJECTION_CONTRACT_INVALID")
     source = projection.get("source")
     targets = projection.get("targets")
+    source_pins = manifest.get("source_pins")
+    frontier = (
+        source_pins.get("agent_math_frontier")
+        if type(source_pins) is dict else None
+    )
     if (
         type(source) is not dict
+        or type(frontier) is not dict
+        or source.get("repository") != "agent-math-frontier"
+        or source.get("git_commit") != frontier.get("git_commit")
+        or source.get("path") != frontier.get("experimental_portfolio_path")
+        or source.get("sha256") != frontier.get("experimental_portfolio_sha256")
+        or source.get("problem_catalog_path") != frontier.get("problems_path")
+        or source.get("problem_catalog_sha256")
+        != frontier.get("problem_catalog_canonical_sha256")
+        or source.get("verifier_registry_path") != frontier.get("verifiers_path")
+        or source.get("verifier_registry_sha256")
+        != frontier.get("verifier_registry_canonical_sha256")
+        or source.get("audited_active_portfolio_path")
+        != frontier.get("audited_active_portfolio_path")
+        or source.get("audited_active_portfolio_sha256")
+        != frontier.get("audited_active_portfolio_sha256")
         or type(source.get("sha256")) is not str
         or SHA256_RE.fullmatch(str(source["sha256"])) is None
         or type(targets) is not list
         or not targets
-        or projection.get("active_target_count") != len(targets)
+        or projection.get("eligible_target_count") != len(targets)
+        or len(targets) != portfolio.get("required_target_count")
         or any(type(row) is not dict for row in targets)
     ):
         _fail("PROJECTION_CONTRACT_INVALID")
     rows = tuple(dict(row) for row in targets)
+    required_target_fields = {
+        "target_id", "portfolio_role", "strict_stage", "hard_gates",
+        "formalization_level", "claim_scope", "verification_mode",
+        "problem_card_sha256", "target_card_ref", "target_card_sha256",
+        "canonical_statement", "source_revision", "research_context",
+        "success_condition", "partial_success_conditions",
+        "verification_contract", "candidate_contract", "budget_contract",
+        "stop_conditions", "risks",
+    }
+    if any(set(row) != required_target_fields for row in rows):
+        _fail("PROJECTION_CONTRACT_INVALID", "target fields")
     target_ids = [row.get("target_id") for row in rows]
     if (
         any(type(value) is not str or TARGET_RE.fullmatch(value) is None for value in target_ids)
@@ -797,6 +898,27 @@ def _projection_boundary(
         or len(target_ids) != len(set(target_ids))
     ):
         _fail("PROJECTION_CONTRACT_INVALID", "target ids")
+    roles = [row.get("portfolio_role") for row in rows]
+    if (
+        roles.count("audited_active") != 3
+        or roles.count("experimental_active") != 11
+        or projection.get("audited_active_count") != 3
+        or projection.get("experimental_active_count") != 11
+        or any(
+            row.get("strict_stage")
+            != ("active" if row.get("portfolio_role") == "audited_active" else "curated")
+            for row in rows
+        )
+        or any(
+            type(row.get("hard_gates")) is not dict
+            or set(row["hard_gates"]) != {
+                "exact_target", "open_status", "reproducibility",
+                "valuable_partial_progress", "verification_path",
+            }
+            for row in rows
+        )
+    ):
+        _fail("PROJECTION_CONTRACT_INVALID", "dual portfolio semantics")
     budgets = [row.get("budget_contract") for row in rows]
     if any(type(value) is not dict for value in budgets) or any(
         value != budgets[0] for value in budgets[1:]
@@ -804,7 +926,9 @@ def _projection_boundary(
         _fail("RUNTIME_BUDGET_DRIFT", "target budgets differ")
     budget_contract = dict(budgets[0])
     if (
-        budget_contract.get("limits") != FROZEN_LIMITS
+        budget_contract.get("provenance")
+        != "CAMPAIGN_HOST_CONTRACT_NOT_AMF_RECEIPT"
+        or budget_contract.get("limits") != FROZEN_LIMITS
         or budget_contract.get("maximum_artifact_bytes")
         != FROZEN_MAXIMUM_ARTIFACT_BYTES
         or budget_contract.get("retain_failures") is not True
@@ -929,7 +1053,9 @@ def _validate_verifier_receipts(
     source_pins = manifest.get("source_pins")
     if type(source_pins) is not dict or type(source_pins.get("agent_math_frontier")) is not dict:
         _fail("VERIFIER_RECEIPTS_INVALID", "source pin")
-    source_commit = source_pins["agent_math_frontier"].get("git_commit")
+    frontier = source_pins["agent_math_frontier"]
+    source_commit = frontier.get("git_commit")
+    source_root = Path(str(frontier.get("path", "")))
     results: list[Mapping[str, object]] = []
     for target in targets:
         target_id = str(target["target_id"])
@@ -940,56 +1066,120 @@ def _validate_verifier_receipts(
         # an otherwise identical clean clone platform-dependent.
         receipt, raw = _read_json(path, label=f"verifier receipt:{target_id}")
         verification = target.get("verification_contract")
-        baseline = target.get("baseline")
         evaluator = receipt.get("evaluator")
-        red_team = receipt.get("red_team")
+        assurance = receipt.get("portfolio_assurance")
+        red_team = receipt.get("independent_red_team")
+        role = target.get("portfolio_role")
         expected_top = {
             "schema", "status", "target_id", "target_card_sha256",
-            "source_commit", "evaluator", "red_team", "issued_by", "issued_at",
+            "source_commit", "portfolio_assurance", "evaluator",
+            "independent_red_team", "passing_candidate_claim_ceiling",
+            "issued_by", "issued_at",
         }
+        expected_assurance = {
+            field: target.get(field)
+            for field in (
+                "portfolio_role", "strict_stage", "formalization_level",
+                "hard_gates", "claim_scope", "verification_mode",
+            )
+        }
+        expected_ceiling = (
+            AUDITED_PASS_CEILING
+            if role == "audited_active" else EXPERIMENTAL_PASS_CEILING
+        )
         if (
             set(receipt) != expected_top
             or type(verification) is not dict
-            or type(baseline) is not dict
-            or receipt.get("schema") != "PMW_FRONTIER_VERIFIER_READINESS_RECEIPT_1"
+            or receipt.get("schema") != "PMW_FRONTIER_VERIFIER_READINESS_RECEIPT_2"
             or receipt.get("status") != "PASS"
             or receipt.get("target_id") != target_id
             or receipt.get("target_card_sha256") != target.get("target_card_sha256")
             or receipt.get("source_commit") != source_commit
+            or assurance != expected_assurance
             or type(evaluator) is not dict
-            or set(evaluator) != {"kind", "artifact_sha256", "command", "deterministic"}
+            or set(evaluator) != {
+                "kind", "artifact_sha256", "suite_command", "smoke_contract",
+                "deterministic", "assurance_scope",
+            }
             or evaluator.get("kind") != "EXACT_EXECUTABLE"
             or evaluator.get("artifact_sha256")
             != verification.get("manifest_sha256")
-            or type(evaluator.get("command")) is not str
-            or not evaluator.get("command")
+            or evaluator.get("suite_command") != VERIFIER_APPARATUS_SUITE_LABEL
+            or evaluator.get("smoke_contract") != VERIFIER_SMOKE_CONTRACT
             or evaluator.get("deterministic") is not True
+            or evaluator.get("assurance_scope") != VERIFIER_APPARATUS_SCOPE
             or type(red_team) is not dict
             or set(red_team) != {
                 "status", "independent_reviewer", "test_vector_sha256",
-                "known_limitations",
+                "source_receipt_path", "source_receipt_sha256",
             }
-            or red_team.get("status") != "PASS"
-            or type(red_team.get("independent_reviewer")) is not str
-            or not red_team.get("independent_reviewer")
-            or SHA256_RE.fullmatch(str(red_team.get("test_vector_sha256"))) is None
-            or red_team.get("known_limitations")
-            != baseline.get("verification_caveats")
+            or receipt.get("passing_candidate_claim_ceiling") != expected_ceiling
             or type(receipt.get("issued_by")) is not str
-            or not str(receipt.get("issued_by")).startswith(
-                "campaign-host-local-preflight-v1; output-sha256="
-            )
-            or SHA256_RE.fullmatch(
-                str(receipt.get("issued_by")).rsplit("=", 1)[-1]
+            or re.fullmatch(
+                r"campaign-host-local-preflight-v2; suite-output-sha256="
+                r"[0-9a-f]{64}; smoke-output-sha256=[0-9a-f]{64}",
+                str(receipt.get("issued_by")),
             ) is None
         ):
             _fail("VERIFIER_RECEIPTS_INVALID", target_id)
+        if role == "experimental_active":
+            if red_team != {
+                "status": "NOT_PERFORMED",
+                "independent_reviewer": None,
+                "test_vector_sha256": None,
+                "source_receipt_path": None,
+                "source_receipt_sha256": None,
+            }:
+                _fail("VERIFIER_ASSURANCE_INFLATED", target_id)
+        elif role == "audited_active":
+            expected_source_path = AUDITED_RED_TEAM_RECEIPTS.get(target_id)
+            if expected_source_path is None:
+                _fail("VERIFIER_RECEIPTS_INVALID", f"audited identity:{target_id}")
+            try:
+                source_raw = _git(
+                    source_root,
+                    "show",
+                    f"{source_commit}:{expected_source_path}",
+                    binary=True,
+                )
+                assert type(source_raw) is bytes
+                source_receipt = _strict_json_raw(
+                    source_raw, label=f"source red-team receipt:{target_id}"
+                )
+            except (AssertionError, LaunchError):
+                raise
+            if (
+                red_team.get("status") != "PASS"
+                or type(red_team.get("independent_reviewer")) is not str
+                or not red_team["independent_reviewer"]
+                or SHA256_RE.fullmatch(str(red_team.get("test_vector_sha256"))) is None
+                or red_team.get("source_receipt_path") != expected_source_path
+                or red_team.get("source_receipt_sha256") != _sha256(source_raw)
+                or source_receipt.get("schema") != "AMF_RED_TEAM_RECEIPT_1"
+                or source_receipt.get("problem_id") != target_id
+                or source_receipt.get("target_card_sha256")
+                != target.get("target_card_sha256")
+                or source_receipt.get("verifier_id")
+                != verification.get("verifier_id")
+                or source_receipt.get("verifier_manifest_sha256")
+                != verification.get("manifest_sha256")
+                or source_receipt.get("passed") is not True
+                or source_receipt.get("reviewer_id")
+                != red_team.get("independent_reviewer")
+            ):
+                _fail("VERIFIER_RECEIPTS_INVALID", f"red-team:{target_id}")
+        else:
+            _fail("VERIFIER_RECEIPTS_INVALID", f"unknown role:{target_id}")
         _timestamp(receipt.get("issued_at"), label=f"verifier receipt:{target_id}")
         results.append({
             "target_id": target_id,
             "target_card_sha256": target["target_card_sha256"],
             "verifier_id": verification.get("verifier_id"),
             "manifest_sha256": verification.get("manifest_sha256"),
+            "portfolio_role": role,
+            "claim_scope": target.get("claim_scope"),
+            "independent_red_team_status": red_team.get("status"),
+            "passing_candidate_claim_ceiling": expected_ceiling,
             "receipt_path": path.relative_to(spec.campaign_root).as_posix(),
             "receipt_sha256": _sha256(raw),
         })
@@ -1440,6 +1630,12 @@ def _validate_assembly(
             or assembly.model_calls != 0
             or assembly.network_calls != 0
             or assembly.resource_settlement is not None
+            or not callable(getattr(assembly.broker, "quiesce_and_wait", None))
+            or not callable(getattr(assembly.broker, "is_quiescent", None))
+            or getattr(assembly.broker, "quiescence_timeout_seconds", None)
+            != boundary.manifest["runtime"][
+                "broker_quiescence_timeout_milliseconds"
+            ] / 1_000
             or getattr(authority, "world", None) is not world
             or getattr(authority, "phase_gate", None) is not phase_gate
             or getattr(assembly.artifacts, "maximum_artifact_bytes", None)
@@ -1512,6 +1708,18 @@ def _validate_assembly(
                 or config.environment_overlay.get("PMW_CAMPAIGN_ID")
                 != boundary.campaign_id
                 or config.environment_overlay.get("PMW_LIFE_ID") != life_id
+                or config.environment_overlay.get(
+                    "PMW_REMOTE_ACTION_DEADLINES_JSON"
+                )
+                != json.dumps(
+                    boundary.manifest["runtime"][
+                        "remote_action_deadlines_milliseconds"
+                    ],
+                    ensure_ascii=False,
+                    allow_nan=False,
+                    separators=(",", ":"),
+                    sort_keys=True,
+                )
                 or config.environment_overlay.get(
                     "PMW_PROVIDER_TRANSPORT_AUDIT_PATH"
                 )
@@ -1618,6 +1826,7 @@ def _default_coordinator(
             projection_sha256=authorized.boundary.projection_sha256,
             world=assembly.world,  # type: ignore[arg-type]
             phase_gate=assembly.phase_gate,  # type: ignore[arg-type]
+            broker=assembly.broker,  # type: ignore[arg-type]
             sessions=assembly.sessions,  # type: ignore[arg-type]
             evidence_path=spec.run_root / "evidence" / "wave.json",
             fixed_target_id=fixed_target_id,
@@ -1627,6 +1836,7 @@ def _default_coordinator(
         projection_sha256=authorized.boundary.projection_sha256,
         world=assembly.world,  # type: ignore[arg-type]
         phase_gate=assembly.phase_gate,  # type: ignore[arg-type]
+        broker=assembly.broker,  # type: ignore[arg-type]
         sessions=assembly.sessions,  # type: ignore[arg-type]
         evidence_path=spec.run_root / "evidence" / "wave.json",
     )
@@ -1649,6 +1859,7 @@ def _validate_coordinator(
             != boundary.projection_sha256
             or getattr(coordinator, "world", None) is not assembly.world
             or getattr(coordinator, "phase_gate", None) is not assembly.phase_gate
+            or getattr(coordinator, "broker", None) is not assembly.broker
             or not isinstance(sessions, Mapping)
             or set(sessions) != set(boundary.life_ids)
             or any(
@@ -3297,6 +3508,18 @@ async def launch_authorized_treatment(
             _fail("COORDINATOR_MUTATED_AUTHORIZATION_VIEW")
         if type(result) is not dict:
             _fail("COORDINATOR_RECEIPT_INVALID")
+        # The default coordinator drains before taking its snapshot.  Repeat
+        # the host-owned barrier here so a custom coordinator cannot return a
+        # receipt while a timed-out broker handler is still able to mutate the
+        # world.  The operation is idempotent after the default path.
+        await asyncio.to_thread(
+            assembly.broker.quiesce_and_wait,
+            tuple(authorized.boundary.life_ids),
+        )
+        if not assembly.broker.is_quiescent(
+            tuple(authorized.boundary.life_ids)
+        ):
+            _fail("BROKER_QUIESCENCE_FAILED")
         wave = result
         wave_binding = _validate_wave_receipt(
             spec,

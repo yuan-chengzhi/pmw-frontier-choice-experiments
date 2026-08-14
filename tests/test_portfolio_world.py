@@ -24,7 +24,19 @@ def target_cards() -> list[dict[str, object]]:
             "target_id": f"target-{index}",
             "target_card_sha256": str(index) * 64,
             "target_card_ref": f"target-card/sha256/{str(index) * 64}",
-            "stage": "active",
+            "stage": "experimental_eligible",
+            "portfolio_role": "audited_active",
+            "strict_stage": "active",
+            "hard_gates": {
+                "exact_target": "pass",
+                "open_status": "pass",
+                "reproducibility": "pass",
+                "valuable_partial_progress": "pass",
+                "verification_path": "pass",
+            },
+            "formalization_level": "executable_spec",
+            "claim_scope": "FULL_PROBLEM",
+            "verification_mode": "fixture_exact",
             "canonical_statement": f"Find a certified object for target {index}.",
             "verification_contract": {
                 "kind": "EXACT_EXECUTABLE",
@@ -226,6 +238,51 @@ class PortfolioWorldTests(unittest.TestCase):
         audited = self.world.audit()
         self.assertTrue(audited["valid"])
         self.assertEqual(audited["counts"]["admissions"], 3)
+
+    def test_frozen_fourteen_target_four_life_rotation_has_one_set_and_no_rank(self) -> None:
+        campaign_root = Path(__file__).resolve().parents[1]
+        projection = json.loads(
+            (campaign_root / "portfolio" / "eligible-targets.json").read_bytes()
+        )
+        cards = [
+            {**target, "stage": "experimental_eligible"}
+            for target in projection["targets"]
+        ]
+        life_ids = ("m01-a", "m01-b", "m01-c", "m01-d")
+        world = PortfolioWorld(
+            root=Path(self.temporary.name) / "world-14x4",
+            campaign_id="frontier-14x4-rotation-test",
+            projection_sha256=hashlib.sha256(
+                (campaign_root / "portfolio" / "eligible-targets.json").read_bytes()
+            ).hexdigest(),
+            life_ids=life_ids,
+            active_target_cards=cards,
+        )
+        canonical = sorted(target["target_id"] for target in cards)
+        expected_offsets = [0, 3, 7, 10]
+        order_hashes: set[str] = set()
+        for life_id, offset in zip(life_ids, expected_offsets, strict=True):
+            page = world.portfolio_list(life_id)
+            observed = [row["target_id"] for row in page["targets"]]
+            self.assertEqual(observed, canonical[offset:] + canonical[:offset])
+            self.assertEqual(set(observed), set(canonical))
+            self.assertEqual(page["presentation_offset"], offset)
+            self.assertEqual(
+                page["presentation_order_policy"],
+                "LIFE_SPECIFIC_DETERMINISTIC_ROTATION_NO_PRIORITY",
+            )
+            self.assertRegex(page["presentation_order_sha256"], r"^[0-9a-f]{64}$")
+            order_hashes.add(page["presentation_order_sha256"])
+        self.assertEqual(len(order_hashes), 4)
+
+        bad_ballot = ballot()
+        bad_ballot["primary_target_id"] = canonical[0]
+        bad_ballot["ranked_target_ids"] = canonical[:3]
+        bad_ballot["serious_alternatives"][0]["target_id"] = canonical[1]
+        bad_ballot["serious_alternatives"][1]["target_id"] = canonical[3]
+        with self.assertRaises(PortfolioWorldError) as raised:
+            world.seal_selection("m01-a", bad_ballot)
+        self.assertEqual(raised.exception.code, "MALFORMED_AGENT_ARGUMENTS")
 
     def test_s0_rejects_public_reads_writes_routes_and_graph(self) -> None:
         self.assert_code(

@@ -20,6 +20,8 @@ import re
 import socket
 import ssl
 import stat
+import threading
+import time
 from typing import Any, Callable, Mapping
 from urllib.parse import quote, urljoin, urlsplit, urlunsplit
 
@@ -39,6 +41,22 @@ class HttpsResponse:
     body: bytes
     peer_ip: str
     normalized_url: str
+
+
+class _ActionDeadline:
+    """One absolute monotonic budget shared by every stage and redirect."""
+
+    def __init__(self, timeout_seconds: int) -> None:
+        self.expires_at = time.monotonic() + timeout_seconds
+
+    def remaining(self) -> float:
+        selected = self.expires_at - time.monotonic()
+        if selected <= 0:
+            raise SafeWebError("WEB_TOTAL_TIMEOUT")
+        return selected
+
+    def socket_timeout(self, inactivity_seconds: int) -> float:
+        return max(0.001, min(float(inactivity_seconds), self.remaining()))
 
 
 def _loopback_http_proxy(value: str | None) -> tuple[str, int] | None:
@@ -147,11 +165,46 @@ def _normalized_https_url(value: object) -> tuple[str, str, int, str]:
     return normalized, ascii_host, 443, target
 
 
-def _public_addresses(hostname: str, port: int) -> tuple[str, ...]:
-    try:
-        rows = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
-    except socket.gaierror as exc:
-        raise SafeWebError("DNS_FAILURE") from exc
+def _public_addresses(
+    hostname: str, port: int, deadline: _ActionDeadline | None = None
+) -> tuple[str, ...]:
+    if deadline is None:
+        try:
+            rows = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+        except socket.gaierror as exc:
+            raise SafeWebError("DNS_FAILURE") from exc
+    else:
+        # getaddrinfo has no portable timeout.  Resolve on a daemon helper and
+        # bound only the request's wait; a wedged resolver cannot retain the
+        # authenticated broker dispatcher or delay campaign settlement.
+        completed = threading.Event()
+        outcome: dict[str, object] = {}
+
+        def resolve() -> None:
+            try:
+                outcome["rows"] = socket.getaddrinfo(
+                    hostname, port, type=socket.SOCK_STREAM
+                )
+            except BaseException as exc:  # surfaced on the request thread
+                outcome["error"] = exc
+            finally:
+                completed.set()
+
+        threading.Thread(
+            target=resolve,
+            name="pmw-safe-web-dns",
+            daemon=True,
+        ).start()
+        if not completed.wait(deadline.remaining()):
+            raise SafeWebError("WEB_TOTAL_TIMEOUT")
+        error = outcome.get("error")
+        if error is not None:
+            if isinstance(error, socket.gaierror):
+                raise SafeWebError("DNS_FAILURE") from error
+            raise SafeWebError("DNS_FAILURE", type(error).__name__) from error
+        rows = outcome.get("rows")
+        if type(rows) is not list:
+            raise SafeWebError("DNS_FAILURE")
     addresses: list[str] = []
     for row in rows:
         address = row[4][0]
@@ -180,13 +233,17 @@ class SafeWeb:
         text_maximum_bytes: int = 120_000,
         timeout_seconds: int = 30,
         maximum_redirects: int = 5,
+        total_timeout_seconds: int = 180,
         https_proxy: str | None = None,
         tls_ca_bundle: Path | None = None,
         tls_ca_bundle_sha256: str | None = None,
     ) -> None:
         if not callable(search_impl) or not workspaces:
             raise ValueError("search implementation and workspaces are required")
-        limits = (fetch_maximum_bytes, download_maximum_bytes, text_maximum_bytes, timeout_seconds)
+        limits = (
+            fetch_maximum_bytes, download_maximum_bytes, text_maximum_bytes,
+            timeout_seconds, total_timeout_seconds,
+        )
         if any(type(item) is not int or item <= 0 for item in limits):
             raise ValueError("web limits must be positive integers")
         if not 0 <= maximum_redirects <= 10:
@@ -200,6 +257,9 @@ class SafeWeb:
         self.text_maximum_bytes = text_maximum_bytes
         self.timeout_seconds = timeout_seconds
         self.maximum_redirects = maximum_redirects
+        if total_timeout_seconds != timeout_seconds * (maximum_redirects + 1):
+            raise ValueError("web total timeout must bind every permitted redirect hop")
+        self.total_timeout_seconds = total_timeout_seconds
         self._https_proxy = _loopback_http_proxy(https_proxy)
         if (tls_ca_bundle is None) != (tls_ca_bundle_sha256 is None):
             raise ValueError("TLS CA bundle and SHA-256 pin must be supplied together")
@@ -241,11 +301,14 @@ class SafeWeb:
         ):
             raise SafeWebError("TLS_CA_BUNDLE_DRIFT")
 
-    def _connect(self, address: str, port: int) -> socket.socket:
+    def _connect(
+        self, address: str, port: int, deadline: _ActionDeadline
+    ) -> socket.socket:
+        selected_timeout = deadline.socket_timeout(self.timeout_seconds)
         if self._https_proxy is None:
-            return socket.create_connection((address, port), self.timeout_seconds)
-        connection = socket.create_connection(self._https_proxy, self.timeout_seconds)
-        connection.settimeout(self.timeout_seconds)
+            return socket.create_connection((address, port), selected_timeout)
+        connection = socket.create_connection(self._https_proxy, selected_timeout)
+        connection.settimeout(deadline.socket_timeout(self.timeout_seconds))
         authority = f"[{address}]:{port}" if ":" in address else f"{address}:{port}"
         request = (
             f"CONNECT {authority} HTTP/1.1\r\n"
@@ -253,9 +316,11 @@ class SafeWeb:
             "Proxy-Connection: keep-alive\r\n\r\n"
         ).encode("ascii")
         try:
+            connection.settimeout(deadline.socket_timeout(self.timeout_seconds))
             connection.sendall(request)
             response = bytearray()
             while b"\r\n\r\n" not in response:
+                connection.settimeout(deadline.socket_timeout(self.timeout_seconds))
                 chunk = connection.recv(4_096)
                 if not chunk:
                     raise SafeWebError("PROXY_TUNNEL_FAILED", "early EOF")
@@ -330,15 +395,44 @@ class SafeWeb:
             raise SafeWebError("RESULT_LIMIT_EXCEEDED")
         return normalized
 
-    def _one_request(self, url: str, maximum_bytes: int) -> HttpsResponse:
+    def _one_request(
+        self, url: str, maximum_bytes: int, deadline: _ActionDeadline
+    ) -> HttpsResponse:
         normalized, hostname, port, target = _normalized_https_url(url)
         last_error: BaseException | None = None
-        for address in _public_addresses(hostname, port):
+        for address in _public_addresses(hostname, port, deadline):
             connection: socket.socket | None = None
             tls: ssl.SSLSocket | None = None
+            deadline_watchdog: threading.Timer | None = None
             try:
-                connection = self._connect(address, port)
-                tls = self._ssl_context.wrap_socket(connection, server_hostname=hostname)
+                deadline.remaining()
+                connection = self._connect(address, port, deadline)
+                connection.settimeout(deadline.socket_timeout(self.timeout_seconds))
+                # Socket timeouts are inactivity timers.  A separate absolute
+                # watchdog closes whichever transport is live at the shared
+                # action deadline.  It starts before the TLS handshake, then
+                # continues through slow-drip headers/body parsing.
+                def expire_transport() -> None:
+                    for transport in (tls, connection):
+                        if transport is None:
+                            continue
+                        try:
+                            transport.shutdown(socket.SHUT_RDWR)
+                        except OSError:
+                            pass
+                        try:
+                            transport.close()
+                        except OSError:
+                            pass
+
+                deadline_watchdog = threading.Timer(
+                    deadline.remaining(), expire_transport
+                )
+                deadline_watchdog.daemon = True
+                deadline_watchdog.start()
+                tls = self._ssl_context.wrap_socket(
+                    connection, server_hostname=hostname
+                )
                 connection = None
                 request = (
                     f"GET {target} HTTP/1.1\r\nHost: {hostname}\r\n"
@@ -346,8 +440,10 @@ class SafeWeb:
                     "Accept: text/html,text/plain,application/json,application/pdf,*/*;q=0.2\r\n"
                     "Accept-Encoding: identity\r\nConnection: close\r\n\r\n"
                 ).encode("ascii")
+                tls.settimeout(deadline.socket_timeout(self.timeout_seconds))
                 tls.sendall(request)
                 response = http.client.HTTPResponse(tls)
+                tls.settimeout(deadline.socket_timeout(self.timeout_seconds))
                 response.begin()
                 length = response.getheader("Content-Length")
                 if length is not None:
@@ -357,14 +453,22 @@ class SafeWeb:
                         raise SafeWebError("INVALID_HTTP_RESPONSE") from exc
                     if declared < 0 or declared > maximum_bytes:
                         raise SafeWebError("DOWNLOAD_SIZE_LIMIT")
-                body = response.read(maximum_bytes + 1)
+                body = bytearray()
+                while len(body) <= maximum_bytes:
+                    tls.settimeout(deadline.socket_timeout(self.timeout_seconds))
+                    chunk = response.read1(
+                        min(65_536, maximum_bytes + 1 - len(body))
+                    )
+                    if not chunk:
+                        break
+                    body.extend(chunk)
                 if len(body) > maximum_bytes:
                     raise SafeWebError("DOWNLOAD_SIZE_LIMIT")
                 return HttpsResponse(
                     status=response.status,
                     location=response.getheader("Location"),
                     content_type=(response.getheader("Content-Type") or "").lower(),
-                    body=body,
+                    body=bytes(body),
                     peer_ip=address,
                     normalized_url=normalized,
                 )
@@ -372,7 +476,10 @@ class SafeWeb:
                 raise
             except (OSError, ssl.SSLError, http.client.HTTPException) as exc:
                 last_error = exc
+                deadline.remaining()
             finally:
+                if deadline_watchdog is not None:
+                    deadline_watchdog.cancel()
                 if tls is not None:
                     try:
                         tls.close()
@@ -385,12 +492,18 @@ class SafeWeb:
                         pass
         raise SafeWebError("FETCH_FAILED", type(last_error).__name__ if last_error else "")
 
-    def _get_following_redirects(self, url: str, maximum_bytes: int) -> tuple[HttpsResponse, list[str]]:
+    def _get_following_redirects(
+        self,
+        url: str,
+        maximum_bytes: int,
+        deadline: _ActionDeadline,
+    ) -> tuple[HttpsResponse, list[str]]:
         self.assert_transport_identity()
         current = _bounded_text(url, maximum=16_384)
         chain: list[str] = []
         for _index in range(self.maximum_redirects + 1):
-            response = self._one_request(current, maximum_bytes)
+            deadline.remaining()
+            response = self._one_request(current, maximum_bytes, deadline)
             chain.append(response.normalized_url)
             if response.status in {301, 302, 303, 307, 308}:
                 if response.location is None:
@@ -410,10 +523,15 @@ class SafeWeb:
         prompt = arguments["prompt"]
         if prompt is not None:
             _bounded_text(prompt, maximum=8_000, allow_empty=True)
-        response, redirects = self._get_following_redirects(url, self.fetch_maximum_bytes)
+        deadline = _ActionDeadline(self.total_timeout_seconds)
+        response, redirects = self._get_following_redirects(
+            url,
+            self.fetch_maximum_bytes,
+            deadline,
+        )
         digest = hashlib.sha256(response.body).hexdigest()
         if "pdf" in response.content_type or response.body.startswith(b"%PDF-"):
-            return {
+            result = {
                 "ok": False,
                 "provider": "pmw-safe-https",
                 "url": response.normalized_url,
@@ -424,6 +542,8 @@ class SafeWeb:
                 "sha256": digest,
                 "error": "BINARY_REQUIRES_WEB_DOWNLOAD",
             }
+            deadline.remaining()
+            return result
         decoded = response.body.decode("utf-8", errors="replace")
         if "html" in response.content_type or "<html" in decoded[:1_000].lower():
             parser = _VisibleText()
@@ -437,7 +557,7 @@ class SafeWeb:
         if truncated:
             encoded = encoded[: self.text_maximum_bytes]
             decoded = encoded.decode("utf-8", errors="ignore")
-        return {
+        result = {
             "ok": True,
             "provider": "pmw-safe-https",
             "url": response.normalized_url,
@@ -449,6 +569,8 @@ class SafeWeb:
             "truncated": truncated,
             "text": decoded,
         }
+        deadline.remaining()
+        return result
 
     @staticmethod
     def _download_components(value: object) -> tuple[str, ...]:
@@ -465,7 +587,13 @@ class SafeWeb:
             raise SafeWebError("DOWNLOAD_PATH_REJECTED")
         return selected.parts
 
-    def _write_download(self, workspace: Path, relative: object, body: bytes) -> str:
+    def _write_download(
+        self,
+        workspace: Path,
+        relative: object,
+        body: bytes,
+        deadline: _ActionDeadline,
+    ) -> str:
         components = self._download_components(relative)
         root = workspace / "downloads"
         root.mkdir(mode=0o700, exist_ok=True)
@@ -499,8 +627,10 @@ class SafeWeb:
             try:
                 view = memoryview(body)
                 while view:
+                    deadline.remaining()
                     written = os.write(descriptor, view)
                     view = view[written:]
+                deadline.remaining()
                 os.fsync(descriptor)
             except BaseException:
                 try:
@@ -521,11 +651,16 @@ class SafeWeb:
         maximum = arguments["maximum_bytes"]
         if type(maximum) is not int or not 1 <= maximum <= self.download_maximum_bytes:
             raise SafeWebError("MALFORMED_ARGUMENTS")
+        deadline = _ActionDeadline(self.total_timeout_seconds)
         response, redirects = self._get_following_redirects(
-            _bounded_text(arguments["url"], maximum=16_384), maximum
+            _bounded_text(arguments["url"], maximum=16_384),
+            maximum,
+            deadline,
         )
-        selected = self._write_download(self.workspaces[life_id], arguments["path"], response.body)
-        return {
+        selected = self._write_download(
+            self.workspaces[life_id], arguments["path"], response.body, deadline
+        )
+        result = {
             "ok": True,
             "provider": "pmw-safe-https",
             "url": response.normalized_url,
@@ -536,3 +671,5 @@ class SafeWeb:
             "bytes": len(response.body),
             "sha256": hashlib.sha256(response.body).hexdigest(),
         }
+        deadline.remaining()
+        return result

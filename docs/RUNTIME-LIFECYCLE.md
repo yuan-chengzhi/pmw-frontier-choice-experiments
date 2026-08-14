@@ -40,10 +40,13 @@ evidence prevents a clean wave settlement.
 
 Every transition is append-only evidence. The supervisor never retries a
 provider request, replaces a failed life, compacts context, inserts a summary,
-or silently opens a new session. If one S0 life fails or misses the frozen
-barrier deadline, the separately frozen barrier-timeout policy decides whether
-the entire wave fails or releases an explicit missing-life record. V1 has no
-implicit timeout repair.
+or silently opens a new session. This v2 treatment freezes an all-or-nothing
+pre-S1 barrier: if any life fails during profile setup or S0, does not seal a
+valid ballot, or misses its frozen deadline, the host aborts the entire wave
+before S1 and records `WAVE_ABORTED_BEFORE_S1` for every otherwise-admitted
+life. It never releases a partial ballot set or manufactures a missing-life
+substitute. A later treatment may preregister a different policy, but this one
+has no timeout repair or degraded release mode.
 
 ## Barrier orchestration
 
@@ -54,6 +57,51 @@ publish the complete ballot set and one barrier-release record. The host then
 sends the S1 prompt to every still-live settled process. A life cannot begin S1
 from polling or a self-authored release; only the host transition can expose
 the released ballots.
+
+## Tool deadlines and terminal quiescence
+
+Remote-tool timing is a frozen host contract, not an agent option. The
+extension receives one canonical exact-key action map from the host and starts
+an absolute elapsed-time bridge deadline for each call; receiving bytes does
+not reset it, and tool arguments cannot enlarge it. Ordinary coordination and
+PMW actions have a 30-second bridge budget. The longer paths deliberately nest
+their host-owned total budget inside a larger bridge budget:
+
+| Action | Host/worker budget | Bridge deadline |
+|---|---:|---:|
+| `web_search` | 30 s killable worker; at most 35 s including TERM/KILL cleanup | 45 s |
+| `web_fetch`, `web_download` | 180 s across DNS, connect, TLS, redirects, body and post-processing | 195 s |
+| `long_job_status` | 60 s | 75 s |
+| `submit_artifact` | 510 s, including a verifier manifest cap of at most 420 s | 540 s |
+
+Search runs in its own process group and is killed and reaped on expiry. Safe
+Web uses one monotonic deadline across every redirect and address attempt; its
+absolute transport watchdog starts before the TLS handshake and remains armed
+through header/body work. Long-job start and status also check their host
+deadline around potentially slow host work. `submit_artifact` shares one
+action deadline across exact-byte capture, verifier work and admission; the
+verifier receives the remaining budget rather than a fresh timer. The host
+reserves the final 30 seconds before beginning the irreversible PMW admission.
+After that commit starts, it returns the admitted result rather than converting
+an already-written world record into a timeout error; broker drain owns that
+terminal tail.
+
+A bridge timeout can occur while its host handler is still unwinding. The
+broker therefore counts queued and active work separately from client
+connections. After all lives finish, it first seals every life against new
+dispatch, then drains all queued and active handlers before the coordinator may
+take a world snapshot or write `wave.json`. The launch controller repeats this
+host-owned barrier so a custom coordinator cannot bypass it. The frozen drain
+budget is 555 seconds, longer than the largest bridge deadline; an overrun is
+an apparatus failure and cannot produce successful treatment settlement.
+Broker shutdown also waits for non-daemon request threads, so closing a socket
+does not silently abandon a mutating handler.
+
+These are hard absolute bounds at the bridge and killable-worker layers. The
+host does not claim that an arbitrary local filesystem, `fsync`, or audit
+system call is preemptible. Such work is guarded by before/after deadline
+checks and, critically, remains inside the broker drain: the host may fail or
+wait rather than certify a snapshot while a local mutation is still in flight.
 
 ## Context safety
 
@@ -143,7 +191,7 @@ The runtime receipt must bind the exact Pi installation tree, Node executable,
 isolated provider profile, model catalog, policy settings, credential-file
 identity (hash only), extension sources, tool allowlist, sandbox policy, and the
 compute-kit manifest/tree/interpreter identities,
-campaign commit, active-portfolio ref, fresh-world genesis, context-capability
+campaign commit, experimental-portfolio ref, fresh-world genesis, context-capability
 receipt, and authorization. Any drift before either host phase prompt fails closed.
 
 Immediately before one-shot authorization consumption, the launch controller
@@ -249,8 +297,14 @@ through cleanup and makes observational treatment settlement terminal.
 1. offline unit, adversarial, extension-load and profile probes;
 2. one separately authorized direct-provider context canary;
 3. C0: one-life fixed-target integration run, excluded from choice analysis;
-4. M01: four concurrent lives, neutral S0 choice and live S1 coordination;
+4. M01: four concurrent lives sampling the neutral 14-target experimental
+   pool, followed by live S1 coordination;
 5. independent target-specific verification and descriptive settlement.
 
 C0 and M01 use distinct authorization records. A C0 result is never seeded
 into the M01 fresh world.
+The four M01 lives do not provide portfolio coverage: an unselected one of the
+fourteen eligible cards is neither rejected nor tested. Terminal reporting
+retains each result's audited/experimental role, claim scope and machine/Lean
+closure mechanism; a target-verifier PASS is not automatically a novelty or
+strict-activation claim.

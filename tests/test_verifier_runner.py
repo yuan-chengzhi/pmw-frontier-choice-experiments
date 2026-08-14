@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import types
 import unittest
 from unittest import mock
@@ -92,6 +93,13 @@ raise SystemExit(0 if accepted else 1)
             verifier_id="amf.test.v1",
             manifest_path="manifest.json",
             manifest_sha256=hashlib.sha256(self.manifest_path.read_bytes()).hexdigest(),
+            timeout_seconds=5,
+            portfolio_role="experimental_active",
+            strict_stage="curated",
+            claim_scope="FINITE_INSTANCE",
+            formalization_level="executable_spec",
+            verification_mode="fixture_exact",
+            hard_gates_sha256="2" * 64,
         )
         self.runner = VerifierRunner(
             receipt_root=self.receipts,
@@ -128,7 +136,9 @@ raise SystemExit(0 if accepted else 1)
             artifact_path=path,
         )
         self.assertEqual(result["status"], "PASS")
-        self.assertIn("does not independently establish current novelty", result["claim_ceiling"])
+        self.assertIn("EXACT_FROZEN_PREDICATE_ACCEPTED", result["claim_ceiling"])
+        self.assertIn("not a strict research conclusion", result["claim_ceiling"])
+        self.assertIn("not a no-sorry Lean root closure", result["claim_ceiling"])
         receipt_hash = str(result["receipt_ref"]).rsplit("/", 1)[-1]
         receipt = json.loads((self.receipts / f"{receipt_hash}.json").read_text())
         self.assertEqual(receipt["artifact_ref"], passing["artifact_ref"])
@@ -146,6 +156,24 @@ raise SystemExit(0 if accepted else 1)
             artifact_path=rejected_path,
         )
         self.assertEqual(result["status"], "REJECTED")
+
+    def test_absolute_host_deadline_covers_preflight_before_process_start(self) -> None:
+        artifact, path = self.artifact({"accept": True})
+
+        def slow_preflight(*, deadline=None) -> None:
+            del deadline
+            time.sleep(0.03)
+
+        with mock.patch.object(
+            self.runner, "_verify_source", side_effect=slow_preflight
+        ), self.assertRaisesRegex(VerifierRunnerError, "HOST_TOTAL_TIMEOUT"):
+            self.runner.run(
+                life_id="life-a",
+                target_id="test-target",
+                artifact_receipt=artifact,
+                artifact_path=path,
+                deadline_monotonic=time.monotonic() + 0.01,
+            )
 
     def test_artifact_or_source_drift_fails_closed(self) -> None:
         receipt, path = self.artifact({"accept": True})

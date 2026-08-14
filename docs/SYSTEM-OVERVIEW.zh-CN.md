@@ -8,14 +8,26 @@
 
 ### 冻结问题库
 
-`agent-math-frontier` 是题目陈述、前沿基线、部分进展标准、候选格式、
-verifier 和预算的来源。实验只读取一个固定 commit 中已经独立升为
-`active` 的题卡。策展人的推荐、适合度向量、中文选择意见、README 排序
-等都不会暴露给选题 agent。
+`agent-math-frontier` 是题目陈述、前沿基线、部分进展标准、候选格式与
+verifier 的来源。严格 audited bundle 还可以带 target-specific budget
+receipt；campaign 对其余 eligible 题使用相同的 host 资源上限，但不会伪造
+这种 receipt。实验固定一个 commit，并精确投影其中 14 题的 experimental
+portfolio。策展人的推荐、适合度向量、中文选择意见和 README 排序都不会
+暴露给选题 agent。
 
-当前有三题：推进 degree--diameter `(3,9)` 的 600 顶点纪录；寻找至多
-64 顶点的 Erdős--Gyárfás 反例；寻找有负普通单项式系数的有界 stretched
-Littlewood--Richardson 多项式。
+这 14 题分两层：3 个 `audited_active` 具有完整严格 activation 包，即
+degree--diameter `(3,9)`、Erdős--Gyárfás 和有界 stretched
+Littlewood--Richardson；另 11 个 `experimental_active` 已有冻结题卡、候选
+schema 和离线 verifier，但没有被冒充为已经具备完整的独立题意/状态审核、
+verifier 红队、baseline 与预算 receipts。总构成为 6 个固定 Lean 陈述加
+8 个 executable specification。
+
+实验 eligibility 不等于严格 active。agent 会看到 role、hard gates、
+claim scope 与 caveat；尤其 AIM #60 的 `open_status=fail` 保持可见，它只定义
+一个临时 finite-instance 实验。所有题的文献与新颖性状态仍需在研究中核查。
+为降低简单的位置锚定，`portfolio_list` 对每个 life 使用由 host 记录的确定性
+rotation。四个 life 看到相同的 14 个 ID、projection identity 与精确题卡 bytes；
+只有列表起点不同，source order 和展示顺序都不是排名。
 
 ### 新建 PMW
 
@@ -28,8 +40,9 @@ PMW 是内容寻址、只追加、以 Git 为底层的研究图，同时提供�
 
 这些边都不是“真理边”或重要性排名。typed record 区分 ballot、路线、
 checkpoint、Need、pivot、候选结果和最终交接；raw note 可以探索，但不能
-冒充 typed 状态。每个 treatment 都从仅含三张冻结题卡的新世界开始，不
-继承 Frankl 的任何数学记录或路线偏置。
+冒充 typed 状态。C0 从仅含 audited degree--diameter 题卡的新世界开始；
+M01 从含 14 张 eligible 题卡的新世界开始。两者都不继承 Frankl 的任何
+数学记录或路线偏置。
 
 ### 精确工件与 verifier
 
@@ -52,7 +65,13 @@ target-scoped closure：题卡冻结的 exact verifier；或题卡明确冻结�
 定理陈述、环境与独立 clean-build 权威时的 no-sorry Lean 根定理。证明草稿、
 辅助 Lean 引理、agent 本地声称编译通过或泛用“proof checker”都不能冒充
 这两种路径。Verifier PASS 只闭合题卡冻结的可执行目标条件，不会自动证明
-当前新颖性或更广的定理。
+当前新颖性或更广的定理。对 `experimental_active` 而言，它也不会制造严格
+activation、独立 checker 审核、当前纪录状态或 Lean closure。
+
+本版 14 题的实际 `TARGET_CANDIDATE` 路径全部是 exact executable verifier。
+其中 6 题的 `proof_assistant` 仅表示上游存在固定 Lean 陈述；本 treatment
+没有实现 Lean-root admission 与独立 clean-build 权威。Agent 写出的 no-sorry
+Lean 文件可以作为 `AUXILIARY` 保存，但不能被结算成 target closure。
 
 ### Host 运行与证据
 
@@ -123,7 +142,7 @@ Lean toolchain、Mathlib、依赖包、Loogle 与七个 scout 工具也都固定
 ## 3. 协调为什么不是 idea 队列
 
 ```text
-三张 active 题卡
+十四张 eligible experimental 题卡
     -> S0：四个 life 各自独立看题并密封 ballot
     -> host 一次性释放完整 ballot 集
     -> S1：原 session 继续并发研究
@@ -138,6 +157,8 @@ Lean toolchain、Mathlib、依赖包、Loogle 与七个 scout 工具也都固定
 中间写入是关键：同伴在路线仍可改变时，才能避开重复、挑战假设、复验
 候选或调整路线。Prompt 会明确告诉 agent 当前有几个并发 life、S0 期间
 看不到同伴、S1 后同波 PMW 立即可见。
+四个 life 只是对 14 题池的一次选择抽样；没有被选的题既没有被否定，也没有
+在这轮得到覆盖。
 
 这个顺序也由 host 强制：life 必须先读完整 ballot、提交自己的 route，再
 在一个冻结 snapshot 上分页完成全局 orientation。之后只有完整的无过滤
@@ -150,29 +171,35 @@ orientation，且不能留下只读了一半的 delta。Host 还会从实时权�
 终局 phase 状态、已释放 ballot 集、PMW snapshot 与 world audit，并要求它们
 和 coordinator 返回值精确一致，而不是只相信一份总结对象。
 
-M01 的 handoff 会按长期后继可读的方式保存，但 v1 不会自动招募或启动
-M01 之后的新 life。真正接续仍需一个单独版本化的 treatment，明确绑定前驱
-snapshot，并重新取得授权；这里的“长期后继”是写作义务，不是现成调度器。
+M01 的 handoff 会按长期后继可读的方式保存，但本 treatment 不会自动招募或
+启动 M01 之后的新 life。真正接续仍需一个单独版本化的 treatment，明确绑定
+前驱 snapshot，并重新取得授权；这里的“长期后继”是写作义务，不是现成
+调度器。
 
 ## 4. C0 与 M01
 
-`C0` 是一条固定 degree--diameter 题的一 life 端到端 canary，只验真实
-session、屏障、工具、verifier 与证据链，不用于分析自主选题；其新世界
-也不能注入 M01。
+`C0` 是一条固定 audited degree--diameter 题的一 life 端到端 canary，只验
+真实 session、屏障、工具、verifier 与证据链，不用于分析自主选题；其新
+世界也不能注入 M01。
 
-`M01` 才是四 life 的多题实验。四个 agent 看到完全相同的中性三题投影，
-先独立选择，屏障释放后再根据同伴判断确定实时路线。Host 不分配“一人
-一题”，也不奖励表面多样性；理性汇聚与理性分散都属于可观察结果。
+`M01` 才是四 life 的多题实验。四个 agent 看到完全相同的中性 14 题
+experimental 投影，分页读完全部题卡后独立选择，屏障释放后再根据同伴判断
+确定实时路线。S0 只是全局比较，不要求对 14 题分别做深度文献审计；S1 才对
+所选路线进行严肃状态核查。Host 不分配“一人一题”，也不奖励表面多样性；
+理性汇聚与理性分散都属于可观察结果。
 
 这仍是描述性 pilot。没有另行批准的纯 files/Git 对照组时，可以报告
 选题、pivot、重复、PMW 复用、题目特定的 verifier 结果、失败和工具行为，
-但不能声称 PMW 因果性地提升了数学能力。
+但不能声称 PMW 因果性地提升了数学能力。报告必须保留 audited/experimental
+证据层、claim scope、机器/Lean closure 方式与工件来源，不能把异质 PASS
+相加成一个“解决题数”。
 
 ## 5. 真实运行前的硬门
 
-真实模型调用前必须同时满足：所有源码与工具 pin 干净；三题 verifier
-及 red-team 离线预检通过，且 apparatus attestations 已进入干净的 campaign
-Git tree；经单独同意的 direct-provider canary 证明真实
+真实模型调用前必须同时满足：所有源码与工具 pin 干净；14 题冻结 verifier
+路径全部通过离线预检，且三题 audited 目标的独立 red-team 证据也通过；这些
+分层 apparatus attestations 已进入干净的 campaign Git tree；经单独同意的
+direct-provider canary 证明真实
 1M 路由；由其生成并固定 context-safety manifest；隔离 Pi profile 有有效
 凭证；该 treatment 的 billing consent 与 launch authorization 明确绑定两本
 provider 操作账、exact input boundary、retained-evidence budgets 与 workspace

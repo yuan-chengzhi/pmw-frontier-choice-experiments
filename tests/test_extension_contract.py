@@ -6,9 +6,12 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 
 from host.compute_kit import load_compute_kit
+from host.tool_broker import FrontierToolBroker
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -58,6 +61,108 @@ EXPECTED_TOOLS = REMOTE_TOOLS | {"bash", "context_status"} | LEAN_TOOLS
 
 
 class FrontierExtensionContractTests(unittest.TestCase):
+    def test_action_deadlines_preserve_slow_submit_and_at_most_once_replay(self) -> None:
+        with tempfile.TemporaryDirectory(
+            prefix="pmw-dl-", dir="/tmp"
+        ) as raw:
+            root = Path(raw).resolve()
+            workspace = root / "workspace"
+            workspace.mkdir()
+            profile = root / "sandbox.sb"
+            profile.write_text("(version 1)\n(allow default)\n", encoding="utf-8")
+            counts = {"pmw_search": 0, "submit_artifact": 0}
+            lock = threading.Lock()
+
+            def slow(action: str):
+                def invoke(_life_id: str, _arguments: dict[str, object]):
+                    with lock:
+                        counts[action] += 1
+                    time.sleep(0.12)
+                    return {"action": action, "execution": counts[action]}
+                return invoke
+
+            broker = FrontierToolBroker(
+                socket_root=root / "sockets",
+                observation_log=root / "observations.jsonl",
+                life_handlers={"life-a": {
+                    "pmw_search": slow("pmw_search"),
+                    "submit_artifact": slow("submit_artifact"),
+                }},
+                maximum_calls_per_life=8,
+                quiescence_timeout_seconds=2,
+            )
+            endpoint = broker.start()["life-a"]
+            token = root / "token"
+            token.write_text(endpoint.channel_token, encoding="ascii")
+            deadlines = {
+                action: (500 if action == "submit_artifact" else 50)
+                for action in REMOTE_TOOLS
+            }
+            try:
+                completed = subprocess.run(
+                    [
+                        "/usr/local/bin/node", "--input-type=module", "-",
+                        str(EXTENSION), str(PI_PACKAGE), str(workspace),
+                        str(profile), str(token), str(endpoint.socket_path),
+                        endpoint.channel_ref,
+                        ",".join(sorted(REMOTE_TOOLS | {"bash"})),
+                        json.dumps(deadlines, separators=(",", ":"), sort_keys=True),
+                    ],
+                    cwd=ROOT,
+                    env={**os.environ, "NODE_NO_WARNINGS": "1"},
+                    input=r"""
+import {openSync} from "node:fs";
+import {join} from "node:path";
+import {pathToFileURL} from "node:url";
+const [extensionPath, piPackage, workspace, profile, tokenPath, socketPath, channelRef, allowlist, deadlines] = process.argv.slice(2);
+Object.assign(process.env, {
+  PMW_TOOL_TOKEN_FD: String(openSync(tokenPath, "r")),
+  PMW_TOOL_SOCKET: socketPath,
+  PMW_TOOL_CHANNEL_REF: channelRef,
+  PMW_TOOL_ALLOWLIST: allowlist,
+  PMW_REMOTE_ACTION_DEADLINES_JSON: deadlines,
+  PMW_WORKSPACE_ROOT: workspace,
+  PMW_SANDBOX_PROFILE: profile,
+  PMW_BASH_HOME: workspace,
+  PMW_BASH_TMPDIR: workspace,
+  PMW_LEAN_PROJECT: workspace,
+  PMW_COMPUTE_KIT_BIN: "/usr/bin",
+  PMW_COMPUTE_KIT_SITE_PACKAGES: "/usr/lib",
+  PMW_BASH_TIMEOUT_DEFAULT_MS: "1000",
+  PMW_BASH_TIMEOUT_MAX_MS: "1000",
+  PMW_BASH_OUTPUT_CAP: "1048576",
+  PMW_LIFE_ID: "life-a",
+  PMW_CAMPAIGN_ID: "deadline-integration",
+  PMW_PROVIDER_TRANSPORT_AUDIT_PATH: join(workspace, "provider.jsonl"),
+  PMW_PROVIDER_REQUEST_ATTEMPT_CAP: "10",
+});
+const loader = await import(pathToFileURL(join(piPackage, "dist", "core", "extensions", "loader.js")).href);
+const loaded = await loader.loadExtensions([extensionPath], workspace);
+if (loaded.errors.length || loaded.extensions.length !== 1) throw new Error(JSON.stringify(loaded.errors));
+const tools = new Map(loaded.extensions[0].tools);
+let ordinaryError = null;
+try { await tools.get("pmw_search").definition.execute("ordinary", {query: "x", limit: 1}, undefined); }
+catch (error) { ordinaryError = error?.message ?? String(error); }
+const args = {path:"candidate.json", submission_kind:"TARGET_CANDIDATE", claim_kind:"CERTIFICATE", statement:"scaled integration"};
+const first = await tools.get("submit_artifact").definition.execute("same-submit", args, undefined);
+const replay = await tools.get("submit_artifact").definition.execute("same-submit", args, undefined);
+process.stdout.write(JSON.stringify({ordinaryError, first:JSON.parse(first.content[0].text), replay:JSON.parse(replay.content[0].text)}));
+""",
+                    text=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    timeout=5,
+                    check=False,
+                )
+            finally:
+                broker.stop()
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            result = json.loads(completed.stdout)
+            self.assertEqual(result["ordinaryError"], "TIMEOUT")
+            self.assertEqual(result["first"], result["replay"])
+            self.assertEqual(result["first"]["action"], "submit_artifact")
+            self.assertEqual(counts, {"pmw_search": 1, "submit_artifact": 1})
+
     def run_probe(
         self, *, provider_cap: int = 516, force_over_cap: bool = False
     ) -> dict[str, object]:
@@ -98,6 +203,11 @@ class FrontierExtensionContractTests(unittest.TestCase):
                     ),
                     "PMW_TEST_PROVIDER_CAP": str(provider_cap),
                     "PMW_TEST_FORCE_OVER_CAP": "1" if force_over_cap else "0",
+                    "PMW_TEST_REMOTE_DEADLINES": json.dumps(
+                        {name: 30_000 for name in REMOTE_TOOLS},
+                        separators=(",", ":"),
+                        sort_keys=True,
+                    ),
                 },
                 input=r"""
 import { fstatSync, openSync, readFileSync } from "node:fs";
@@ -121,6 +231,7 @@ Object.assign(process.env, {
   PMW_BASH_TIMEOUT_DEFAULT_MS: "120000",
   PMW_BASH_TIMEOUT_MAX_MS: "900000",
   PMW_BASH_OUTPUT_CAP: "1048576",
+  PMW_REMOTE_ACTION_DEADLINES_JSON: process.env.PMW_TEST_REMOTE_DEADLINES,
   PMW_CONTEXT_CHECKPOINT_TOKENS: "700000",
   PMW_CONTEXT_FINALIZE_TOKENS: "800000",
   PMW_CONTEXT_HARD_STOP_TOKENS: "900000",
@@ -378,6 +489,12 @@ process.stdout.write(JSON.stringify({
             previous = observed
 
     def test_exact_surface_and_zero_model_load_contract(self) -> None:
+        context_source = CONTEXT_EXTENSION.read_text(encoding="utf-8")
+        self.assertIn(
+            'const CAMPAIGN_SCHEMA = "PMW_FRONTIER_CHOICE_CAMPAIGN_2";',
+            context_source,
+        )
+        self.assertNotIn("PMW_FRONTIER_CHOICE_CAMPAIGN_1", context_source)
         result = self.run_probe()
         self.assertEqual(
             result["extensionOrder"],

@@ -965,11 +965,20 @@ time.sleep(60)
             await transport.start()
             assert transport.process is not None
             deadline = asyncio.get_running_loop().time() + 3
-            while not child_pid_path.exists():
+            child_pid_text = ""
+            while not child_pid_text:
                 if asyncio.get_running_loop().time() >= deadline:
                     self.fail("detached child pid was not recorded")
+                try:
+                    child_pid_text = child_pid_path.read_text(
+                        encoding="ascii"
+                    ).strip()
+                except FileNotFoundError:
+                    pass
+                if child_pid_text:
+                    break
                 await asyncio.sleep(0.02)
-            child_pid = int(child_pid_path.read_text(encoding="ascii"))
+            child_pid = int(child_pid_text)
             self.assertIsNone(transport.process.returncode)
             self.assertTrue(pid_exists(child_pid))
 

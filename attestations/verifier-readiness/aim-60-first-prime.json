@@ -1,0 +1,39 @@
+{
+  "evaluator": {
+    "artifact_sha256": "5664f61dbea3fdb5e7102017e3ef8184985ca2ff4b2d449f758bfcca1e45fb5c",
+    "assurance_scope": "MANIFEST_INTEGRITY_AND_OFFLINE_EXECUTION",
+    "deterministic": true,
+    "kind": "EXACT_EXECUTABLE",
+    "smoke_contract": "CANONICAL_EMPTY_OBJECT_MUST_RETURN_AUTHORITATIVE_REJECTION",
+    "suite_command": "python -m unittest tests.test_aim60_red_team tests.test_aim60_verifier tests.test_contracts tests.test_dd39_red_team tests.test_dd39_verifier tests.test_erdos64_red_team tests.test_erdos64_verifier tests.test_experimental_portfolio tests.test_experimental_verifiers tests.test_prepare_activation tests.test_stretched_lr_red_team tests.test_stretched_lr_verifier"
+  },
+  "independent_red_team": {
+    "independent_reviewer": null,
+    "source_receipt_path": null,
+    "source_receipt_sha256": null,
+    "status": "NOT_PERFORMED",
+    "test_vector_sha256": null
+  },
+  "issued_at": "2026-08-14T15:51:55.938219Z",
+  "issued_by": "campaign-host-local-preflight-v2; suite-output-sha256=8b97d61f21101c080a0f7064f93b2744dec55859cbf71f80eb2ee87df3f470fe; smoke-output-sha256=5d0f5d67f2af01d120429bb69ab44ba483c0bb3df17afc5db0f6e8d05b59c37e",
+  "passing_candidate_claim_ceiling": "EXACT_FROZEN_PREDICATE_ACCEPTED_NOT_STRICT_RESEARCH_CONCLUSION",
+  "portfolio_assurance": {
+    "claim_scope": "FINITE_INSTANCE",
+    "formalization_level": "executable_spec",
+    "hard_gates": {
+      "exact_target": "pass",
+      "open_status": "fail",
+      "reproducibility": "pass",
+      "valuable_partial_progress": "pass",
+      "verification_path": "pass"
+    },
+    "portfolio_role": "experimental_active",
+    "strict_stage": "curated",
+    "verification_mode": "integer_factor_and_primality_certificates"
+  },
+  "schema": "PMW_FRONTIER_VERIFIER_READINESS_RECEIPT_2",
+  "source_commit": "cd7ec71fd76541f3ee2a5134753aedd1b6ddbf8d",
+  "status": "PASS",
+  "target_card_sha256": "60ed7edbecbadd435f5ff041c07c10c4f584ce206b952456253bca5f54eca94d",
+  "target_id": "aim-60-first-prime"
+}

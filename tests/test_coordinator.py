@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from host.coordinator import FixedTargetCoordinator, TwoPhaseCoordinator
+from host.coordinator import CoordinatorError, FixedTargetCoordinator, TwoPhaseCoordinator
 from host.portfolio_world import PortfolioWorld
 from host.tool_authority import LIFE_FINAL, LifeToolGate
 from tests.test_portfolio_world import ballot, final_update, route, target_cards
@@ -104,7 +104,47 @@ class FakePersistentLife:
         return self.finished
 
 
+class FakeQuiescenceBroker:
+    def __init__(self, *, fail: bool = False) -> None:
+        self.sealed: tuple[str, ...] | None = None
+        self.fail = fail
+
+    def quiesce_and_wait(self, life_ids=None) -> None:
+        if self.fail:
+            raise RuntimeError("fixture drain timeout")
+        self.sealed = life_ids
+
+    def is_quiescent(self, life_ids) -> bool:
+        return self.sealed == life_ids
+
+
 class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
+    async def test_quiescence_failure_prevents_wave_snapshot_and_receipt(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="frontier-coordinator-") as raw:
+            root = Path(raw)
+            world = PortfolioWorld(
+                root=root / "world",
+                campaign_id="coordinator-test",
+                projection_sha256="9" * 64,
+                life_ids=("life-a",),
+                active_target_cards=target_cards(),
+            )
+            gate = LifeToolGate(world.life_ids)
+            session = FakePersistentLife(
+                life_id="life-a", world=world, gate=gate
+            )
+            with self.assertRaisesRegex(CoordinatorError, "BROKER_QUIESCENCE_FAILED"):
+                await TwoPhaseCoordinator(
+                    campaign_id="coordinator-test",
+                    projection_sha256="9" * 64,
+                    world=world,
+                    phase_gate=gate,
+                    broker=FakeQuiescenceBroker(fail=True),
+                    sessions={"life-a": session},
+                    evidence_path=root / "wave.json",
+                ).run()
+            self.assertFalse((root / "wave.json").exists())
+
     async def test_same_sessions_cross_real_settlement_barrier(self) -> None:
         with tempfile.TemporaryDirectory(prefix="frontier-coordinator-") as raw:
             root = Path(raw)
@@ -125,6 +165,7 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
                 projection_sha256="a" * 64,
                 world=world,
                 phase_gate=gate,
+                broker=FakeQuiescenceBroker(),
                 sessions=sessions,
                 evidence_path=root / "wave.json",
             ).run()
@@ -160,6 +201,7 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
                 projection_sha256="b" * 64,
                 world=world,
                 phase_gate=gate,
+                broker=FakeQuiescenceBroker(),
                 sessions=sessions,
                 evidence_path=root / "wave.json",
             ).run()
@@ -190,6 +232,7 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
                 projection_sha256="c" * 64,
                 world=world,
                 phase_gate=gate,
+                broker=FakeQuiescenceBroker(),
                 sessions={"life-a": session},
                 evidence_path=root / "wave.json",
             ).run()
@@ -217,6 +260,7 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
                 projection_sha256="f" * 64,
                 world=world,
                 phase_gate=gate,
+                broker=FakeQuiescenceBroker(),
                 sessions={"life-a": session},
                 evidence_path=root / "wave.json",
             ).run()
@@ -249,6 +293,7 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
                 projection_sha256="f" * 64,
                 world=world,
                 phase_gate=gate,
+                broker=FakeQuiescenceBroker(),
                 sessions={"life-a": session},
                 evidence_path=root / "wave.json",
             ).run()
@@ -277,6 +322,7 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
                 projection_sha256="d" * 64,
                 world=world,
                 phase_gate=gate,
+                broker=FakeQuiescenceBroker(),
                 sessions={"c0-a": session},
                 evidence_path=root / "wave.json",
                 fixed_target_id="target-1",
@@ -313,6 +359,7 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
                     projection_sha256="e" * 64,
                     world=world,
                     phase_gate=gate,
+                    broker=FakeQuiescenceBroker(),
                     sessions={"c0-a": session},
                     evidence_path=root / "wave.json",
                     fixed_target_id="target-1",

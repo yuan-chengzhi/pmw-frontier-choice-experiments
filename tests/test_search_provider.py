@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import subprocess
 import tempfile
+import time
 import unittest
 
 from host.search_provider import PinnedSearchProvider, SearchProviderError
@@ -52,6 +54,45 @@ class SearchProviderTests(unittest.TestCase):
                 source_commit=self.commit,
                 provider="none",
             )
+
+    def test_total_timeout_terminates_worker_process_group(self) -> None:
+        source = self.root / "world_kernel" / "search.py"
+        source.write_text(
+            "import os, time\n"
+            "def web_search(*, query, num_results):\n"
+            " child = os.fork()\n"
+            " if child == 0:\n"
+            "  time.sleep(60); os._exit(0)\n"
+            " open(query, 'w').write(str(child))\n"
+            " time.sleep(60)\n"
+            " return {'ok': True, 'provider': 'fixture', 'results': []}\n",
+            encoding="utf-8",
+        )
+        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
+        subprocess.run(["git", "commit", "-qm", "slow fixture"], cwd=self.root, check=True)
+        commit = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=self.root, text=True
+        ).strip()
+        pid_path = Path(self.temporary.name) / "search-child.pid"
+        provider = PinnedSearchProvider(
+            source_root=self.root,
+            source_commit=commit,
+            provider="none",
+            timeout_seconds=1,
+            total_timeout_seconds=1,
+        )
+        with self.assertRaisesRegex(SearchProviderError, "TOTAL_TIMEOUT"):
+            provider.web_search(query=str(pid_path), num_results=1)
+        child = int(pid_path.read_text(encoding="ascii"))
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            try:
+                os.kill(child, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.02)
+        else:
+            self.fail("search worker descendant survived total-timeout cleanup")
 
 
 if __name__ == "__main__":

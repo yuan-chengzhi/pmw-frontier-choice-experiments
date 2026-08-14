@@ -137,16 +137,25 @@ PROJECTION_FIELDS = {
     "projection_policy",
     "ordering",
     "excluded_fields",
-    "active_target_count",
+    "eligible_target_count",
+    "audited_active_count",
+    "experimental_active_count",
     "targets",
 }
 TARGET_FIELDS = {
     "target_id",
+    "portfolio_role",
+    "strict_stage",
+    "hard_gates",
+    "formalization_level",
+    "claim_scope",
+    "verification_mode",
+    "problem_card_sha256",
     "target_card_ref",
     "target_card_sha256",
     "canonical_statement",
     "source_revision",
-    "baseline",
+    "research_context",
     "success_condition",
     "partial_success_conditions",
     "verification_contract",
@@ -157,6 +166,7 @@ TARGET_FIELDS = {
 }
 VERIFICATION_CONTRACT_FIELDS = {
     "kind", "verifier_id", "manifest_path", "manifest_sha256",
+    "registry_path", "registry_sha256", "source_artifacts",
 }
 CANDIDATE_CONTRACT_FIELDS = {
     "media_type", "source_path", "source_sha256", "source_bytes", "schema",
@@ -167,15 +177,16 @@ SOURCE_TARGET_CARD_FIELDS = {
     "partial_progress_criterion", "stop_conditions", "candidate_schema",
     "verifier_id",
 }
-BASELINE_FIELDS = {
-    "schema", "problem_id", "as_of", "status_statement", "baseline_facts",
+RESEARCH_CONTEXT_FIELDS = {
+    "evidence_tier", "status_statement", "baseline_facts",
     "known_route_baselines", "verification_caveats", "provenance_caveats",
 }
 BASELINE_ROUTE_FIELDS = {
     "id", "scope", "result", "source", "research_consequence",
 }
 BUDGET_FIELDS = {
-    "limits", "maximum_artifact_bytes", "retain_failures", "stop_conditions",
+    "provenance", "limits", "maximum_artifact_bytes", "retain_failures",
+    "stop_conditions",
 }
 FROZEN_BUDGET_LIMITS = {
     "context_tokens": 1_050_000,
@@ -190,6 +201,23 @@ FROZEN_BUDGET_LIMITS = {
 }
 INPUT_TOKEN_COUNT_REQUEST_CAP = 516
 INPUT_TOKEN_COUNT_EXCLUSIVE_UPPER_BOUND = 922_000
+FROZEN_WEB_ACTION_TOTAL_TIMEOUT_MS = 180_000
+FROZEN_REMOTE_ACTION_DEADLINE_MARGIN_MS = 15_000
+FROZEN_LONG_JOB_STATUS_HOST_TIMEOUT_MS = 60_000
+FROZEN_SUBMIT_ARTIFACT_HOST_TIMEOUT_MARGIN_MS = 90_000
+FROZEN_SUBMIT_ARTIFACT_HOST_TIMEOUT_MS = 510_000
+FROZEN_SUBMIT_ARTIFACT_DEADLINE_MARGIN_MS = 30_000
+FROZEN_BROKER_QUIESCENCE_TIMEOUT_MS = 555_000
+FROZEN_REMOTE_ACTION_DEADLINES_MS = MappingProxyType({
+    action: (
+        540_000 if action == "submit_artifact"
+        else 195_000 if action in {"web_fetch", "web_download"}
+        else 75_000 if action == "long_job_status"
+        else 45_000 if action == "web_search"
+        else 30_000
+    )
+    for action in sorted(EXPECTED_REMOTE_ACTIONS)
+})
 FROZEN_BUDGET_STOP_CONDITIONS = (
     "Each life uses exactly one persistent Pi RPC session with at most two host-issued phase prompts: S0 then S1; these prompts are not a count of provider requests.",
     "Actual provider-request attempts include tool-result and host-steering continuations, are counted separately, and stop at 516 per life.",
@@ -289,6 +317,7 @@ class RuntimeLimits:
     web_text_maximum_bytes: int = 120_000
     web_timeout_seconds: int = 30
     web_maximum_redirects: int = 5
+    web_total_timeout_seconds: int = 180
     search_timeout_seconds: int = 30
     bash_timeout_default_ms: int = 120_000
     bash_timeout_max_ms: int = 900_000
@@ -707,30 +736,32 @@ def _text_list(
     return rows
 
 
-def _validate_baseline(value: object, *, target_id: str) -> None:
-    if type(value) is not dict or set(value) != BASELINE_FIELDS:
-        raise RuntimeSetupError("PROJECTION_INVALID", f"{target_id}: baseline")
-    if value.get("schema") != "AMF_AGENT_BASELINE_BRIEF_1" or value.get("problem_id") != target_id:
-        raise RuntimeSetupError("PROJECTION_INVALID", f"{target_id}: baseline identity")
-    as_of = _text(value.get("as_of"), label=target_id, maximum=10)
-    try:
-        datetime.strptime(as_of, "%Y-%m-%d")
-    except ValueError as exc:
-        raise RuntimeSetupError("PROJECTION_INVALID", f"{target_id}: baseline date") from exc
+def _validate_research_context(
+    value: object, *, target_id: str, portfolio_role: str
+) -> None:
+    if type(value) is not dict or set(value) != RESEARCH_CONTEXT_FIELDS:
+        raise RuntimeSetupError("PROJECTION_INVALID", f"{target_id}: research context")
+    expected_tier = (
+        "AUDITED_ACTIVE_RECEIPTS_VALIDATED"
+        if portfolio_role == "audited_active"
+        else "EXPERIMENTAL_TARGET_CARD_ONLY_UNAUDITED"
+    )
+    if value.get("evidence_tier") != expected_tier:
+        raise RuntimeSetupError("PROJECTION_INVALID", f"{target_id}: evidence tier")
     _text(value.get("status_statement"), label=target_id, maximum=4_000)
     _text_list(value.get("baseline_facts"), label=target_id, maximum_items=16, maximum_bytes=4_000)
     _text_list(value.get("verification_caveats"), label=target_id, maximum_items=16, maximum_bytes=4_000)
     _text_list(value.get("provenance_caveats"), label=target_id, maximum_items=16, maximum_bytes=4_000)
     routes = value.get("known_route_baselines")
     if type(routes) is not list or len(routes) > 32:
-        raise RuntimeSetupError("PROJECTION_INVALID", f"{target_id}: baseline routes")
+        raise RuntimeSetupError("PROJECTION_INVALID", f"{target_id}: research context routes")
     route_ids: list[str] = []
     for route in routes:
         if type(route) is not dict or set(route) != BASELINE_ROUTE_FIELDS:
-            raise RuntimeSetupError("PROJECTION_INVALID", f"{target_id}: baseline route")
+            raise RuntimeSetupError("PROJECTION_INVALID", f"{target_id}: research context route")
         route_id = _text(route.get("id"), label=target_id, maximum=128)
         if SEMANTIC_ID_RE.fullmatch(route_id) is None:
-            raise RuntimeSetupError("PROJECTION_INVALID", f"{target_id}: baseline route id")
+            raise RuntimeSetupError("PROJECTION_INVALID", f"{target_id}: research context route id")
         route_ids.append(route_id)
         for field, maximum in (
             ("scope", 2_000), ("result", 4_000),
@@ -739,16 +770,17 @@ def _validate_baseline(value: object, *, target_id: str) -> None:
             _text(route.get(field), label=target_id, maximum=maximum)
         source = _text(route.get("source"), label=target_id, maximum=2_048)
         if not source.startswith("https://"):
-            raise RuntimeSetupError("PROJECTION_INVALID", f"{target_id}: baseline source")
+            raise RuntimeSetupError("PROJECTION_INVALID", f"{target_id}: research context source")
     if len(route_ids) != len(set(route_ids)):
-        raise RuntimeSetupError("PROJECTION_INVALID", f"{target_id}: duplicate baseline route")
+        raise RuntimeSetupError("PROJECTION_INVALID", f"{target_id}: duplicate research context route")
 
 
 def _validate_budget(value: object, *, target_id: str) -> None:
     if type(value) is not dict or set(value) != BUDGET_FIELDS:
         raise RuntimeSetupError("PROJECTION_INVALID", f"{target_id}: budget")
     if (
-        value.get("limits") != FROZEN_BUDGET_LIMITS
+        value.get("provenance") != "CAMPAIGN_HOST_CONTRACT_NOT_AMF_RECEIPT"
+        or value.get("limits") != FROZEN_BUDGET_LIMITS
         or value.get("maximum_artifact_bytes") != 67_108_864
         or value.get("retain_failures") is not True
         or value.get("stop_conditions") != list(FROZEN_BUDGET_STOP_CONDITIONS)
@@ -764,7 +796,10 @@ def _validate_candidate_contract(
     source_path = _safe_relative(
         value.get("source_path"), label=f"{target_id}: candidate schema"
     )
-    if source_path != f"targets/{target_id}/candidate.schema.json":
+    if re.fullmatch(
+        rf"targets/{re.escape(target_id)}/candidate(?:\.v[1-9][0-9]*)?\.schema\.json",
+        source_path,
+    ) is None:
         raise RuntimeSetupError("PROJECTION_INVALID", f"{target_id}: candidate schema path")
     source_sha = value.get("source_sha256")
     source_bytes = value.get("source_bytes")
@@ -810,7 +845,7 @@ def _load_campaign(spec: RuntimeSetupSpec) -> _CampaignInputs:
         spec.campaign, "campaign.json", label="campaign.json"
     )
     manifest = _strict_json(manifest_raw, label="campaign.json")
-    if manifest.get("schema") != "PMW_FRONTIER_CHOICE_CAMPAIGN_1":
+    if manifest.get("schema") != "PMW_FRONTIER_CHOICE_CAMPAIGN_2":
         raise RuntimeSetupError("CAMPAIGN_CONTRACT_INVALID", "schema")
     campaign_id = manifest.get("experiment_id")
     if (
@@ -825,12 +860,17 @@ def _load_campaign(spec: RuntimeSetupSpec) -> _CampaignInputs:
     readiness = manifest.get("readiness")
     lineage = manifest.get("lineage")
     portfolio = manifest.get("portfolio")
-    if not all(type(item) is dict for item in (runtime, readiness, lineage, portfolio)):
+    authority = manifest.get("authority")
+    if not all(
+        type(item) is dict
+        for item in (runtime, readiness, lineage, portfolio, authority)
+    ):
         raise RuntimeSetupError("CAMPAIGN_CONTRACT_INVALID", "sections")
     assert type(runtime) is dict
     assert type(readiness) is dict
     assert type(lineage) is dict
     assert type(portfolio) is dict
+    assert type(authority) is dict
     network_activity = runtime.get("preparation_network_activity")
     if (
         runtime.get("preparation_model_calls") != 0
@@ -872,6 +912,14 @@ def _load_campaign(spec: RuntimeSetupSpec) -> _CampaignInputs:
         or runtime.get("maximum_workspace_file_bytes") != 67_108_864
         or runtime.get("maximum_workspace_depth") != 256
         or runtime.get("workspace_audit_interval_milliseconds") != 500
+        or runtime.get("web_action_total_timeout_milliseconds")
+        != FROZEN_WEB_ACTION_TOTAL_TIMEOUT_MS
+        or runtime.get("submit_artifact_host_timeout_milliseconds")
+        != FROZEN_SUBMIT_ARTIFACT_HOST_TIMEOUT_MS
+        or runtime.get("remote_action_deadlines_milliseconds")
+        != dict(FROZEN_REMOTE_ACTION_DEADLINES_MS)
+        or runtime.get("broker_quiescence_timeout_milliseconds")
+        != FROZEN_BROKER_QUIESCENCE_TIMEOUT_MS
     ):
         raise RuntimeSetupError("CAMPAIGN_CONTRACT_INVALID", "runtime")
     if (
@@ -910,12 +958,30 @@ def _load_campaign(spec: RuntimeSetupSpec) -> _CampaignInputs:
     ):
         raise RuntimeSetupError("FRESH_WORLD_BOUNDARY_INVALID")
     if (
-        portfolio.get("selection_source_stage") != "active"
-        or type(portfolio.get("minimum_active_targets")) is not int
-        or portfolio["minimum_active_targets"] <= 0
+        portfolio.get("selection_source_stage") != "experimental_eligible"
+        or portfolio.get("required_target_count") != 14
+        or portfolio.get("role_counts")
+        != {"audited_active": 3, "experimental_active": 11}
+        or portfolio.get("required_agent_visible_fields")
+        != [
+            "portfolio_role", "strict_stage", "hard_gates",
+            "formalization_level", "claim_scope", "verification_mode",
+        ]
         or type(portfolio.get("agent_visible_excluded_fields")) is not list
     ):
         raise RuntimeSetupError("CAMPAIGN_CONTRACT_INVALID", "portfolio")
+    if (
+        authority.get("all_target_candidate_paths_are_exact_executable") is not True
+        or authority.get("lean_root_admission_implemented") is not False
+        or authority.get("proof_assistant_level_semantics")
+        != "PINNED_UPSTREAM_STATEMENT_METADATA_NOT_A_CURRENT_CLOSURE_PATH"
+        or authority.get("machine_pass_claim")
+        != "EXACT_FROZEN_PREDICATE_ACCEPTED"
+        or authority.get("machine_pass_is_lean_root_closure") is not False
+        or authority.get("machine_pass_is_strict_research_conclusion") is not False
+        or authority.get("result_aggregation_policy") != "NO_UNTYPED_SOLVE_COUNT"
+    ):
+        raise RuntimeSetupError("CAMPAIGN_CONTRACT_INVALID", "authority")
     _safe_relative(portfolio.get("projection_path"), label="projection_path")
 
     raw_sources = manifest.get("source_pins")
@@ -962,14 +1028,46 @@ def _validate_projection_target(
     target = dict(value)
     target_id = target.get("target_id")
     card_sha = target.get("target_card_sha256")
+    portfolio_role = target.get("portfolio_role")
+    strict_stage = target.get("strict_stage")
+    hard_gates = target.get("hard_gates")
+    formalization_level = target.get("formalization_level")
+    claim_scope = target.get("claim_scope")
+    verification_mode = target.get("verification_mode")
+    problem_card_sha = target.get("problem_card_sha256")
     if (
         type(target_id) is not str
         or TARGET_RE.fullmatch(target_id) is None
         or type(card_sha) is not str
         or SHA256_RE.fullmatch(card_sha) is None
+        or type(problem_card_sha) is not str
+        or SHA256_RE.fullmatch(problem_card_sha) is None
         or target.get("target_card_ref") != f"target-card/sha256/{card_sha}"
     ):
         raise RuntimeSetupError("PROJECTION_INVALID", "target identity")
+    if (
+        portfolio_role not in {"audited_active", "experimental_active"}
+        or strict_stage not in {"active", "curated"}
+        or (portfolio_role == "audited_active") != (strict_stage == "active")
+        or formalization_level not in {"proof_assistant", "executable_spec"}
+        or claim_scope not in {
+            "FULL_PROBLEM", "RECORD_IMPROVEMENT", "BOUNDED_COUNTEREXAMPLE",
+            "FINITE_INSTANCE", "PARAMETER_RANGE", "SUBCLASS_RESULT",
+            "FORMALIZATION_MILESTONE",
+        }
+        or type(verification_mode) is not str
+        or SEMANTIC_ID_RE.fullmatch(verification_mode) is None
+        or type(hard_gates) is not dict
+        or set(hard_gates) != {
+            "exact_target", "open_status", "reproducibility",
+            "valuable_partial_progress", "verification_path",
+        }
+        or any(
+            value not in {"pass", "fail", "conditional", "unknown"}
+            for value in hard_gates.values()
+        )
+    ):
+        raise RuntimeSetupError("PROJECTION_INVALID", f"{target_id}: portfolio semantics")
     _text(target.get("canonical_statement"), label=target_id, maximum=20_000)
     _text(target.get("source_revision"), label=target_id, maximum=2_000)
     _text(target.get("success_condition"), label=target_id, maximum=8_000)
@@ -991,7 +1089,11 @@ def _validate_projection_target(
         maximum_items=16,
         maximum_bytes=4_000,
     )
-    _validate_baseline(target.get("baseline"), target_id=target_id)
+    _validate_research_context(
+        target.get("research_context"),
+        target_id=target_id,
+        portfolio_role=str(portfolio_role),
+    )
     _validate_budget(target.get("budget_contract"), target_id=target_id)
     _validate_candidate_contract(
         target.get("candidate_contract"), target_id=target_id, frontier=frontier
@@ -1009,6 +1111,8 @@ def _validate_projection_target(
         or set(source_card) != SOURCE_TARGET_CARD_FIELDS
         or source_card.get("schema") != "AMF_TARGET_CARD_1"
         or source_card.get("problem_id") != target_id
+        or source_card.get("problem_card_sha256") != problem_card_sha
+        or source_card.get("claim_scope") != claim_scope
         or source_card.get("canonical_statement") != target["canonical_statement"]
         or source_card.get("source_revision") != target["source_revision"]
         or source_card.get("success_criterion") != target["success_condition"]
@@ -1034,6 +1138,7 @@ def _validate_projection_target(
         or type(manifest_sha) is not str
         or SHA256_RE.fullmatch(manifest_sha) is None
         or source_card.get("verifier_id") != verifier_id
+        or verification_mode is None
     ):
         raise RuntimeSetupError("VERIFICATION_CONTRACT_INVALID", target_id)
     manifest_path = _safe_relative(
@@ -1044,14 +1149,63 @@ def _validate_projection_target(
     )
     if _sha256(manifest_raw) != manifest_sha:
         raise RuntimeSetupError("VERIFIER_MANIFEST_HASH_MISMATCH", target_id)
+    manifest = _strict_json(manifest_raw, label=f"{target_id}: verifier manifest")
+    verifier_timeout_seconds = manifest.get("timeout_seconds")
+    source_artifacts = contract.get("source_artifacts")
+    if (
+        contract.get("registry_path") != "data/verifiers.json"
+        or type(contract.get("registry_sha256")) is not str
+        or SHA256_RE.fullmatch(str(contract["registry_sha256"])) is None
+        or type(source_artifacts) is not list
+        or not source_artifacts
+        or source_artifacts != manifest.get("source_artifacts")
+        or manifest.get("binds_verification_mode") != verification_mode
+        or type(verifier_timeout_seconds) is not int
+        or not 1 <= verifier_timeout_seconds <= 86_400
+    ):
+        raise RuntimeSetupError("VERIFICATION_CONTRACT_INVALID", f"{target_id}: mode")
+    seen_artifacts: set[str] = set()
+    for index, artifact in enumerate(source_artifacts):
+        if type(artifact) is not dict or set(artifact) != {"path", "bytes", "sha256"}:
+            raise RuntimeSetupError(
+                "VERIFICATION_CONTRACT_INVALID", f"{target_id}: artifact {index}"
+            )
+        artifact_path = _safe_relative(
+            artifact.get("path"), label=f"{target_id}: verifier artifact"
+        )
+        if artifact_path in seen_artifacts:
+            raise RuntimeSetupError(
+                "VERIFICATION_CONTRACT_INVALID", f"{target_id}: duplicate artifact"
+            )
+        seen_artifacts.add(artifact_path)
+        artifact_raw = _committed_file(
+            frontier, artifact_path, label=f"{target_id}: verifier artifact"
+        )
+        if (
+            type(artifact.get("bytes")) is not int
+            or artifact["bytes"] != len(artifact_raw)
+            or artifact.get("sha256") != _sha256(artifact_raw)
+        ):
+            raise RuntimeSetupError(
+                "VERIFICATION_CONTRACT_INVALID", f"{target_id}: artifact binding"
+            )
     binding = TargetVerifierBinding(
         target_id=target_id,
         target_card_sha256=card_sha,
         verifier_id=verifier_id,
         manifest_path=manifest_path,
         manifest_sha256=manifest_sha,
+        timeout_seconds=verifier_timeout_seconds,
+        portfolio_role=str(portfolio_role),
+        strict_stage=str(strict_stage),
+        claim_scope=str(claim_scope),
+        formalization_level=str(formalization_level),
+        verification_mode=str(verification_mode),
+        hard_gates_sha256=_sha256(_canonical(hard_gates)),
     )
-    target["stage"] = "active"
+    # This is campaign eligibility, not the upstream strict research stage.
+    # The latter remains separately visible as ``strict_stage``.
+    target["stage"] = "experimental_eligible"
     return target, binding
 
 
@@ -1065,10 +1219,10 @@ def _load_projection(campaign: _CampaignInputs, spec: RuntimeSetupSpec) -> _Proj
     if set(projection) != PROJECTION_FIELDS:
         raise RuntimeSetupError("PROJECTION_INVALID", "top-level fields")
     if (
-        projection.get("schema") != "PMW_NEUTRAL_ACTIVE_TARGET_PROJECTION_1"
+        projection.get("schema") != "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_2"
         or projection.get("campaign_id") != manifest["experiment_id"]
-        or projection.get("selection_stage") != "active"
-        or projection.get("projection_policy") != "ACTIVE_ONLY_AGENT_NEUTRAL_V1"
+        or projection.get("selection_stage") != "experimental_eligible"
+        or projection.get("projection_policy") != "EXPERIMENTAL_ELIGIBLE_AGENT_NEUTRAL_V2"
         or projection.get("ordering") != "TARGET_ID_ASCENDING"
         or projection.get("excluded_fields")
         != portfolio["agent_visible_excluded_fields"]
@@ -1078,48 +1232,73 @@ def _load_projection(campaign: _CampaignInputs, spec: RuntimeSetupSpec) -> _Proj
     frontier_record = campaign.source_records["agent_math_frontier"]
     if (
         type(source) is not dict
-        or set(source) != {"repository", "git_commit", "path", "sha256"}
+        or set(source) != {
+            "repository", "git_commit", "path", "sha256",
+            "problem_catalog_path", "problem_catalog_sha256",
+            "verifier_registry_path", "verifier_registry_sha256",
+            "audited_active_portfolio_path",
+            "audited_active_portfolio_sha256",
+        }
         or source.get("repository") != "agent-math-frontier"
         or source.get("git_commit") != frontier_record.get("git_commit")
-        or source.get("path") != frontier_record.get("active_portfolio_path")
-        or source.get("sha256") != frontier_record.get("active_portfolio_sha256")
+        or source.get("path") != frontier_record.get("experimental_portfolio_path")
+        or source.get("sha256") != frontier_record.get("experimental_portfolio_sha256")
+        or source.get("problem_catalog_path") != frontier_record.get("problems_path")
+        or source.get("problem_catalog_sha256")
+        != frontier_record.get("problem_catalog_canonical_sha256")
+        or source.get("verifier_registry_path") != frontier_record.get("verifiers_path")
+        or source.get("verifier_registry_sha256")
+        != frontier_record.get("verifier_registry_canonical_sha256")
+        or source.get("audited_active_portfolio_path")
+        != frontier_record.get("audited_active_portfolio_path")
+        or source.get("audited_active_portfolio_sha256")
+        != frontier_record.get("audited_active_portfolio_sha256")
     ):
         raise RuntimeSetupError("PROJECTION_SOURCE_MISMATCH")
     if type(source.get("path")) is not str or type(source.get("sha256")) is not str:
         raise RuntimeSetupError("PROJECTION_SOURCE_MISMATCH")
     active_portfolio_path = _safe_relative(
-        source["path"], label="active_portfolio_path"
+        source["path"], label="experimental_portfolio_path"
     )
     frontier = campaign.source_pins["agent_math_frontier"]
     active_raw = _committed_file(
-        frontier, active_portfolio_path, label="active portfolio source"
+        frontier, active_portfolio_path, label="experimental portfolio source"
     )
     if _sha256(active_raw) != source["sha256"]:
-        raise RuntimeSetupError("PROJECTION_SOURCE_MISMATCH", "active portfolio hash")
-    active = _strict_json(active_raw, label="active portfolio source")
+        raise RuntimeSetupError("PROJECTION_SOURCE_MISMATCH", "experimental portfolio hash")
+    active = _strict_json(active_raw, label="experimental portfolio source")
     active_fields = {
         "schema", "source_schema_version", "problem_card_schema", "as_of",
         "problem_catalog_sha256", "verifier_registry_sha256", "targets",
-        "portfolio_ref",
+        "portfolio_ref", "summary",
     }
     if (
         set(active) != active_fields
-        or active.get("schema") != "AMF_ACTIVE_PORTFOLIO_1"
+        or active.get("schema") != "AMF_EXPERIMENTAL_PORTFOLIO_1"
         or active.get("source_schema_version") != 1
         or active.get("problem_card_schema") != "AMF_PROBLEM_CARD_1"
+        or active.get("summary") != {
+            "audited_active": portfolio["role_counts"]["audited_active"],
+            "experimental_active": portfolio["role_counts"]["experimental_active"],
+            "total": portfolio["required_target_count"],
+            "verifier_regression_only": 0,
+        }
     ):
         raise RuntimeSetupError("PROJECTION_SOURCE_INVALID")
     portfolio_core = {key: value for key, value in active.items() if key != "portfolio_ref"}
-    expected_portfolio_ref = "active-portfolio/sha256/" + _sha256(_canonical({
-        "domain": "AMF_ACTIVE_PORTFOLIO_1", "value": portfolio_core,
+    expected_portfolio_ref = "experimental-portfolio/sha256/" + _sha256(_canonical({
+        "domain": "AMF_EXPERIMENTAL_PORTFOLIO_1", "value": portfolio_core,
     }))
-    if active.get("portfolio_ref") != expected_portfolio_ref:
+    if (
+        active.get("portfolio_ref") != expected_portfolio_ref
+        or active.get("portfolio_ref") != frontier_record.get("experimental_portfolio_ref")
+    ):
         raise RuntimeSetupError("PROJECTION_SOURCE_INVALID", "portfolio identity")
     rows = active.get("targets")
     active_entry_fields = {
-        "problem_id", "problem_card_sha256", "target_bundle",
-        "target_card_sha256", "verification_mode", "verifier_id",
-        "claim_scope",
+        "problem_id", "problem_card_sha256", "target_card",
+        "verification_mode", "verifier_id", "claim_scope", "role",
+        "strict_stage", "hard_gates", "formalization_level",
     }
     if (
         type(rows) is not list
@@ -1140,9 +1319,13 @@ def _load_projection(campaign: _CampaignInputs, spec: RuntimeSetupSpec) -> _Proj
     if type(targets) is not list or any(type(item) is not dict for item in targets):
         raise RuntimeSetupError("PROJECTION_INVALID", "targets")
     if (
-        type(projection.get("active_target_count")) is not int
-        or projection["active_target_count"] != len(targets)
-        or len(targets) < portfolio["minimum_active_targets"]
+        type(projection.get("eligible_target_count")) is not int
+        or projection["eligible_target_count"] != len(targets)
+        or len(targets) != portfolio["required_target_count"]
+        or projection.get("audited_active_count")
+        != portfolio["role_counts"]["audited_active"]
+        or projection.get("experimental_active_count")
+        != portfolio["role_counts"]["experimental_active"]
     ):
         raise RuntimeSetupError("NO_ACTIVE_TARGETS")
     if _contains_forbidden_projection_field(targets):
@@ -1155,18 +1338,30 @@ def _load_projection(campaign: _CampaignInputs, spec: RuntimeSetupSpec) -> _Proj
         source_entry = active_by_id.get(str(card["target_id"]))
         if (
             source_entry is None
-            or source_entry.get("target_card_sha256")
-            != card["target_card_sha256"]
+            or type(source_entry.get("target_card")) is not dict
+            or source_entry["target_card"].get("sha256") != card["target_card_sha256"]
             or source_entry.get("verifier_id") != binding.verifier_id
+            or source_entry.get("role") != card["portfolio_role"]
+            or source_entry.get("strict_stage") != card["strict_stage"]
+            or source_entry.get("hard_gates") != card["hard_gates"]
+            or source_entry.get("formalization_level") != card["formalization_level"]
+            or source_entry.get("claim_scope") != card["claim_scope"]
+            or source_entry.get("verification_mode") != card["verification_mode"]
+            or source_entry.get("problem_card_sha256")
+            != card["problem_card_sha256"]
+            or card["verification_contract"].get("registry_path")
+            != source["verifier_registry_path"]
+            or card["verification_contract"].get("registry_sha256")
+            != source["verifier_registry_sha256"]
         ):
-            raise RuntimeSetupError("PROJECTION_ACTIVE_SET_DRIFT")
+            raise RuntimeSetupError("PROJECTION_ELIGIBLE_SET_DRIFT")
         cards.append(MappingProxyType(card))
         bindings.append(binding)
     observed_ids = [str(card["target_id"]) for card in cards]
     if observed_ids != sorted(observed_ids) or observed_ids != active_ids:
-        raise RuntimeSetupError("PROJECTION_ACTIVE_SET_DRIFT")
+        raise RuntimeSetupError("PROJECTION_ELIGIBLE_SET_DRIFT")
     if len(observed_ids) != len(set(observed_ids)):
-        raise RuntimeSetupError("PROJECTION_ACTIVE_SET_DRIFT")
+        raise RuntimeSetupError("PROJECTION_ELIGIBLE_SET_DRIFT")
     return _ProjectionInputs(
         sha256=_sha256(raw),
         cards=tuple(cards),
@@ -1560,6 +1755,7 @@ def _validate_limits(limits: RuntimeLimits) -> None:
         limits.web_download_maximum_bytes,
         limits.web_text_maximum_bytes,
         limits.web_timeout_seconds,
+        limits.web_total_timeout_seconds,
         limits.bash_timeout_default_ms,
         limits.bash_timeout_max_ms,
         limits.bash_output_cap,
@@ -1579,6 +1775,8 @@ def _validate_limits(limits: RuntimeLimits) -> None:
         or
         type(limits.web_maximum_redirects) is not int
         or not 0 <= limits.web_maximum_redirects <= 10
+        or limits.web_total_timeout_seconds
+        != limits.web_timeout_seconds * (limits.web_maximum_redirects + 1)
         or type(limits.search_timeout_seconds) is not int
         or not 1 <= limits.search_timeout_seconds <= 120
         or limits.bash_timeout_default_ms > limits.bash_timeout_max_ms
@@ -1726,6 +1924,13 @@ def _session_environment(
         "PMW_TOOL_SOCKET": str(endpoint.socket_path),
         "PMW_TOOL_CHANNEL_REF": endpoint.channel_ref,
         "PMW_TOOL_ALLOWLIST": ",".join(EXPECTED_TOOL_NAMES),
+        "PMW_REMOTE_ACTION_DEADLINES_JSON": json.dumps(
+            runtime_manifest["remote_action_deadlines_milliseconds"],
+            ensure_ascii=False,
+            allow_nan=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ),
         "PMW_WORKSPACE_ROOT": str(workspace),
         "PMW_SANDBOX_PROFILE": str(profile),
         "PMW_BASH_HOME": str(workspace / ".home"),
@@ -1804,6 +2009,38 @@ def assemble_zero_model_runtime(spec: RuntimeSetupSpec) -> RuntimeAssembly:
     _validate_spec(spec)
     campaign = _load_campaign(spec)
     projection = _load_projection(campaign, spec)
+    runtime_manifest = campaign.manifest["runtime"]
+    assert type(runtime_manifest) is dict
+    action_deadlines = runtime_manifest["remote_action_deadlines_milliseconds"]
+    assert type(action_deadlines) is dict
+    maximum_verifier_timeout_ms = max(
+        binding.timeout_seconds for binding in projection.bindings
+    ) * 1_000
+    if (
+        action_deadlines["submit_artifact"]
+        != runtime_manifest["submit_artifact_host_timeout_milliseconds"]
+        + FROZEN_SUBMIT_ARTIFACT_DEADLINE_MARGIN_MS
+        or runtime_manifest["submit_artifact_host_timeout_milliseconds"]
+        != maximum_verifier_timeout_ms
+        + FROZEN_SUBMIT_ARTIFACT_HOST_TIMEOUT_MARGIN_MS
+        or action_deadlines["web_fetch"]
+        != runtime_manifest["web_action_total_timeout_milliseconds"]
+        + FROZEN_REMOTE_ACTION_DEADLINE_MARGIN_MS
+        or action_deadlines["web_download"] != action_deadlines["web_fetch"]
+        or action_deadlines["web_search"]
+        != spec.limits.search_timeout_seconds * 1_000
+        + FROZEN_REMOTE_ACTION_DEADLINE_MARGIN_MS
+        or action_deadlines["long_job_status"]
+        != FROZEN_LONG_JOB_STATUS_HOST_TIMEOUT_MS
+        + FROZEN_REMOTE_ACTION_DEADLINE_MARGIN_MS
+        or runtime_manifest["broker_quiescence_timeout_milliseconds"]
+        != max(action_deadlines.values())
+        + FROZEN_REMOTE_ACTION_DEADLINE_MARGIN_MS
+    ):
+        raise RuntimeSetupError(
+            "REMOTE_ACTION_DEADLINE_INVALID",
+            "action deadlines must dominate their frozen host bounds by the frozen margin",
+        )
     all_cards = {str(card["target_id"]): card for card in projection.cards}
     eligible_target_ids = (
         tuple(sorted(all_cards))
@@ -1947,6 +2184,7 @@ def assemble_zero_model_runtime(spec: RuntimeSetupSpec) -> RuntimeAssembly:
             source_commit=search_pin.commit,
             provider=spec.search_provider,
             timeout_seconds=spec.limits.search_timeout_seconds,
+            total_timeout_seconds=spec.limits.search_timeout_seconds,
             http_proxy=str(runtime_manifest["http_proxy"]),
             https_proxy=str(runtime_manifest["https_proxy"]),
             no_proxy=str(runtime_manifest["no_proxy"]),
@@ -1961,6 +2199,7 @@ def assemble_zero_model_runtime(spec: RuntimeSetupSpec) -> RuntimeAssembly:
             text_maximum_bytes=spec.limits.web_text_maximum_bytes,
             timeout_seconds=spec.limits.web_timeout_seconds,
             maximum_redirects=spec.limits.web_maximum_redirects,
+            total_timeout_seconds=spec.limits.web_total_timeout_seconds,
             https_proxy=str(runtime_manifest["https_proxy"]),
             tls_ca_bundle=Path(str(runtime_manifest["tls_ca_bundle_path"])),
             tls_ca_bundle_sha256=str(runtime_manifest["tls_ca_bundle_sha256"]),
@@ -2030,6 +2269,10 @@ def assemble_zero_model_runtime(spec: RuntimeSetupSpec) -> RuntimeAssembly:
             observation_log=spec.run_root / "tool-observations.jsonl",
             life_handlers=life_handlers,
             maximum_calls_per_life=spec.limits.maximum_broker_calls_per_life,
+            quiescence_timeout_seconds=(
+                int(runtime_manifest["broker_quiescence_timeout_milliseconds"])
+                / 1_000
+            ),
         )
         endpoints = broker.start()
         broker_started = True

@@ -19,7 +19,11 @@ SPEC.loader.exec_module(readiness)
 
 class ReadinessTests(unittest.TestCase):
     def test_every_tracked_contract_json_parses(self) -> None:
-        paths = [ROOT / "campaign.json", ROOT / "portfolio" / "active-targets.json"]
+        manifest = readiness.load_json(ROOT / "campaign.json")
+        paths = [
+            ROOT / "campaign.json",
+            ROOT / manifest["portfolio"]["projection_path"],
+        ]
         paths.extend(sorted((ROOT / "schemas").glob("*.json")))
         for path in paths:
             with self.subTest(path=path.name):
@@ -32,8 +36,19 @@ class ReadinessTests(unittest.TestCase):
         self.assertTrue(report["zero_model_calls"])
         self.assertTrue(report["zero_network_calls"])
         self.assertEqual(report["treatment"], "C0")
-        self.assertEqual(report["active_target_count"], 3)
-        self.assertEqual(report["valid_verifier_receipt_count"], 3)
+        self.assertEqual(report["eligible_target_count"], 14)
+        self.assertEqual(
+            report["portfolio_role_counts"],
+            {"audited_active": 3, "experimental_active": 11},
+        )
+        self.assertEqual(
+            report["manifest_integrity_and_offline_execution_receipt_count"], 14
+        )
+        self.assertEqual(report["independent_red_team_pass_count"], 3)
+        self.assertEqual(
+            report["experimental_passing_candidate_claim_ceiling"],
+            "EXACT_FROZEN_PREDICATE_ACCEPTED_NOT_STRICT_RESEARCH_CONCLUSION",
+        )
         self.assertFalse(report["context_capability_receipt_present"])
         self.assertFalse(report["context_safety_manifest_present"])
         self.assertFalse(report["launch_authorization_ready"])
@@ -74,23 +89,72 @@ class ReadinessTests(unittest.TestCase):
         self.assertEqual(blockers[0]["code"], "CONTEXT_CAPABILITY_RECEIPT_INVALID")
 
     def test_projection_is_complete_neutral_and_candidate_executable(self) -> None:
-        projection = readiness.load_json(ROOT / "portfolio" / "active-targets.json")
-        self.assertEqual(projection["selection_stage"], "active")
-        self.assertEqual(projection["active_target_count"], 3)
+        manifest = readiness.load_json(ROOT / "campaign.json")
+        projection = readiness.load_json(ROOT / manifest["portfolio"]["projection_path"])
+        self.assertEqual(projection["selection_stage"], "experimental_eligible")
+        self.assertEqual(projection["eligible_target_count"], 14)
+        self.assertEqual(len(projection["targets"]), 14)
         self.assertEqual(
-            [row["target_id"] for row in projection["targets"]],
-            ["degree-diameter-3-9-record", "erdos-64", "frontier-stretched-lr"],
+            {
+                role: sum(row["portfolio_role"] == role for row in projection["targets"])
+                for role in ("audited_active", "experimental_active")
+            },
+            {"audited_active": 3, "experimental_active": 11},
         )
+        aim = next(
+            row for row in projection["targets"]
+            if row["target_id"] == "aim-60-first-prime"
+        )
+        self.assertEqual(aim["portfolio_role"], "experimental_active")
+        self.assertEqual(aim["hard_gates"]["open_status"], "fail")
         for row in projection["targets"]:
             contract = row["candidate_contract"]
             self.assertEqual(contract["media_type"], "application/schema+json")
             self.assertEqual(contract["schema"]["$schema"], "https://json-schema.org/draft/2020-12/schema")
         self.assertFalse(readiness._contains_forbidden_field(projection["targets"]))
 
+    def test_experimental_receipt_cannot_forge_red_team_pass(self) -> None:
+        manifest = readiness.load_json(ROOT / "campaign.json")
+        projection = readiness.load_json(ROOT / manifest["portfolio"]["projection_path"])
+        original = readiness.load_json
+
+        def forged(path: Path) -> dict[str, object]:
+            value = original(path)
+            if path.name == "aim-60-first-prime.json":
+                value["independent_red_team"] = {
+                    "status": "PASS",
+                    "independent_reviewer": "invented-reviewer",
+                    "test_vector_sha256": "a" * 64,
+                    "source_receipt_path": "invented.json",
+                    "source_receipt_sha256": "b" * 64,
+                }
+            return value
+
+        blockers: list[dict[str, str]] = []
+        with mock.patch.object(readiness, "load_json", side_effect=forged):
+            valid, red_team = readiness._verifier_receipts(
+                manifest, projection["targets"], blockers
+            )
+        self.assertLess(valid, 14)
+        self.assertEqual(red_team, 3)
+        self.assertIn(
+            "VERIFIER_ASSURANCE_INFLATED",
+            {item["code"] for item in blockers},
+        )
+
     def test_no_authorization_is_claimed_before_owner_consent(self) -> None:
         manifest = readiness.load_json(ROOT / "campaign.json")
         self.assertFalse(manifest["readiness"]["authorization_created"])
         self.assertFalse(manifest["readiness"]["launch_permitted"])
+        authority = manifest["authority"]
+        self.assertTrue(
+            authority["all_target_candidate_paths_are_exact_executable"]
+        )
+        self.assertFalse(authority["lean_root_admission_implemented"])
+        self.assertEqual(
+            authority["proof_assistant_level_semantics"],
+            "PINNED_UPSTREAM_STATEMENT_METADATA_NOT_A_CURRENT_CLOSURE_PATH",
+        )
         for path in readiness.FORBIDDEN_RUNTIME_PATHS:
             self.assertFalse(path.exists(), path)
 
@@ -105,6 +169,28 @@ class ReadinessTests(unittest.TestCase):
         self.assertFalse(ready)
         self.assertIsNone(identity)
         self.assertEqual(blockers[0]["code"], "COMPUTE_KIT_INVALID")
+
+    def test_untracked_source_file_is_a_readiness_blocker(self) -> None:
+        manifest = readiness.load_json(ROOT / "campaign.json")
+        original_git = readiness.git
+
+        def with_untracked(repo: Path, *arguments: str, text: bool = True):
+            if arguments == (
+                "status", "--porcelain=v1", "--untracked-files=all"
+            ) and repo == Path(
+                manifest["source_pins"]["agent_math_frontier"]["path"]
+            ):
+                return "?? injected-untracked-file"
+            return original_git(repo, *arguments, text=text)
+
+        blockers: list[dict[str, str]] = []
+        with mock.patch.object(readiness, "git", side_effect=with_untracked):
+            _portfolio, verified = readiness._source_audit(manifest, blockers)
+        self.assertFalse(verified)
+        self.assertIn(
+            "SOURCE_WORKTREE_DIRTY",
+            {item["code"] for item in blockers},
+        )
 
     def test_agent_args_and_canonical_envelope_are_separate(self) -> None:
         manifest = readiness.load_json(ROOT / "campaign.json")

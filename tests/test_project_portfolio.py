@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import copy
 import hashlib
 import importlib.util
 import json
@@ -12,6 +11,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+AMF_ROOT = ROOT.parent / "agent-math-frontier"
 SPEC = importlib.util.spec_from_file_location(
     "project_portfolio", ROOT / "scripts" / "project_portfolio.py"
 )
@@ -42,25 +42,24 @@ def git(root: Path, *arguments: str) -> str:
 
 
 def json_bytes(value: object) -> bytes:
-    return (
-        json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
-    ).encode("utf-8")
+    return (json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode()
 
 
-class SourceFixture:
+class ExperimentalSourceFixture:
     problem_id = "fixture-target"
     verifier_id = "amf.fixture.exact.v1"
     verification_mode = "fixture_exact"
-    problem_hash = "a" * 64
 
     def __init__(
         self,
         root: Path,
         *,
-        budget_limits: dict[str, int] | None = None,
-        include_agent_brief: bool = True,
-        wrong_bundle_binding: bool = False,
-        wrong_manifest_hash: bool = False,
+        candidate_v2: bool = False,
+        wrong_target_binding: bool = False,
+        wrong_registry_hash: bool = False,
+        wrong_source_artifact: bool = False,
+        mismatched_role_stage: bool = False,
+        wrong_problem_hash: bool = False,
     ) -> None:
         self.root = root
         root.mkdir()
@@ -68,187 +67,153 @@ class SourceFixture:
 
         check_path = f"verifiers/{self.verifier_id}/check.py"
         self.write_raw(check_path, b"#!/usr/bin/env python3\nprint('fixture')\n")
+        artifact_binding = self.binding(check_path)
+        if wrong_source_artifact:
+            artifact_binding["sha256"] = "0" * 64
         manifest_path = f"verifiers/{self.verifier_id}/manifest.json"
         manifest = {
             "schema": "AMF_VERIFIER_MANIFEST_1",
             "verifier_id": self.verifier_id,
             "binds_verification_mode": self.verification_mode,
             "version": "v1",
-            "command": [check_path],
+            "command": [check_path, "{candidate_path}"],
             "working_directory": ".",
             "timeout_seconds": 60,
             "maximum_output_bytes": 4096,
             "network": False,
-            "source_artifacts": [self.binding(check_path)],
+            "source_artifacts": [artifact_binding],
         }
         self.write_json(manifest_path, manifest)
+        registry = {
+            "schema": "AMF_VERIFIER_REGISTRY_1",
+            "verifiers": [{
+                "verifier_id": self.verifier_id,
+                "protocol": "AMF_VERIFIER_PROTOCOL_1",
+                "manifest": self.binding(manifest_path),
+            }],
+        }
+        self.write_json("data/verifiers.json", registry)
 
         target_dir = f"targets/{self.problem_id}"
-        candidate_path = f"{target_dir}/candidate.schema.json"
+        candidate_name = "candidate.v2.schema.json" if candidate_v2 else "candidate.schema.json"
+        candidate_path = f"{target_dir}/{candidate_name}"
         self.write_json(candidate_path, {
             "$schema": "https://json-schema.org/draft/2020-12/schema",
             "type": "object",
             "additionalProperties": False,
         })
-        brief_path = f"{target_dir}/evidence/baseline/agent-brief.json"
-        brief = {
-            "schema": "AMF_AGENT_BASELINE_BRIEF_1",
-            "problem_id": self.problem_id,
-            "as_of": "2026-08-14",
-            "status_statement": "The exact research target remains open at the frozen status date.",
-            "baseline_facts": ["A checked baseline fact supplied without route ranking."],
-            "known_route_baselines": [{
-                "id": "known-route-v1",
-                "scope": "A precisely stated prior parameter range.",
-                "result": "The prior range is already resolved.",
-                "source": "https://example.invalid/primary-source",
-                "research_consequence": "Work wholly inside this range is not novel progress.",
-            }],
-            "verification_caveats": ["A verifier resource ceiling is inconclusive."],
-            "provenance_caveats": ["Novelty must be refreshed before a public claim."],
+        gates = {
+            "open_status": "conditional",
+            "exact_target": "pass",
+            "verification_path": "pass",
+            "valuable_partial_progress": "pass",
+            "reproducibility": "pass",
         }
-        if include_agent_brief:
-            self.write_json(brief_path, brief)
-        else:
-            other_path = f"{target_dir}/evidence/baseline/other.json"
-            self.write_json(other_path, {"fixture": True})
-
+        problem = {
+            "id": self.problem_id,
+            "stage": "curated",
+            "formalization": {
+                "level": "executable_spec",
+                "revision": "fixture-primary-v1",
+            },
+            "verification": {"mode": self.verification_mode},
+            "hard_gates": gates,
+            "fit": {"verifiability": 3},
+            "recommendation": "fixture-only",
+            "selection_note_zh": "不得进入中性投影",
+        }
+        problem_hash = project_portfolio.canonical_sha256(problem)
+        card_problem_hash = "f" * 64 if wrong_problem_hash else problem_hash
         target_card_path = f"{target_dir}/target-card.json"
         target_card = {
             "schema": "AMF_TARGET_CARD_1",
             "problem_id": self.problem_id,
-            "problem_card_sha256": self.problem_hash,
+            "problem_card_sha256": card_problem_hash,
             "canonical_statement": "Produce an exact finite witness satisfying the frozen fixture predicate.",
             "source_revision": "fixture-primary-v1",
             "claim_scope": "FINITE_INSTANCE",
-            "success_criterion": "The pinned exact verifier accepts the complete witness.",
+            "success_criterion": "The registered exact verifier accepts the complete witness.",
             "partial_progress_criterion": "A reproducible strict improvement is retained but is not closure.",
-            "stop_conditions": ["Stop if the frozen statement or open status changes."],
+            "stop_conditions": ["Stop if the frozen statement changes."],
             "candidate_schema": self.binding(candidate_path),
             "verifier_id": self.verifier_id,
         }
         self.write_json(target_card_path, target_card)
-        target_sha = self.binding(target_card_path)["sha256"]
+        target_binding = self.binding(target_card_path)
+        if wrong_target_binding:
+            target_binding["sha256"] = "0" * 64
 
-        baseline_receipt_path = f"{target_dir}/evidence/receipts/baseline.json"
-        artifact_path = brief_path if include_agent_brief else f"{target_dir}/evidence/baseline/other.json"
-        self.write_json(baseline_receipt_path, {
-            "schema": "AMF_BASELINE_RECEIPT_1",
-            "problem_id": self.problem_id,
-            "target_card_sha256": target_sha,
-            "baseline_id": "fixture-baseline-2026-08-14",
-            "description": "Frozen neutral baseline for the agent.",
-            "source_revision": "fixture-primary-v1",
-            "checked_at": "2026-08-14",
-            "artifacts": [self.binding(artifact_path)],
-        })
-
-        review_bindings = []
-        for suffix, axis, reviewer in (
-            ("statement", "STATEMENT_FIDELITY", "reviewer-statement"),
-            ("status", "OPEN_STATUS_AND_NOVELTY", "reviewer-status"),
-        ):
-            report = f"{target_dir}/evidence/reviews/{suffix}.md"
-            authority = f"{target_dir}/evidence/reviews/process/{suffix}-authority.json"
-            session = f"{target_dir}/evidence/reviews/process/{suffix}-session.json"
-            self.write_raw(report, f"{suffix} review PASS\n".encode())
-            self.write_json(authority, {"fixture": suffix, "authority": True})
-            self.write_json(session, {"fixture": suffix, "complete": True})
-            receipt_path = f"{target_dir}/evidence/receipts/review-{suffix}.json"
-            self.write_json(receipt_path, {
-                "schema": "AMF_REVIEW_RECEIPT_1",
-                "problem_id": self.problem_id,
-                "target_card_sha256": target_sha,
-                "review_id": f"fixture-{suffix}-2026-08-14",
-                "reviewer_id": reviewer,
-                "axis": axis,
-                "verdict": "PASS",
-                "independent_from_solver": True,
-                "source_revision": "fixture-primary-v1",
-                "report": self.binding(report),
-                "reviewer_authority": self.binding(authority),
-                "review_session_evidence": self.binding(session),
-                "attestation_scope": "IDENTITY_AND_PROCESS_BINDING_ONLY_NOT_MATHEMATICAL_TRUTH_OR_CRYPTOGRAPHIC_SIGNATURE",
-                "checked_at": "2026-08-14",
-            })
-            review_bindings.append(self.binding(receipt_path))
-
-        corpus = f"{target_dir}/evidence/red-team/corpus.json"
-        red_report = f"{target_dir}/evidence/red-team/report.md"
-        self.write_json(corpus, {"schema": "FIXTURE_RED_TEAM", "cases": ["reject"]})
-        self.write_raw(red_report, b"14/14 adversarial cases pass\n")
-        red_receipt_path = f"{target_dir}/evidence/receipts/red-team.json"
-        manifest_sha = self.binding(manifest_path)["sha256"]
-        if wrong_manifest_hash:
-            manifest_sha = "f" * 64
-        self.write_json(red_receipt_path, {
-            "schema": "AMF_RED_TEAM_RECEIPT_1",
-            "problem_id": self.problem_id,
-            "target_card_sha256": target_sha,
-            "verifier_id": self.verifier_id,
-            "verifier_manifest_sha256": manifest_sha,
-            "reviewer_id": "reviewer-red-team",
-            "corpus": self.binding(corpus),
-            "report": self.binding(red_report),
-            "case_count": 14,
-            "passed": True,
-            "checked_at": "2026-08-14",
-        })
-
-        budget_receipt_path = f"{target_dir}/evidence/receipts/budget.json"
-        self.write_json(budget_receipt_path, {
-            "schema": "AMF_BUDGET_RECEIPT_2",
-            "problem_id": self.problem_id,
-            "target_card_sha256": target_sha,
-            "limits": dict(budget_limits or project_portfolio.FROZEN_LIMITS),
-            "maximum_artifact_bytes": project_portfolio.FROZEN_MAXIMUM_ARTIFACT_BYTES,
-            "retain_failures": True,
-            "stop_conditions": list(project_portfolio.FROZEN_BUDGET_STOP_CONDITIONS),
-            "checked_at": "2026-08-14",
-        })
-
-        bundle_path = f"{target_dir}/target-bundle.json"
-        self.write_json(bundle_path, {
-            "schema": "AMF_TARGET_BUNDLE_1",
-            "problem_id": self.problem_id,
-            "problem_card_sha256": self.problem_hash,
-            "target_card": self.binding(target_card_path),
-            "baseline_receipts": [self.binding(baseline_receipt_path)],
-            "review_receipts": review_bindings,
-            "red_team_receipt": self.binding(red_receipt_path),
-            "budget_receipt": self.binding(budget_receipt_path),
-        })
-        bundle_binding = self.binding(bundle_path)
-        if wrong_bundle_binding:
-            bundle_binding["sha256"] = "0" * 64
+        catalog = {
+            "schema_version": 1,
+            "as_of": "2026-08-14",
+            "scale": {"fixture": 1},
+            "formalization_levels": ["executable_spec"],
+            "problems": [problem],
+        }
+        self.write_json("data/problems.json", catalog)
+        registry_hash = project_portfolio.canonical_sha256(registry)
+        if wrong_registry_hash:
+            registry_hash = "0" * 64
+        role = "experimental_active"
+        strict_stage = "active" if mismatched_role_stage else "curated"
         core = {
+            "as_of": "2026-08-14",
+            "problem_card_schema": "AMF_PROBLEM_CARD_1",
+            "problem_catalog_sha256": project_portfolio.canonical_sha256(catalog),
+            "schema": "AMF_EXPERIMENTAL_PORTFOLIO_1",
+            "source_schema_version": 1,
+            "summary": {
+                "audited_active": 0,
+                "experimental_active": 1,
+                "verifier_regression_only": 0,
+                "total": 1,
+            },
+            "targets": [{
+                "claim_scope": "FINITE_INSTANCE",
+                "formalization_level": "executable_spec",
+                "hard_gates": gates,
+                "problem_card_sha256": card_problem_hash,
+                "problem_id": self.problem_id,
+                "role": role,
+                "strict_stage": strict_stage,
+                "target_card": target_binding,
+                "verification_mode": self.verification_mode,
+                "verifier_id": self.verifier_id,
+            }],
+            "verifier_registry_sha256": registry_hash,
+        }
+        experimental = {
+            **core,
+            "portfolio_ref": "experimental-portfolio/sha256/"
+            + project_portfolio.canonical_sha256({
+                "domain": "AMF_EXPERIMENTAL_PORTFOLIO_1",
+                "value": core,
+            }),
+        }
+        self.write_json("data/experimental-portfolio.json", experimental)
+
+        active_core = {
             "schema": "AMF_ACTIVE_PORTFOLIO_1",
             "source_schema_version": 1,
             "problem_card_schema": "AMF_PROBLEM_CARD_1",
             "as_of": "2026-08-14",
-            "problem_catalog_sha256": "b" * 64,
-            "verifier_registry_sha256": "c" * 64,
-            "targets": [{
-                "problem_id": self.problem_id,
-                "problem_card_sha256": self.problem_hash,
-                "target_bundle": bundle_binding,
-                "target_card_sha256": target_sha,
-                "verification_mode": self.verification_mode,
-                "verifier_id": self.verifier_id,
-                "claim_scope": "FINITE_INSTANCE",
-            }],
+            "problem_catalog_sha256": project_portfolio.canonical_sha256(catalog),
+            "verifier_registry_sha256": project_portfolio.canonical_sha256(registry),
+            "targets": [],
         }
-        portfolio = {
-            **core,
-            "portfolio_ref": "active-portfolio/sha256/" + project_portfolio.canonical_sha256({
+        active = {
+            **active_core,
+            "portfolio_ref": "active-portfolio/sha256/"
+            + project_portfolio.canonical_sha256({
                 "domain": "AMF_ACTIVE_PORTFOLIO_1",
-                "value": core,
+                "value": active_core,
             }),
         }
-        self.write_json("data/active-portfolio.json", portfolio)
+        self.write_json("data/active-portfolio.json", active)
         git(root, "add", ".")
-        git(root, "commit", "-q", "-m", "projection source fixture")
+        git(root, "commit", "-q", "-m", "experimental projection source fixture")
         self.commit = git(root, "rev-parse", "HEAD")
+        self.candidate_path = candidate_path
 
     def write_raw(self, relative: str, raw: bytes) -> None:
         path = self.root / relative
@@ -268,9 +233,72 @@ class SourceFixture:
 
 
 class ProjectionTests(unittest.TestCase):
-    def test_valid_projection_is_exact_neutral_embedded_and_deterministic(self) -> None:
+    def test_pinned_fourteen_target_projection_preserves_dual_status(self) -> None:
+        projection = project_portfolio.build_projection(
+            source_root=AMF_ROOT,
+            source_commit=project_portfolio.DEFAULT_SOURCE_COMMIT,
+            campaign_id="fixture-fourteen-target-campaign",
+        )
+        self.assertEqual(projection["schema"], "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_2")
+        self.assertEqual(projection["selection_stage"], "experimental_eligible")
+        self.assertEqual(projection["projection_policy"], "EXPERIMENTAL_ELIGIBLE_AGENT_NEUTRAL_V2")
+        self.assertEqual(projection["source"]["git_commit"], project_portfolio.DEFAULT_SOURCE_COMMIT)
+        self.assertEqual(projection["source"]["path"], "data/experimental-portfolio.json")
+        self.assertEqual(projection["eligible_target_count"], 14)
+        self.assertEqual(projection["audited_active_count"], 3)
+        self.assertEqual(projection["experimental_active_count"], 11)
+        targets = projection["targets"]
+        self.assertEqual([target["target_id"] for target in targets], sorted(target["target_id"] for target in targets))
+        audited = [target for target in targets if target["portfolio_role"] == "audited_active"]
+        experimental = [target for target in targets if target["portfolio_role"] == "experimental_active"]
+        self.assertEqual({target["target_id"] for target in audited}, {
+            "degree-diameter-3-9-record", "erdos-64", "frontier-stretched-lr",
+        })
+        self.assertTrue(all(target["strict_stage"] == "active" for target in audited))
+        self.assertTrue(all(target["strict_stage"] == "curated" for target in experimental))
+        self.assertTrue(all(
+            target["research_context"]["evidence_tier"] == "AUDITED_ACTIVE_RECEIPTS_VALIDATED"
+            for target in audited
+        ))
+        self.assertTrue(all(
+            target["research_context"]["evidence_tier"] == "EXPERIMENTAL_TARGET_CARD_ONLY_UNAUDITED"
+            for target in experimental
+        ))
+        self.assertTrue(all(
+            target["budget_contract"]["provenance"]
+            == "CAMPAIGN_HOST_CONTRACT_NOT_AMF_RECEIPT"
+            for target in targets
+        ))
+        self.assertFalse(project_portfolio._contains_forbidden_key(targets))
+
+    def test_every_target_has_exact_content_bound_contract_and_no_fake_receipt_fields(self) -> None:
+        projection = project_portfolio.build_projection(
+            source_root=AMF_ROOT,
+            source_commit=project_portfolio.DEFAULT_SOURCE_COMMIT,
+        )
+        expected_fields = {
+            "target_id", "portfolio_role", "strict_stage", "hard_gates",
+            "formalization_level", "claim_scope", "verification_mode",
+            "problem_card_sha256", "target_card_ref", "target_card_sha256",
+            "canonical_statement", "source_revision", "research_context",
+            "success_condition", "partial_success_conditions", "verification_contract",
+            "candidate_contract", "budget_contract", "stop_conditions", "risks",
+        }
+        for target in projection["targets"]:
+            self.assertEqual(set(target), expected_fields)
+            verifier = target["verification_contract"]
+            self.assertEqual(verifier["registry_path"], "data/verifiers.json")
+            self.assertGreaterEqual(len(verifier["source_artifacts"]), 1)
+            self.assertTrue(all(set(binding) == {"path", "bytes", "sha256"} for binding in verifier["source_artifacts"]))
+            context = target["research_context"]
+            self.assertTrue({"review_receipts", "red_team_receipt", "budget_receipt"}.isdisjoint(context))
+        aim = next(target for target in projection["targets"] if target["target_id"] == "aim-60-first-prime")
+        self.assertEqual(aim["hard_gates"]["open_status"], "fail")
+        self.assertEqual(aim["candidate_contract"]["source_path"], "targets/aim-60-first-prime/candidate.v2.schema.json")
+
+    def test_synthetic_experimental_projection_is_deterministic_and_accepts_candidate_v2(self) -> None:
         with tempfile.TemporaryDirectory(prefix="pmw-project-portfolio-") as raw:
-            fixture = SourceFixture(Path(raw) / "source")
+            fixture = ExperimentalSourceFixture(Path(raw) / "source", candidate_v2=True)
             first = project_portfolio.build_projection(
                 source_root=fixture.root,
                 source_commit=fixture.commit,
@@ -282,37 +310,15 @@ class ProjectionTests(unittest.TestCase):
                 campaign_id="fixture-campaign",
             )
             self.assertEqual(first, second)
-            self.assertEqual(first["source"]["path"], "data/active-portfolio.json")
-            self.assertEqual(first["active_target_count"], 1)
+            self.assertEqual(first["eligible_target_count"], 1)
             target = first["targets"][0]
-            self.assertEqual(set(target), {
-                "target_id", "target_card_ref", "target_card_sha256",
-                "canonical_statement", "source_revision", "baseline",
-                "success_condition", "partial_success_conditions",
-                "verification_contract", "candidate_contract",
-                "budget_contract", "stop_conditions",
-                "risks",
-            })
-            self.assertEqual(target["baseline"]["schema"], "AMF_AGENT_BASELINE_BRIEF_1")
-            self.assertIn("status_statement", target["baseline"])
-            self.assertEqual(target["verification_contract"]["kind"], "EXACT_EXECUTABLE")
-            candidate = target["candidate_contract"]
-            self.assertEqual(candidate["media_type"], "application/schema+json")
-            self.assertEqual(candidate["schema"]["$schema"], "https://json-schema.org/draft/2020-12/schema")
-            self.assertEqual(candidate["schema"]["type"], "object")
-            self.assertEqual(
-                candidate["source_sha256"],
-                fixture.binding(f"targets/{fixture.problem_id}/candidate.schema.json")["sha256"],
-            )
-            self.assertEqual(target["budget_contract"]["limits"], project_portfolio.FROZEN_LIMITS)
-            self.assertFalse(project_portfolio._contains_forbidden_key(first["targets"]))
-            raw_projection = project_portfolio.pretty_json_bytes(first)
-            self.assertEqual(raw_projection, project_portfolio.pretty_json_bytes(second))
+            self.assertEqual(target["candidate_contract"]["source_path"], fixture.candidate_path)
+            self.assertEqual(target["research_context"]["evidence_tier"], "EXPERIMENTAL_TARGET_CARD_ONLY_UNAUDITED")
+            self.assertIn("No independent statement", " ".join(target["research_context"]["baseline_facts"]))
 
     def test_dry_run_cli_does_not_write_selected_output(self) -> None:
         with tempfile.TemporaryDirectory(prefix="pmw-project-portfolio-") as raw:
-            root = Path(raw)
-            fixture = SourceFixture(root / "source")
+            fixture = ExperimentalSourceFixture(Path(raw) / "source")
             output = ROOT / "portfolio" / ".projection-dry-run-test.json"
             output.unlink(missing_ok=True)
             completed = subprocess.run(
@@ -331,13 +337,11 @@ class ProjectionTests(unittest.TestCase):
             )
             self.assertEqual(completed.returncode, 0, completed.stderr.decode())
             self.assertFalse(output.exists())
-            self.assertEqual(json.loads(completed.stdout)["active_target_count"], 1)
+            self.assertEqual(json.loads(completed.stdout)["eligible_target_count"], 1)
 
     def test_atomic_write_rejects_escape_and_writes_inside_campaign(self) -> None:
         body = b'{"fixture":true}\n'
-        with tempfile.TemporaryDirectory(
-            prefix="projection-write-", dir=ROOT / "portfolio"
-        ) as raw:
+        with tempfile.TemporaryDirectory(prefix="projection-write-", dir=ROOT / "portfolio") as raw:
             path = Path(raw) / "projection.json"
             project_portfolio._atomic_write(path, body)
             self.assertEqual(path.read_bytes(), body)
@@ -347,65 +351,56 @@ class ProjectionTests(unittest.TestCase):
 
     def test_dirty_source_and_wrong_pin_fail_closed(self) -> None:
         with tempfile.TemporaryDirectory(prefix="pmw-project-portfolio-") as raw:
-            fixture = SourceFixture(Path(raw) / "source")
+            fixture = ExperimentalSourceFixture(Path(raw) / "source")
             (fixture.root / "untracked.txt").write_text("drift\n", encoding="utf-8")
             with self.assertRaisesRegex(project_portfolio.ProjectionError, "must be clean"):
-                project_portfolio.build_projection(
-                    source_root=fixture.root, source_commit=fixture.commit
-                )
+                project_portfolio.build_projection(source_root=fixture.root, source_commit=fixture.commit)
             (fixture.root / "untracked.txt").unlink()
             with self.assertRaisesRegex(project_portfolio.ProjectionError, "expected"):
-                project_portfolio.build_projection(
-                    source_root=fixture.root, source_commit="0" * 40
-                )
+                project_portfolio.build_projection(source_root=fixture.root, source_commit="0" * 40)
 
-    def test_wrong_bundle_binding_fails_before_projection(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="pmw-project-portfolio-") as raw:
-            fixture = SourceFixture(Path(raw) / "source", wrong_bundle_binding=True)
-            with self.assertRaisesRegex(project_portfolio.ProjectionError, "file binding"):
-                project_portfolio.build_projection(
-                    source_root=fixture.root, source_commit=fixture.commit
-                )
+    def test_target_registry_artifact_role_and_problem_mismatches_fail_closed(self) -> None:
+        cases = (
+            ({"wrong_target_binding": True}, "file binding"),
+            ({"wrong_registry_hash": True}, "verifier registry"),
+            ({"wrong_source_artifact": True}, "file binding"),
+            ({"mismatched_role_stage": True}, "role and strict stage"),
+            ({"wrong_problem_hash": True}, "problem-card content"),
+        )
+        for options, message in cases:
+            with self.subTest(options=options):
+                with tempfile.TemporaryDirectory(prefix="pmw-project-portfolio-") as raw:
+                    fixture = ExperimentalSourceFixture(Path(raw) / "source", **options)
+                    with self.assertRaisesRegex(project_portfolio.ProjectionError, message):
+                        project_portfolio.build_projection(
+                            source_root=fixture.root,
+                            source_commit=fixture.commit,
+                        )
 
-    def test_budget_cap_drift_fails_closed(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="pmw-project-portfolio-") as raw:
-            limits = copy.deepcopy(project_portfolio.FROZEN_LIMITS)
-            limits["tool_calls"] = 513
-            fixture = SourceFixture(Path(raw) / "source", budget_limits=limits)
-            with self.assertRaisesRegex(project_portfolio.ProjectionError, "frozen limits"):
-                project_portfolio.build_projection(
-                    source_root=fixture.root, source_commit=fixture.commit
-                )
-
-    def test_missing_neutral_agent_brief_fails_closed(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="pmw-project-portfolio-") as raw:
-            fixture = SourceFixture(Path(raw) / "source", include_agent_brief=False)
-            with self.assertRaisesRegex(project_portfolio.ProjectionError, "agent-brief"):
-                project_portfolio.build_projection(
-                    source_root=fixture.root, source_commit=fixture.commit
-                )
-
-    def test_verifier_manifest_hash_mismatch_fails_closed(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="pmw-project-portfolio-") as raw:
-            fixture = SourceFixture(Path(raw) / "source", wrong_manifest_hash=True)
-            with self.assertRaisesRegex(project_portfolio.ProjectionError, "red-team receipt"):
-                project_portfolio.build_projection(
-                    source_root=fixture.root, source_commit=fixture.commit
-                )
-
-    def test_schema_freezes_neutral_baseline_verifier_and_budget_shapes(self) -> None:
-        schema = json.loads((ROOT / "schemas" / "active-targets.schema.json").read_text())
+    def test_schema_freezes_dual_status_content_bindings_and_campaign_budget(self) -> None:
+        schema = json.loads((ROOT / "schemas" / "eligible-targets.schema.json").read_text())
+        self.assertEqual(schema["properties"]["schema"]["const"], project_portfolio.PROJECTION_SCHEMA)
+        self.assertEqual(schema["properties"]["eligible_target_count"]["const"], 14)
+        self.assertEqual(schema["properties"]["audited_active_count"]["const"], 3)
+        self.assertEqual(schema["properties"]["experimental_active_count"]["const"], 11)
         target = schema["$defs"]["target"]
         self.assertFalse(target["additionalProperties"])
-        self.assertEqual(target["properties"]["baseline"]["$ref"], "#/$defs/agentBrief")
+        self.assertIn("portfolio_role", target["required"])
+        self.assertIn("hard_gates", target["required"])
+        self.assertEqual(
+            schema["$defs"]["researchContext"]["properties"]["evidence_tier"]["enum"],
+            ["AUDITED_ACTIVE_RECEIPTS_VALIDATED", "EXPERIMENTAL_TARGET_CARD_ONLY_UNAUDITED"],
+        )
         verification = schema["$defs"]["verificationContract"]
-        self.assertEqual(verification["properties"]["kind"]["const"], "EXACT_EXECUTABLE")
-        candidate = schema["$defs"]["candidateContract"]
-        self.assertEqual(candidate["properties"]["media_type"]["const"], "application/schema+json")
+        self.assertIn("source_artifacts", verification["required"])
+        candidate_pattern = schema["$defs"]["candidateContract"]["properties"]["source_path"]["pattern"]
+        self.assertIn("candidate(?:\\.v", candidate_pattern)
         budget = schema["$defs"]["budgetContract"]
+        self.assertEqual(
+            budget["properties"]["provenance"]["const"],
+            project_portfolio.BUDGET_PROVENANCE,
+        )
         self.assertEqual(budget["properties"]["limits"]["properties"]["tool_calls"]["const"], 512)
-        excluded = schema["properties"]["excluded_fields"]["prefixItems"]
-        self.assertEqual([item["const"] for item in excluded], list(project_portfolio.EXCLUDED_FIELDS))
 
 
 if __name__ == "__main__":

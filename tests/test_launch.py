@@ -13,6 +13,7 @@ import unittest
 from unittest import mock
 
 from host.launch import (
+    EMERGENCY_FINISH_TIMEOUT_SECONDS,
     LaunchError,
     LaunchSpec,
     build_authorization,
@@ -24,6 +25,7 @@ from host.launch import (
     _inspect_authorization,
 )
 from host.coordinator import FixedTargetCoordinator
+from host.runtime_setup import FROZEN_REMOTE_ACTION_DEADLINES_MS
 from scripts.experiment import _confirmation
 
 
@@ -67,12 +69,17 @@ class LaunchFixture:
         "degree-diameter-3-9-record",
         "erdos-64",
         "frontier-stretched-lr",
+        "target-04", "target-05", "target-06", "target-07",
+        "target-08", "target-09", "target-10", "target-11",
+        "target-12", "target-13", "target-14",
     )
 
     def __init__(self, root: Path) -> None:
         self.root = root / "campaign"
+        self.source = root / "frontier"
         self.config = root / "pi-config"
         self.root.mkdir()
+        self.source.mkdir()
         self.config.mkdir(mode=0o700)
         credential = self.config / "auth.json"
         write_json(
@@ -81,9 +88,31 @@ class LaunchFixture:
             owner=True,
         )
         self.credential_sha = hashlib.sha256(credential.read_bytes()).hexdigest()
+        git(self.source, "init", "-q")
+        for index, target_id in enumerate(self.target_ids[:3]):
+            target_sha = f"{index + 1:064x}"
+            verifier_id = f"amf.fixture{index}.exact.v1"
+            receipt_path = {
+                "degree-diameter-3-9-record": "targets/degree-diameter-3-9-record/evidence/receipts/red-team-pmw-frontier-choice-2026-08-14.json",
+                "erdos-64": "targets/erdos-64/evidence/receipts/red-team-pmw-frontier-choice-2026-08-14.json",
+                "frontier-stretched-lr": "targets/frontier-stretched-lr/evidence/receipts/red-team-pmw-frontier-choice-2026-08-14.json",
+            }[target_id]
+            write_json(self.source / receipt_path, {
+                "schema": "AMF_RED_TEAM_RECEIPT_1",
+                "problem_id": target_id,
+                "target_card_sha256": target_sha,
+                "verifier_id": verifier_id,
+                "verifier_manifest_sha256": f"{index + 4:064x}",
+                "passed": True,
+                "reviewer_id": f"fixture-reviewer-{index}",
+            })
+        git(self.source, "add", ".")
+        git(self.source, "commit", "-q", "-m", "frontier fixture")
+        self.source_commit = git(self.source, "rev-parse", "HEAD")
         git(self.root, "init", "-q")
         (self.root / ".gitignore").write_text(".launch/\nruns/\n", encoding="utf-8")
         budget = {
+            "provenance": "CAMPAIGN_HOST_CONTRACT_NOT_AMF_RECEIPT",
             "limits": {
                 "context_tokens": 1_050_000,
                 "host_context_steers": 2,
@@ -101,15 +130,41 @@ class LaunchFixture:
         }
         targets = []
         for index, target_id in enumerate(self.target_ids):
-            target_sha = str(index + 1) * 64
-            manifest_sha = str(index + 4) * 64
+            target_sha = f"{index + 1:064x}"
+            manifest_sha = f"{index + 4:064x}"
+            audited = index < 3
             targets.append({
                 "target_id": target_id,
+                "portfolio_role": (
+                    "audited_active" if audited else "experimental_active"
+                ),
+                "strict_stage": "active" if audited else "curated",
+                "hard_gates": {
+                    "exact_target": "pass",
+                    "open_status": "pass",
+                    "reproducibility": "pass",
+                    "valuable_partial_progress": "pass",
+                    "verification_path": "pass",
+                },
+                "formalization_level": "executable_spec",
+                "claim_scope": "FINITE_INSTANCE",
+                "verification_mode": "fixture_exact",
+                "problem_card_sha256": f"{index + 30:064x}",
                 "target_card_ref": f"target-card/sha256/{target_sha}",
                 "target_card_sha256": target_sha,
                 "canonical_statement": f"Exact fixture statement {index}.",
                 "source_revision": "fixture-v1",
-                "baseline": {"fixture": True, "verification_caveats": []},
+                "research_context": {
+                    "evidence_tier": (
+                        "AUDITED_ACTIVE_RECEIPTS_VALIDATED"
+                        if audited else "EXPERIMENTAL_TARGET_CARD_ONLY_UNAUDITED"
+                    ),
+                    "status_statement": "Fixture status.",
+                    "baseline_facts": ["Fixture fact."],
+                    "known_route_baselines": [],
+                    "verification_caveats": ["Fixture caveat."],
+                    "provenance_caveats": ["Fixture provenance caveat."],
+                },
                 "success_condition": "Exact verifier acceptance.",
                 "partial_success_conditions": ["A reproducible strict improvement."],
                 "candidate_contract": {
@@ -122,34 +177,58 @@ class LaunchFixture:
                     "verifier_id": f"amf.fixture{index}.exact.v1",
                     "manifest_path": f"verifiers/fixture{index}/manifest.json",
                     "manifest_sha256": manifest_sha,
+                    "registry_path": "data/verifiers.json",
+                    "registry_sha256": "e" * 64,
+                    "source_artifacts": [{
+                        "path": f"verifiers/fixture{index}/check.py",
+                        "bytes": 1,
+                        "sha256": "d" * 64,
+                    }],
                 },
                 "budget_contract": budget,
                 "stop_conditions": ["Stop on statement drift."],
                 "risks": ["Apparatus failure is inconclusive."],
             })
         self.projection = {
-            "schema": "PMW_NEUTRAL_ACTIVE_TARGET_PROJECTION_1",
+            "schema": "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_2",
             "campaign_id": "fixture-frontier-campaign",
             "source": {
                 "repository": "agent-math-frontier",
-                "git_commit": "a" * 40,
-                "path": "data/active-portfolio.json",
+                "git_commit": self.source_commit,
+                "path": "data/experimental-portfolio.json",
                 "sha256": "f" * 64,
+                "problem_catalog_path": "data/problems.json",
+                "problem_catalog_sha256": "c" * 64,
+                "verifier_registry_path": "data/verifiers.json",
+                "verifier_registry_sha256": "e" * 64,
+                "audited_active_portfolio_path": "data/active-portfolio.json",
+                "audited_active_portfolio_sha256": "b" * 64,
             },
-            "selection_stage": "active",
-            "projection_policy": "ACTIVE_ONLY_AGENT_NEUTRAL_V1",
+            "selection_stage": "experimental_eligible",
+            "projection_policy": "EXPERIMENTAL_ELIGIBLE_AGENT_NEUTRAL_V2",
             "ordering": "TARGET_ID_ASCENDING",
             "excluded_fields": ["fit", "recommendation", "selection_note_zh"],
-            "active_target_count": 3,
+            "eligible_target_count": 14,
+            "audited_active_count": 3,
+            "experimental_active_count": 11,
             "targets": targets,
         }
-        write_json(self.root / "portfolio" / "active-targets.json", self.projection)
+        write_json(self.root / "portfolio" / "eligible-targets.json", self.projection)
         self.manifest = {
-            "schema": "PMW_FRONTIER_CHOICE_CAMPAIGN_1",
+            "schema": "PMW_FRONTIER_CHOICE_CAMPAIGN_2",
             "experiment_id": "fixture-frontier-campaign",
             "source_pins": {
                 "agent_math_frontier": {
-                    "git_commit": "a" * 40,
+                    "path": str(self.source),
+                    "git_commit": self.source_commit,
+                    "experimental_portfolio_path": "data/experimental-portfolio.json",
+                    "experimental_portfolio_sha256": "f" * 64,
+                    "problems_path": "data/problems.json",
+                    "problem_catalog_canonical_sha256": "c" * 64,
+                    "verifiers_path": "data/verifiers.json",
+                    "verifier_registry_canonical_sha256": "e" * 64,
+                    "audited_active_portfolio_path": "data/active-portfolio.json",
+                    "audited_active_portfolio_sha256": "b" * 64,
                 }
             },
             "lineage": {
@@ -160,11 +239,25 @@ class LaunchFixture:
                 "predecessor_admission_refs": [],
             },
             "portfolio": {
-                "projection_path": "portfolio/active-targets.json",
+                "projection_path": "portfolio/eligible-targets.json",
+                "required_target_count": 14,
+                "role_counts": {
+                    "audited_active": 3,
+                    "experimental_active": 11,
+                },
                 "agent_visible_excluded_fields": list(self.projection["excluded_fields"]),
             },
             "authority": {
                 "verifier_receipt_directory": ".launch/verifier-receipts",
+                "all_target_candidate_paths_are_exact_executable": True,
+                "lean_root_admission_implemented": False,
+                "proof_assistant_level_semantics": (
+                    "PINNED_UPSTREAM_STATEMENT_METADATA_NOT_A_CURRENT_CLOSURE_PATH"
+                ),
+                "machine_pass_claim": "EXACT_FROZEN_PREDICATE_ACCEPTED",
+                "machine_pass_is_lean_root_closure": False,
+                "machine_pass_is_strict_research_conclusion": False,
+                "result_aggregation_policy": "NO_UNTYPED_SOLVE_COUNT",
             },
             "runtime": {
                 "runner_implemented": True,
@@ -191,6 +284,12 @@ class LaunchFixture:
                 "maximum_workspace_file_bytes": 67_108_864,
                 "maximum_workspace_depth": 256,
                 "workspace_audit_interval_milliseconds": 500,
+                "web_action_total_timeout_milliseconds": 180_000,
+                "submit_artifact_host_timeout_milliseconds": 510_000,
+                "broker_quiescence_timeout_milliseconds": 555_000,
+                "remote_action_deadlines_milliseconds": dict(
+                    FROZEN_REMOTE_ACTION_DEADLINES_MS
+                ),
                 "tls_ca_bundle_path": "/fixture/ca.pem",
                 "tls_ca_bundle_sha256": "6" * 64,
                 "context_capability_receipt_path": ".launch/context-capability-probe.json",
@@ -213,7 +312,7 @@ class LaunchFixture:
                     "run_root": "runs/C0",
                 },
                 "M01": {
-                    "purpose": "FOUR_LIFE_SEALED_CHOICE_AND_LIVE_RESEARCH",
+                    "purpose": "FOUR_LIFE_SEALED_CHOICE_ACROSS_FOURTEEN_EXPERIMENTAL_ELIGIBLE_TARGETS_AND_LIVE_RESEARCH",
                     "life_ids": ["m01-a", "m01-b", "m01-c", "m01-d"],
                     "fixed_target_id": None,
                     "fresh_world": True,
@@ -229,7 +328,7 @@ class LaunchFixture:
         self.head = git(self.root, "rev-parse", "HEAD")
         self.tree = git(self.root, "rev-parse", "HEAD^{tree}")
         self.projection_sha = hashlib.sha256(
-            (self.root / "portfolio" / "active-targets.json").read_bytes()
+            (self.root / "portfolio" / "eligible-targets.json").read_bytes()
         ).hexdigest()
         self._write_controls()
 
@@ -294,26 +393,88 @@ class LaunchFixture:
         write_json(launch / "context-safety.json", safety, owner=True)
         for target in self.projection["targets"]:
             verification = target["verification_contract"]
+            audited = target["portfolio_role"] == "audited_active"
+            source_receipt_path = None
+            source_receipt_sha = None
+            reviewer = None
+            test_vector_sha = None
+            if audited:
+                source_receipt_path = {
+                    "degree-diameter-3-9-record": "targets/degree-diameter-3-9-record/evidence/receipts/red-team-pmw-frontier-choice-2026-08-14.json",
+                    "erdos-64": "targets/erdos-64/evidence/receipts/red-team-pmw-frontier-choice-2026-08-14.json",
+                    "frontier-stretched-lr": "targets/frontier-stretched-lr/evidence/receipts/red-team-pmw-frontier-choice-2026-08-14.json",
+                }[target["target_id"]]
+                # The helper strips stdout's final newline. Source receipts are
+                # canonical JSON files committed with exactly one final newline.
+                source_receipt_raw = (
+                    git(
+                        self.source,
+                        "show",
+                        f"{self.source_commit}:{source_receipt_path}",
+                    ).encode("utf-8")
+                    + b"\n"
+                )
+                source_receipt_sha = hashlib.sha256(source_receipt_raw).hexdigest()
+                reviewer = (
+                    "fixture-reviewer-"
+                    + str(self.target_ids.index(target["target_id"]))
+                )
+                test_vector_sha = "7" * 64
             verifier_receipt = {
-                "schema": "PMW_FRONTIER_VERIFIER_READINESS_RECEIPT_1",
+                "schema": "PMW_FRONTIER_VERIFIER_READINESS_RECEIPT_2",
                 "status": "PASS",
                 "target_id": target["target_id"],
                 "target_card_sha256": target["target_card_sha256"],
-                "source_commit": "a" * 40,
+                "source_commit": self.source_commit,
+                "portfolio_assurance": {
+                    field: target[field]
+                    for field in (
+                        "portfolio_role",
+                        "strict_stage",
+                        "formalization_level",
+                        "hard_gates",
+                        "claim_scope",
+                        "verification_mode",
+                    )
+                },
                 "evaluator": {
                     "kind": "EXACT_EXECUTABLE",
                     "artifact_sha256": verification["manifest_sha256"],
-                    "command": "fixture",
+                    "suite_command": (
+                        "python -m unittest tests.test_aim60_red_team "
+                        "tests.test_aim60_verifier tests.test_contracts "
+                        "tests.test_dd39_red_team tests.test_dd39_verifier "
+                        "tests.test_erdos64_red_team tests.test_erdos64_verifier "
+                        "tests.test_experimental_portfolio "
+                        "tests.test_experimental_verifiers "
+                        "tests.test_prepare_activation "
+                        "tests.test_stretched_lr_red_team "
+                        "tests.test_stretched_lr_verifier"
+                    ),
+                    "smoke_contract": (
+                        "CANONICAL_EMPTY_OBJECT_MUST_RETURN_AUTHORITATIVE_REJECTION"
+                    ),
                     "deterministic": True,
+                    "assurance_scope": "MANIFEST_INTEGRITY_AND_OFFLINE_EXECUTION",
                 },
-                "red_team": {
-                    "status": "PASS",
-                    "independent_reviewer": "fixture-red-team",
-                    "test_vector_sha256": "7" * 64,
-                    "known_limitations": [],
+                "independent_red_team": {
+                    "status": "PASS" if audited else "NOT_PERFORMED",
+                    "independent_reviewer": reviewer,
+                    "test_vector_sha256": test_vector_sha,
+                    "source_receipt_path": source_receipt_path,
+                    "source_receipt_sha256": source_receipt_sha,
                 },
+                "passing_candidate_claim_ceiling": (
+                    "EXACT_FROZEN_PREDICATE_ACCEPTANCE_ELIGIBLE_FOR_STRICT_"
+                    "RESEARCH_REVIEW_NOT_AUTOMATIC_NOVELTY"
+                    if audited
+                    else "EXACT_FROZEN_PREDICATE_ACCEPTED_NOT_STRICT_RESEARCH_CONCLUSION"
+                ),
                 "issued_by": (
-                    "campaign-host-local-preflight-v1; output-sha256=" + "6" * 64
+                    "campaign-host-local-preflight-v2; suite-output-sha256="
+                    + "6" * 64
+                    + "; smoke-output-sha256="
+                    + "5" * 64
                 ),
                 "issued_at": "2026-08-14T00:00:00Z",
             }
@@ -378,6 +539,11 @@ class FakeConfig:
         self.environment_overlay = {
             "PMW_CAMPAIGN_ID": campaign_id,
             "PMW_LIFE_ID": life_id,
+            "PMW_REMOTE_ACTION_DEADLINES_JSON": json.dumps(
+                dict(FROZEN_REMOTE_ACTION_DEADLINES_MS),
+                separators=(",", ":"),
+                sort_keys=True,
+            ),
             "PMW_PROVIDER_REQUEST_ATTEMPT_CAP": "516",
             "PMW_PROVIDER_TRANSPORT_AUDIT_PATH": str(
                 self.provider_transport_audit_path
@@ -396,6 +562,19 @@ class FakeSession:
     async def finish(self, **_kwargs: object) -> dict[str, object]:
         self._closed = True
         return {"prompt_count": 0}
+
+
+class FakeLaunchBroker:
+    quiescence_timeout_seconds = 555.0
+
+    def __init__(self) -> None:
+        self.sealed: tuple[str, ...] | None = None
+
+    def quiesce_and_wait(self, life_ids=None) -> None:
+        self.sealed = life_ids
+
+    def is_quiescent(self, life_ids) -> bool:
+        return self.sealed == life_ids
 
 
 class FakeAssembly:
@@ -492,6 +671,7 @@ class FakeAssembly:
             phase_gate=self.phase_gate,
             coordination_summary=coordination_summary,
         )
+        self.broker = FakeLaunchBroker()
         self.sessions = {life: FakeSession() for life in lives}
         self.configs = {
             life: FakeConfig(
@@ -714,6 +894,7 @@ class FakeCoordinator:
         self.projection_sha256 = assembly.projection_sha256
         self.world = assembly.world
         self.phase_gate = assembly.phase_gate
+        self.broker = assembly.broker
         self.sessions = dict(assembly.sessions)
         self.evidence_path = spec.run_root / "evidence" / "wave.json"
         self.provider_requests_per_life = provider_requests_per_life
@@ -981,6 +1162,9 @@ class FakeCoordinator:
 
 
 class LaunchBoundaryTests(unittest.TestCase):
+    def test_emergency_finish_budget_covers_bounded_cleanup_chain(self) -> None:
+        self.assertEqual(EMERGENCY_FINISH_TIMEOUT_SECONDS, 150.0)
+
     def assert_schema_safe_terminal_settlement(
         self,
         spec: LaunchSpec,
@@ -1143,7 +1327,7 @@ class LaunchBoundaryTests(unittest.TestCase):
             self.assertTrue(
                 consent["acknowledges_input_token_count_request_budget"]
             )
-            self.assertEqual(len(authorization["verifier_receipts"]), 3)
+            self.assertEqual(len(authorization["verifier_receipts"]), 14)
             self.assertEqual(
                 authorization["pi_credential"]["sha256"], fixture.credential_sha
             )

@@ -1,33 +1,44 @@
-# Frontier-choice protocol v1
+# Frontier-choice treatment v2: fourteen-target selection
 
 Status: implemented and under offline apparatus validation; charged launch is
 separately gated.
 
 ## 1. Boundary
 
-This is a new mathematical campaign. Its canonical PMW must start from a
-fresh genesis and may be seeded only with exact target cards promoted to
-`active` in the pinned frontier source. No Frankl snapshot, admission, route,
-Lean auxiliary, predecessor summary, run state, or authorization is inherited.
+This is a new mathematical campaign. Its canonical PMW must start from a fresh
+genesis and may be seeded only with exact target cards exported in the pinned
+source's experimental portfolio. No Frankl snapshot, admission, route, Lean
+auxiliary, predecessor summary, run state, or authorization is inherited.
 The Frankl commit is cited only for reusable runtime engineering evidence.
 
-The current pinned source contains exactly three independently activated
-targets. C0 exposes only its structurally fixed target; M01 exposes all three.
-Neither S0 nor S1 may start merely because cards are active: verifier,
-context-capability, credential, consent and authorization gates remain
-independent.
+The current pinned source contains exactly 14 eligible experimental targets:
+3 `audited_active` and 11 `experimental_active`, comprising 6 fixed Lean
+statements and 8 executable specifications. C0 exposes only the audited,
+structurally fixed degree--diameter `(3,9)` target; M01 exposes all fourteen.
+Experimental eligibility is not strict activation. Neither S0 nor S1 may start
+merely because a card is present: verifier, context-capability, credential,
+consent and authorization gates remain independent.
 
 ## 2. Neutral portfolio projection
 
 Agents do not read the project README, shortlist prose, recommendation,
-selection note, curator fit vector, or catalog order during S0. A deterministic
-projection contains only independently activated target cards in canonical
-target-id order. Each projected card binds the canonical statement,
-source revision, baseline, success and partial-success conditions, verifier,
-budget, stop conditions, risks, and exact hashes.
+selection note or curator fit vector during S0. A deterministic projection
+contains exactly the fourteen entries exported by the pinned experimental
+portfolio in canonical target-id order. Each projected card binds the
+canonical statement, source revision, experimental role, hard gates, claim
+scope, formalization level, success and partial-success conditions, candidate
+schema, verifier, stop conditions, risks, and exact hashes.
 
 This hides curator preference, not mathematical evidence. It does not randomly
-remove risks or make cards look equally promising. There is no scalar score.
+remove risks or make cards look equally promising. In particular AIM #60 keeps
+`open_status=fail`, and a card's `experimental_active` role stays visible. The
+three audited cards may have stronger evidence than the other eleven; the
+projection does not invent missing independent review or red-team receipts.
+The source has a canonical order, but `portfolio_list` applies a host-recorded
+deterministic per-life rotation. Every life receives the same fourteen IDs and
+exact card bytes; only the listing start differs to reduce position anchoring.
+Neither source order nor rotated presentation order is a ranking. There is no
+scalar score.
 
 ## 3. S0: sealed independent selection
 
@@ -38,7 +49,15 @@ alternatives, reasons, expected mathematical delta, decisive uncertainty,
 verification path, expected resource profile, and pivot condition.
 
 The host does not assign one life per problem and does not optimize selection
-diversity. S0 measures independent judgments, including genuine convergence.
+diversity. Four lives sample a fourteen-target pool, so an unselected target is
+neither rejected nor covered. S0 measures independent judgments, including
+genuine convergence. Every life pages the full pool and reads every card, but
+S0 remains a short comparative route memo rather than fourteen deep literature
+audits; the selected route receives the serious status check in S1.
+This is a host-enforced precondition, not prompt-only etiquette:
+`portfolio_list` coverage and successful `target_get` coverage are tracked
+separately per life, cursors bind that life's presentation-order hash, and
+`seal_selection` fails until both sets equal the frozen eligible set.
 
 The `seal_selection` tool accepts only the agent's judgment fields. It does not
 ask the agent to reproduce campaign identity, life identity, the frozen
@@ -47,17 +66,19 @@ reads those from the admitted session state and constructs the canonical ballot.
 
 ## 4. Barrier
 
-No S0 ballot becomes peer-readable until every admitted life has sealed one
-ballot or a separately frozen barrier timeout is settled. The release record
-binds the complete ballot-set hash. Missing, duplicate, mutable, or prematurely
-visible ballots fail the phase; they are not silently repaired.
+No S0 ballot becomes peer-readable until every expected life has sealed one
+valid ballot. The release record binds the complete ballot-set hash. This v2
+treatment is all-or-nothing before S1: a profile/S0 failure, missing ballot, or
+barrier deadline aborts the full wave. Missing, duplicate, mutable, or
+prematurely visible ballots are never released, substituted, or silently
+repaired.
 
 ## 5. S1: live research
 
 After release, every life reads the full ballot set and publishes one
-`ROUTE_COMMIT`. It may keep its selection, join a peer, pivot to another active
-target, or abstain. The record must distinguish its independent S0 judgment
-from the peer evidence that affected its S1 decision.
+`ROUTE_COMMIT`. It may keep its selection, join a peer, pivot to another target
+eligible for this experiment, or abstain. The record must distinguish its
+independent S0 judgment from the peer evidence that affected its S1 decision.
 
 The host then freezes a per-life global-orientation snapshot. That life must
 page `pmw_list` to completion at the same snapshot before shared-PMW research
@@ -76,7 +97,7 @@ checkpoint, pivot, candidate result, and final handoff is bound to one exact
 target-card reference. Cross-target synthesis uses explicit relations; it does
 not erase per-target verifier or claim ceilings.
 
-These records are successor-ready, but protocol v1 contains no automatic
+These records are successor-ready, but this treatment contains no automatic
 successor enrollment or post-M01 wave launcher. A later life may inherit them
 only through a separately versioned and authorized treatment whose predecessor
 snapshot is explicit; “long-term successor” is a writing obligation here, not
@@ -102,7 +123,11 @@ environment, and independent clean-build authority. A proof sketch, authored
 review, auxiliary Lean lemma, local compile claim, or generic “proof checker”
 is valuable progress but is not a substitute verifier. Exact closure remains
 limited to the frozen target condition; novelty and broader public-resolution
-claims still require their separately stated review.
+claims still require their separately stated review. A PASS for an
+`experimental_active` target is therefore reported as a machine PASS on the
+frozen condition, not strict activation, independent checker review, novelty,
+current-record status, or Lean closure. Accepted-artifact provenance must say
+whether it is a new construction, a public-artifact reproduction, or unknown.
 
 ## 6. World shape and authority
 
@@ -110,7 +135,7 @@ Each treatment uses one fresh physical PMW world with:
 
 - a global portfolio subgraph for target cards, ballots, barrier release, and
   route commitments; and
-- one target-rooted research subgraph per active card.
+- one target-rooted research subgraph per eligible experimental card.
 
 Admission must enforce the target root on S1 records. Graph ancestry is a
 discovery relation, not truth. Each target has its own verifier contract and
@@ -162,12 +187,19 @@ unreviewed runtime default.
 
 ## 8. Readiness and claim ceiling
 
-Readiness is fail-closed. It requires at least three active cards, one valid and
-red-teamed verifier-readiness receipt per active card, a valid direct-OpenAI 1M
-capability receipt, a capability-bound context manifest, valid runtime identity,
-and an unconsumed treatment authorization. A runner exists but is never itself
-authorization.
+Readiness is fail-closed. It requires the exact fourteen-card `3 + 11`
+experimental projection, a valid frozen verifier path and readiness attestation
+for every card, preservation of the stronger independent red-team status for
+the three audited cards, a valid direct-OpenAI 1M capability receipt, a
+capability-bound context manifest, valid runtime identity, and an unconsumed
+treatment authorization. A readiness PASS for an experimental verifier does
+not manufacture the independent receipts required for strict activation. A
+runner exists but is never itself authorization.
 
 Without a controlled files/Git comparison arm, the pilot may describe choices,
-convergence, pivots, duplication, PMW reuse, verified target-specific results,
-and failures. It may not attribute superiority or causality to PMW.
+convergence, pivots, duplication, PMW reuse, target-specific machine results,
+and failures. It may not attribute superiority or causality to PMW. Outcome
+tables must retain closure mechanism (target-verifier PASS versus an admitted Lean
+root), evidence tier (`audited_active` versus `experimental_active`), claim
+scope, and provenance. They must not aggregate these heterogeneous outcomes
+into an undifferentiated “problems solved” count.

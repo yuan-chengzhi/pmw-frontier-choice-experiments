@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+import socket
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -9,6 +11,7 @@ from host.safe_web import (
     HttpsResponse,
     SafeWeb,
     SafeWebError,
+    _ActionDeadline,
     _loopback_http_proxy,
     _public_addresses,
 )
@@ -33,7 +36,7 @@ class FakeSafeWeb(SafeWeb):
         )
         self.responses = responses
 
-    def _one_request(self, url: str, maximum_bytes: int) -> HttpsResponse:
+    def _one_request(self, url: str, maximum_bytes: int, _deadline) -> HttpsResponse:
         response = self.responses[url]
         if len(response.body) > maximum_bytes:
             raise SafeWebError("DOWNLOAD_SIZE_LIMIT")
@@ -123,6 +126,66 @@ class SafeWebTests(unittest.TestCase):
         self.assertEqual(set(result), {"ok", "provider", "results"})
         with self.assertRaisesRegex(SafeWebError, "MALFORMED_ARGUMENTS"):
             web.web_search("life-a", {"query": "x", "num_results": 11})
+
+    def test_postprocessing_cannot_return_success_after_absolute_deadline(self) -> None:
+        class SlowResponse(SafeWeb):
+            def _one_request(self, url, maximum_bytes, deadline):
+                del maximum_bytes, deadline
+                time.sleep(1.05)
+                return HttpsResponse(
+                    200, None, "text/plain", b"late", "93.184.216.34", url
+                )
+
+        web = SlowResponse(
+            search_impl=lambda **_kwargs: {},
+            workspaces={"life-a": self.workspace},
+            timeout_seconds=1,
+            maximum_redirects=0,
+            total_timeout_seconds=1,
+        )
+        with self.assertRaisesRegex(SafeWebError, "WEB_TOTAL_TIMEOUT"):
+            web.web_fetch(
+                "life-a", {"url": "https://example.com/late", "prompt": None}
+            )
+
+    def test_absolute_watchdog_starts_before_tls_handshake(self) -> None:
+        class SlowHandshake:
+            def wrap_socket(self, connection, *, server_hostname):
+                del server_hostname
+                timeout = time.monotonic() + 0.5
+                while connection.fileno() != -1 and time.monotonic() < timeout:
+                    time.sleep(0.005)
+                if connection.fileno() != -1:
+                    raise AssertionError("TLS transport was not closed by the deadline")
+                raise OSError("deadline closed TLS handshake transport")
+
+        web = SafeWeb(
+            search_impl=lambda **_kwargs: {},
+            workspaces={"life-a": self.workspace},
+            timeout_seconds=1,
+            maximum_redirects=0,
+            total_timeout_seconds=1,
+        )
+        web._ssl_context = SlowHandshake()
+        client, peer = socket.socketpair()
+        deadline = _ActionDeadline(1)
+        deadline.expires_at = time.monotonic() + 0.05
+        started = time.monotonic()
+        try:
+            with (
+                patch(
+                    "host.safe_web._public_addresses",
+                    return_value=("93.184.216.34",),
+                ),
+                patch.object(web, "_connect", return_value=client),
+                self.assertRaisesRegex(SafeWebError, "WEB_TOTAL_TIMEOUT"),
+            ):
+                web._one_request(
+                    "https://example.com/slow-handshake", 1_024, deadline
+                )
+        finally:
+            peer.close()
+        self.assertLess(time.monotonic() - started, 0.3)
 
 
 if __name__ == "__main__":

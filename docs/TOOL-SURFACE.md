@@ -11,11 +11,11 @@ current target-card ref, or verifier contract ref.
 
 | Tool family | Agent supplies | Host fills / enforces | Mathematical use |
 |---|---|---|---|
-| `portfolio_list` | cursor, bounded page size | pinned neutral projection and projection hash | inspect all eligible problems without curator ranking |
-| `target_get` | target id | exact active target-card bytes/ref/hash | study statement, baseline, risks and verifier contract |
+| `portfolio_list` | cursor, bounded page size | M01: pinned neutral 14-target ID/ref/hash index, same set/card bytes for every life, plus a host-recorded deterministic rotation of only the listing start; C0: only the fixed audited degree--diameter index row | enumerate the whole eligible pool without treating source/rotated order as ranking; detailed semantics require `target_get` |
+| `target_get` | target id | exact eligible target-card bytes/ref/hash, role, hard gates, claim scope and evidence tier | study statement, status caveats, success/partial criteria, risks and verifier contract; every card must be read before S0 can seal |
 | `seal_selection` | attack/abstain decision, ranked choices, alternatives, judgment, evidence refs | S0 phase, campaign/life, projection hash, barrier id; exactly one immutable ballot | make an independent research choice before seeing peers |
 | `read_released_ballots` | cursor, bounded page size | only the complete barrier-released ballot set and its hash | learn peer choices after—not during—S0 |
-| `commit_route` | decision, selected target id, route, uncertainty, stop condition, replication intent, peer triggers | ballot/ref, release/ref, resolved active target/card, initial attempt ref | keep, join or change route after peer reveal |
+| `commit_route` | decision, selected target id, route, uncertainty, stop condition, replication intent, peer triggers | ballot/ref, release/ref, resolved eligible target/card, initial attempt ref | keep, join or change route after peer reveal |
 | `pivot` | new target id or same-target route, reason, trigger refs, new stop condition | current/previous route and target refs, phase, snapshot; atomically changes session route state | react to overlap, negative evidence or a better opportunity |
 | `publish_update` | update kind, title, summary/body, modality, agent-local evidence label, relations, previously returned `artifact_submission_refs`, next Needs | campaign/life, current target/card, route/attempt refs, snapshot, exact artifact refs resolved from same-target artifact-submission records | checkpoint, post Need, challenge, synthesize, report a target-candidate result, auxiliary result or handoff |
 | PMW raw read/write | bounded lexical query, exact admission ref, raw content and parents | capability, snapshot authorization, limits and provenance; every write returns genuine before/after snapshot refs | preserve exploratory material that does not pretend to satisfy typed protocol state |
@@ -28,6 +28,30 @@ current target-card ref, or verifier contract ref.
 | `web_search` / `web_fetch` | query/URL and bounds | broker credentials, provenance, pagination/output cap | current literature and status audit |
 | `lean_scout_*` | Lean query/snippet/tactics | pinned project/cache, route-neutral descriptions; no proof authority | discover APIs and test small formal fragments when useful |
 | `long_job_start/status/cancel` | command/job spec, resource/time bounds | durable job id, sandbox, logs, lifecycle/output budgets, workspace audit at start/monitor/status/terminal and process-group kill on violation | run SAT/search/CAS jobs without blocking the research turn or losing provenance |
+
+## Action timing contract
+
+The host freezes a complete per-action deadline map and passes it to the tool
+extension as canonical configuration. Agents cannot request a larger remote
+deadline. Ordinary broker actions use 30 seconds; `web_search` uses 45 seconds,
+`long_job_status` 75 seconds, Web fetch/download 195 seconds, and
+`submit_artifact` 540 seconds at the bridge. Search has a 30-second worker
+budget and at most 35 seconds including cleanup; the other corresponding host
+totals are 60, 180 and 510 seconds. These margins leave bounded
+transport/unwind headroom. These are absolute elapsed-time budgets, not
+inactivity timers.
+
+Search is a killable process-group worker, and Web applies one total across
+DNS, connect, the TLS handshake, redirects, streaming and post-processing; its
+transport watchdog is armed before TLS begins. Artifact submission reserves a
+30-second tail before starting its irreversible world admission and never
+turns an already-admitted record into a timeout response. Local filesystem
+and `fsync` calls are not represented as magically preemptible. Instead, a
+timed-out request remains counted until its handler has really returned. At
+the terminal boundary the broker seals all lives and drains queued plus active
+work before any authoritative world snapshot or wave settlement. Failure to
+quiesce inside the frozen 555-second terminal budget is an apparatus failure,
+not a successful research result.
 
 ## Canonical-envelope rules
 
@@ -52,6 +76,16 @@ current target-card ref, or verifier contract ref.
   or a no-sorry Lean root only when the target card explicitly freezes its
   statement, environment, and independent clean-build authority. Such closure
   remains scoped to that exact target condition and does not certify novelty.
+  In particular, `experimental_active` is an experiment-eligibility tier, not
+  strict activation. A PASS there is a machine-accepted frozen condition and
+  does not imply independent verifier review, current-record status, novelty,
+  or Lean closure. AIM #60 additionally retains `open_status=fail`, so its PASS
+  can establish only the stated finite instance.
+  In this campaign version every current target-candidate closure path is an
+  exact executable verifier. `proof_assistant` denotes pinned upstream
+  statement metadata, not a live Lean-root admission path; submitted Lean is
+  auxiliary unless a future target version adds and audits that separate
+  authority.
 - Artifact publication is an explicit two-step chain: `submit_artifact` returns
   an `artifact_submission_ref`, then `publish_update` cites it in
   `artifact_submission_refs`. `verifier_feedback` accepts the same singular

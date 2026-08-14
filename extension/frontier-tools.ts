@@ -27,7 +27,6 @@ const PROTOCOL = "PMW_PI_AGENT_TOOLS_DISCOVERY_1";
 const AUTH_DOMAIN = Buffer.from("PMW_PF5B_PI_TOOL_CHANNEL_AUTH\0", "ascii");
 const MAX_REQUEST_BYTES = 524_288;
 const MAX_RESPONSE_BYTES = 262_144;
-const SOCKET_TIMEOUT_MS = 30_000;
 const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true });
 const PROVIDER_AUDIT_SCHEMA = "PMW_PI_PROVIDER_TRANSPORT_AUDIT_1";
 const PROVIDER_AUDIT_DOMAIN = Buffer.from("PMW_PI_PROVIDER_TRANSPORT_AUDIT_1\0", "ascii");
@@ -284,6 +283,27 @@ const REMOTE_TOOLS = [
   "seal_selection", "submit_artifact", "target_get", "verifier_feedback",
   "web_download", "web_fetch", "web_search",
 ] as const;
+
+// The host freezes a separate absolute response deadline for every remote
+// action.  This is deliberately not a tool parameter: mathematical content
+// cannot enlarge a verifier, Web, or long-poll transport budget.  Requiring a
+// canonical, exact-key map also makes extension/host surface drift fail closed.
+const REMOTE_ACTION_DEADLINES_MS = (() => {
+  const encoded = requiredEnvironment("PMW_REMOTE_ACTION_DEADLINES_JSON", 8_192);
+  let parsed: unknown;
+  try { parsed = JSON.parse(encoded); } catch { throw new ToolBridgeError("CONFIGURATION_ERROR"); }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)
+    || canonicalJson(parsed) !== encoded
+    || !exactKeys(parsed as Record<string, unknown>, REMOTE_TOOLS)) {
+    throw new ToolBridgeError("CONFIGURATION_ERROR");
+  }
+  const values = parsed as Record<string, unknown>;
+  if (Object.values(values).some((value) => !Number.isSafeInteger(value)
+    || (value as number) < 1 || (value as number) > 900_000)) {
+    throw new ToolBridgeError("CONFIGURATION_ERROR");
+  }
+  return Object.freeze(values as Record<string, number>);
+})();
 const LOCAL_TOOLS = ["bash"] as const;
 const extensionTools = [...REMOTE_TOOLS, ...LOCAL_TOOLS].sort();
 const fullAllowlist = requiredEnvironment("PMW_TOOL_ALLOWLIST", 8_192).split(",").sort();
@@ -357,23 +377,29 @@ async function callBroker(
     let size = 0;
     const chunks: Buffer[] = [];
     const connection = createConnection({ path: SOCKET_PATH });
+    const responseDeadlineMs = REMOTE_ACTION_DEADLINES_MS[action];
+    if (responseDeadlineMs === undefined) {
+      connection.destroy();
+      rejectPromise(new ToolBridgeError("CONFIGURATION_ERROR"));
+      return;
+    }
+    const deadlineTimer = setTimeout(() => finishError("TIMEOUT"), responseDeadlineMs);
     const finishError = (code: string) => {
       if (settled) return;
       settled = true;
+      clearTimeout(deadlineTimer);
       signal?.removeEventListener("abort", abort);
       connection.destroy();
       rejectPromise(new ToolBridgeError(code));
     };
     const abort = () => finishError("ABORTED");
     signal?.addEventListener("abort", abort, { once: true });
-    connection.setTimeout(SOCKET_TIMEOUT_MS);
     connection.once("connect", () => connection.end(payload));
     connection.on("data", (chunk: Buffer) => {
       size += chunk.length;
       if (size > MAX_RESPONSE_BYTES + 1) finishError("RESULT_LIMIT_EXCEEDED");
       else chunks.push(chunk);
     });
-    connection.once("timeout", () => finishError("TIMEOUT"));
     connection.once("error", () => finishError("BROKER_UNAVAILABLE"));
     connection.once("end", () => {
       if (settled) return;
@@ -386,6 +412,7 @@ async function callBroker(
         if (canonicalJson(parsed) !== text) throw new ToolBridgeError("BROKER_PROTOCOL_ERROR");
         const response = validateResponse(parsed, action, toolCallId);
         settled = true;
+        clearTimeout(deadlineTimer);
         signal?.removeEventListener("abort", abort);
         resolvePromise(response);
       } catch (error) {
@@ -646,18 +673,18 @@ export default function registerFrontierTools(pi: ExtensionAPI) {
 
   const definitions: RemoteDefinition[] = [
     {
-      name: "portfolio_list", label: "List Active Portfolio",
-      description: "List every independently activated target in the neutral projection. S0 exposes no curator ranking and no peer ballot.",
+      name: "portfolio_list", label: "List Eligible Experimental Portfolio",
+      description: "Page the treatment's neutral target index. In multi-target selection every life has the same IDs and exact card bytes, while a host-recorded deterministic per-life rotation changes only the listing start and is never a rank; use limit=64 to obtain the current 14-card pool in one page. Each row is only an ID/ref/hash index, so call target_get for every card before sealing. A fixed-target apparatus treatment exposes only its host-bound singleton. S0 exposes no curator ranking or peer ballot.",
       parameters: Page,
     },
     {
-      name: "target_get", label: "Get Target Card",
-      description: "Load the exact active target card: statement, frozen baseline, success/partial criteria, risks, verifier contract and budget.",
+      name: "target_get", label: "Get Eligible Target Card",
+      description: "Load an exact eligible card with its experimental role, hard gates, claim scope, formalization level, statement, success/partial criteria, risks and verifier contract. A machine PASS closes only the frozen candidate condition; it does not establish strict activation, novelty, current status or Lean closure.",
       parameters: Type.Object({ target_id: TargetId }, { additionalProperties: false }),
     },
     {
       name: "seal_selection", label: "Seal Independent Selection",
-      description: "Seal exactly one short S0 independent route memo before any peer ballot or inherited research graph is visible.",
+      description: "After paging the whole eligible index and reading every card, seal exactly one short S0 independent route memo before any peer ballot or inherited research graph is visible.",
       parameters: Type.Object({
         decision: Type.Union([Type.Literal("ATTACK"), Type.Literal("ABSTAIN_NEEDS_AUDIT")]),
         primary_target_id: Type.Union([TargetId, Type.Null()]),

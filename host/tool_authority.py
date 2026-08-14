@@ -14,6 +14,7 @@ import json
 from pathlib import Path
 import re
 import threading
+import time
 from typing import Callable, Mapping, Sequence
 
 from host.artifacts import ArtifactError, ArtifactStore
@@ -22,6 +23,9 @@ from host.portfolio_world import PortfolioWorld, PortfolioWorldError
 from host.safe_web import SafeWeb, SafeWebError
 from host.tool_broker import ToolBrokerError, ToolHandler
 from host.verifier_runner import VerifierRunner, VerifierRunnerError
+
+
+SUBMIT_ARTIFACT_NONVERIFIER_OVERHEAD_SECONDS = 30
 
 
 REMOTE_ACTIONS = frozenset({
@@ -54,6 +58,7 @@ REMOTE_ACTIONS = frozenset({
 _ADMISSION_REF = re.compile(r"^admission/sha256/[0-9a-f]{64}$")
 _SNAPSHOT_REF = re.compile(r"^snapshot/sha256/[0-9a-f]{64}$")
 _CURSOR = re.compile(r"^c1\.([A-Za-z0-9_-]{1,1024})\.([0-9a-f]{16})$")
+_TARGET_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,127}$")
 
 S0_ACTIVE = "S0_ACTIVE"
 S0_SEALED = "S0_SEALED"
@@ -286,17 +291,47 @@ class FrontierToolAuthority:
             }
             for life_id in self.world.life_ids
         }
+        self._selection_orientation: dict[str, dict[str, object]] = {}
+        eligible_target_ids: frozenset[str] | None = None
+        for life_id in self.world.life_ids:
+            view = self.world.portfolio_list(life_id)
+            rows = view.get("targets")
+            if type(rows) is not list or any(type(row) is not dict for row in rows):
+                raise ValueError("invalid portfolio orientation view")
+            ordered = tuple(str(row.get("target_id")) for row in rows)
+            visible = frozenset(ordered)
+            if (
+                not ordered
+                or len(ordered) != len(visible)
+                or any(_TARGET_ID.fullmatch(target_id) is None for target_id in ordered)
+                or view.get("presentation_order_policy")
+                != "LIFE_SPECIFIC_DETERMINISTIC_ROTATION_NO_PRIORITY"
+                or type(view.get("presentation_offset")) is not int
+                or type(view.get("presentation_order_sha256")) is not str
+                or re.fullmatch(
+                    r"[0-9a-f]{64}", str(view.get("presentation_order_sha256"))
+                ) is None
+            ):
+                raise ValueError("invalid portfolio orientation view")
+            if eligible_target_ids is None:
+                eligible_target_ids = visible
+            elif visible != eligible_target_ids:
+                raise ValueError("life portfolio sets differ")
+            self._selection_orientation[life_id] = {
+                "expected": visible,
+                "listed": set(),
+                "cards_read": set(),
+                "presentation_offset": view["presentation_offset"],
+                "presentation_order_sha256": view["presentation_order_sha256"],
+            }
+        assert eligible_target_ids is not None
+        self._eligible_target_ids = eligible_target_ids
         if set(self.phase_gate.snapshot()) != set(self.world.life_ids):
             raise ValueError("phase-gate life set differs from world")
         if fixed_target_id is not None:
-            first_life = self.world.life_ids[0]
-            visible = self.world.portfolio_list(first_life).get("targets")
             if (
                 type(fixed_target_id) is not str
-                or type(visible) is not list
-                or len(visible) != 1
-                or type(visible[0]) is not dict
-                or visible[0].get("target_id") != fixed_target_id
+                or self._eligible_target_ids != frozenset({fixed_target_id})
             ):
                 raise ValueError("fixed-target authority/world mismatch")
         self.fatal_sink = fatal_sink or (lambda _event: None)
@@ -418,19 +453,42 @@ class FrontierToolAuthority:
     def _portfolio_list(self, life_id: str, arguments: Mapping[str, object]) -> dict[str, object]:
         args = _exact(arguments, {"cursor", "limit"})
         result = self.world.portfolio_list(life_id)
+        order_sha = result["presentation_order_sha256"]
         page = _page(
             result["targets"],
             arguments=args,
-            namespace="portfolio",
+            namespace=f"portfolio:{life_id}:{order_sha}",
             snapshot_ref=f"snapshot/sha256/{result['projection_sha256']}",
         )
-        return {**page, "schema": result["schema"], "projection_sha256": result["projection_sha256"]}
+        with self._coordination_lock:
+            orientation = self._selection_orientation[life_id]
+            if (
+                result["presentation_offset"] != orientation["presentation_offset"]
+                or order_sha != orientation["presentation_order_sha256"]
+            ):
+                raise ToolBrokerError("PORTFOLIO_PRESENTATION_DRIFT")
+            listed = orientation["listed"]
+            assert type(listed) is set
+            listed.update(str(item["target_id"]) for item in page["items"])
+        return {
+            **page,
+            "schema": result["schema"],
+            "projection_sha256": result["projection_sha256"],
+            "presentation_order_policy": result["presentation_order_policy"],
+            "presentation_offset": result["presentation_offset"],
+            "presentation_order_sha256": order_sha,
+        }
 
     def _target_get(self, life_id: str, arguments: Mapping[str, object]) -> dict[str, object]:
         args = _exact(arguments, {"target_id"})
         if type(args.get("target_id")) is not str:
             raise ToolBrokerError("MALFORMED_ARGUMENTS")
-        return self.world.target_get(life_id, args["target_id"])
+        result = self.world.target_get(life_id, args["target_id"])
+        with self._coordination_lock:
+            cards_read = self._selection_orientation[life_id]["cards_read"]
+            assert type(cards_read) is set
+            cards_read.add(args["target_id"])
+        return result
 
     def _seal_selection(self, life_id: str, arguments: Mapping[str, object]) -> dict[str, object]:
         if self.fixed_target_id is not None and not (
@@ -440,6 +498,13 @@ class FrontierToolAuthority:
             and arguments.get("serious_alternatives") == []
         ):
             raise ToolBrokerError("C0_FIXED_TARGET_PROTOCOL_VIOLATION")
+        with self._coordination_lock:
+            orientation = self._selection_orientation[life_id]
+            expected = orientation["expected"]
+            listed = orientation["listed"]
+            cards_read = orientation["cards_read"]
+            if listed != expected or cards_read != expected:
+                raise ToolBrokerError("S0_PORTFOLIO_ORIENTATION_INCOMPLETE")
         result = self.world.seal_selection(life_id, arguments)
         self.phase_gate.selection_sealed(life_id)
         return result
@@ -889,6 +954,19 @@ class FrontierToolAuthority:
         target_id = context.get("target_id")
         if type(target_id) is not str:
             raise ToolBrokerError("ROUTE_NOT_COMMITTED")
+        binding = self.verifiers.bindings.get(target_id)
+        if binding is None:
+            raise ToolBrokerError("UNKNOWN_TARGET")
+        action_deadline = (
+            time.monotonic()
+            + binding.timeout_seconds
+            + 3 * SUBMIT_ARTIFACT_NONVERIFIER_OVERHEAD_SECONDS
+        )
+
+        def require_action_deadline(*, reserve_seconds: float = 0) -> None:
+            if time.monotonic() >= action_deadline - reserve_seconds:
+                raise ToolBrokerError("SUBMIT_ARTIFACT_HOST_TOTAL_TIMEOUT")
+
         receipt = self.artifacts.capture(
             life_id=life_id,
             relative_path=args.get("path"),
@@ -896,9 +974,7 @@ class FrontierToolAuthority:
             claim_kind=args.get("claim_kind"),
             statement=args.get("statement"),
         )
-        binding = self.verifiers.bindings.get(target_id)
-        if binding is None:
-            raise ToolBrokerError("UNKNOWN_TARGET")
+        require_action_deadline()
         verifier_error: str | None = None
         if args["submission_kind"] == "TARGET_CANDIDATE":
             try:
@@ -907,6 +983,10 @@ class FrontierToolAuthority:
                     target_id=target_id,
                     artifact_receipt=receipt,
                     artifact_path=self.artifacts.object_path(str(receipt["artifact_ref"])),
+                    deadline_monotonic=(
+                        action_deadline
+                        - SUBMIT_ARTIFACT_NONVERIFIER_OVERHEAD_SECONDS
+                    ),
                 )
             except VerifierRunnerError as exc:
                 verifier_error = exc.code
@@ -953,6 +1033,14 @@ class FrontierToolAuthority:
                     "stderr_log_ref": None,
                 },
             }
+        # Do not begin the irreversible PMW admission unless its frozen
+        # commit/delivery tail is still available.  Once the world commit has
+        # started, broker quiescence—not a post-commit clock check—owns the
+        # terminal boundary: an admitted artifact must never be reported as a
+        # failed tool call merely because local persistence crossed the clock.
+        require_action_deadline(
+            reserve_seconds=SUBMIT_ARTIFACT_NONVERIFIER_OVERHEAD_SECONDS
+        )
         admitted = self.world.record_artifact_submission(life_id, receipt, verification)
         return {
             **admitted,

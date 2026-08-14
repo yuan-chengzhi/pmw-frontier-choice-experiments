@@ -30,6 +30,11 @@ class PhaseSession(Protocol):
     ) -> Mapping[str, object]: ...
 
 
+class QuiescenceBroker(Protocol):
+    def quiesce_and_wait(self, life_ids: tuple[str, ...] | None = None) -> None: ...
+    def is_quiescent(self, life_ids: tuple[str, ...]) -> bool: ...
+
+
 def _failure(error: BaseException, fallback: str) -> dict[str, str]:
     code = getattr(error, "code", None)
     detail = getattr(error, "detail", None)
@@ -95,6 +100,7 @@ class TwoPhaseCoordinator:
         projection_sha256: str,
         world: PortfolioWorld,
         phase_gate: LifeToolGate,
+        broker: QuiescenceBroker,
         sessions: Mapping[str, PhaseSession],
         evidence_path: Path,
     ) -> None:
@@ -102,6 +108,7 @@ class TwoPhaseCoordinator:
         self.projection_sha256 = projection_sha256
         self.world = world
         self.phase_gate = phase_gate
+        self.broker = broker
         self.sessions = dict(sessions)
         self.evidence_path = Path(evidence_path)
         expected = set(world.life_ids)
@@ -110,6 +117,8 @@ class TwoPhaseCoordinator:
             or self.evidence_path.exists()
             or set(self.sessions) != expected
             or set(self.phase_gate.snapshot()) != expected
+            or not callable(getattr(self.broker, "quiesce_and_wait", None))
+            or not callable(getattr(self.broker, "is_quiescent", None))
             or not expected
         ):
             raise ValueError("coordinator life/evidence configuration mismatch")
@@ -287,6 +296,16 @@ class TwoPhaseCoordinator:
                     ),
                 }
                 self.phase_gate.failed(life_id)
+        try:
+            await asyncio.to_thread(
+                self.broker.quiesce_and_wait, tuple(sorted(self.sessions))
+            )
+        except BaseException as exc:
+            raise CoordinatorError(
+                "BROKER_QUIESCENCE_FAILED", type(exc).__name__
+            ) from exc
+        if not self.broker.is_quiescent(tuple(sorted(self.sessions))):
+            raise CoordinatorError("BROKER_QUIESCENCE_FAILED", "state mismatch")
         receipt = {
             "schema": "PMW_FRONTIER_TWO_PHASE_WAVE_RECEIPT_1",
             "campaign_id": self.campaign_id,
@@ -357,6 +376,7 @@ class FixedTargetCoordinator(TwoPhaseCoordinator):
         projection_sha256: str,
         world: PortfolioWorld,
         phase_gate: LifeToolGate,
+        broker: QuiescenceBroker,
         sessions: Mapping[str, PhaseSession],
         evidence_path: Path,
     ) -> None:
@@ -366,6 +386,7 @@ class FixedTargetCoordinator(TwoPhaseCoordinator):
             projection_sha256=projection_sha256,
             world=world,
             phase_gate=phase_gate,
+            broker=broker,
             sessions=sessions,
             evidence_path=evidence_path,
         )

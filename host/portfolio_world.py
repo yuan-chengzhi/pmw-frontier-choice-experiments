@@ -433,8 +433,51 @@ def _target_verifier_id(card: Mapping[str, object]) -> str:
         type(verifier_id) is not str
         or re.fullmatch(r"[A-Za-z0-9._:/-]{1,200}", verifier_id) is None
     ):
-        raise PortfolioWorldError("MALFORMED_ACTIVE_TARGET_CARD")
+        raise PortfolioWorldError("MALFORMED_ELIGIBLE_TARGET_CARD")
     return verifier_id
+
+
+def _target_portfolio_semantics(card: Mapping[str, object]) -> dict[str, object]:
+    role = card.get("portfolio_role")
+    strict_stage = card.get("strict_stage")
+    hard_gates = card.get("hard_gates")
+    formalization_level = card.get("formalization_level")
+    claim_scope = card.get("claim_scope")
+    verification_mode = card.get("verification_mode")
+    if (
+        role not in {"audited_active", "experimental_active"}
+        or strict_stage not in {"active", "curated"}
+        or (role == "audited_active") != (strict_stage == "active")
+        or formalization_level not in {"proof_assistant", "executable_spec"}
+        or claim_scope not in {
+            "FULL_PROBLEM", "RECORD_IMPROVEMENT", "BOUNDED_COUNTEREXAMPLE",
+            "FINITE_INSTANCE", "PARAMETER_RANGE", "SUBCLASS_RESULT",
+            "FORMALIZATION_MILESTONE",
+        }
+        or type(verification_mode) is not str
+        or re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,127}", verification_mode) is None
+        or type(hard_gates) is not dict
+        or set(hard_gates) != {
+            "exact_target", "open_status", "reproducibility",
+            "valuable_partial_progress", "verification_path",
+        }
+        or any(
+            value not in {"pass", "fail", "conditional", "unknown"}
+            for value in hard_gates.values()
+        )
+    ):
+        raise PortfolioWorldError("MALFORMED_ELIGIBLE_TARGET_CARD")
+    return _clone({
+        "portfolio_role": role,
+        "strict_stage": strict_stage,
+        "hard_gates": hard_gates,
+        "formalization_level": formalization_level,
+        "claim_scope": claim_scope,
+        "verification_mode": verification_mode,
+        "machine_pass_claim": "EXACT_FROZEN_PREDICATE_ACCEPTED",
+        "machine_pass_is_lean_root_closure": False,
+        "machine_pass_is_strict_research_conclusion": False,
+    })
 
 
 def _verify_pmw_pin() -> None:
@@ -614,7 +657,7 @@ class PortfolioWorld:
             target_id = card.get("target_id")
             card_sha256 = card.get("target_card_sha256")
             if (
-                card.get("stage") != "active"
+                card.get("stage") != "experimental_eligible"
                 or type(target_id) is not str
                 or re.fullmatch(r"[a-z0-9][a-z0-9-]{0,127}", target_id) is None
                 or target_id in self._target_cards
@@ -624,8 +667,9 @@ class PortfolioWorld:
                 or card.get("target_card_ref")
                 != f"target-card/sha256/{card_sha256}"
             ):
-                raise PortfolioWorldError("MALFORMED_ACTIVE_TARGET_CARD")
+                raise PortfolioWorldError("MALFORMED_ELIGIBLE_TARGET_CARD")
             _target_verifier_id(card)
+            _target_portfolio_semantics(card)
             self._target_cards[target_id] = card
 
         capabilities = (
@@ -642,7 +686,7 @@ class PortfolioWorld:
         self._broker = GitWorldBroker(self.world_repo, world_ref=WORLD_REF)
         self._initialize_dispatchers()
 
-        # The fresh world receives exactly active target-card records.  There is
+        # The fresh world receives exactly experimental-eligible target-card records.  There is
         # no campaign summary, predecessor import, or hidden mathematical seed.
         for target_id in sorted(self._target_cards):
             card = self._target_cards[target_id]
@@ -1049,7 +1093,7 @@ class PortfolioWorld:
                 type(target_id) is str
                 and target_id not in self._target_cards
                 and type(card) is dict
-                and card.get("stage") == "active"
+                and card.get("stage") == "experimental_eligible"
                 and card.get("target_id") == target_id
                 and type(card_sha) is str
                 and len(card_sha) == 64
@@ -1062,6 +1106,7 @@ class PortfolioWorld:
             )
             try:
                 _target_verifier_id(card)
+                _target_portfolio_semantics(card)
             except PortfolioWorldError:
                 _recovery_require(False)
             self._require_recovery_actor(admission, "host")
@@ -1668,6 +1713,7 @@ class PortfolioWorld:
             "schema", "campaign_id", "life_id", "target_id",
             "target_card_ref", "route_commit_ref", "artifact_receipt",
             "verifier_result", "verification_scope", "authority_effect",
+            "portfolio_semantics",
         })
         life_id = content["life_id"]
         target_id = content["target_id"]
@@ -1690,6 +1736,8 @@ class PortfolioWorld:
             == "EXACT_TARGET_AND_ARTIFACT_ONLY"
             and content["authority_effect"]
             == "RECORDED_WITHOUT_MATHEMATICAL_CLOSURE_PROMOTION"
+            and content["portfolio_semantics"]
+            == _target_portfolio_semantics(self._target_cards[target_id])
         )
         receipt = _validated_artifact_receipt(
             content["artifact_receipt"], expected_life_id=life_id
@@ -1920,6 +1968,18 @@ class PortfolioWorld:
             self._require_life(life_id)
             if self._phase in {RELEASING, FAILED_CLOSED}:
                 raise PortfolioWorldError("WORLD_ACCESS_BLOCKED")
+            ordered_target_ids = sorted(self._target_cards)
+            life_index = self.life_ids.index(life_id)
+            offset = (len(ordered_target_ids) * life_index) // len(self.life_ids)
+            presented_target_ids = (
+                ordered_target_ids[offset:] + ordered_target_ids[:offset]
+            )
+            presentation_order_sha256 = _sha256({
+                "domain": "PMW_FRONTIER_PRESENTATION_ORDER_1",
+                "life_id": life_id,
+                "projection_sha256": self.projection_sha256,
+                "target_ids": presented_target_ids,
+            })
             rows = [
                 {
                     "target_id": target_id,
@@ -1929,11 +1989,14 @@ class PortfolioWorld:
                     ],
                     "target_card_sha256": self._target_cards[target_id]["target_card_sha256"],
                 }
-                for target_id in sorted(self._target_cards)
+                for target_id in presented_target_ids
             ]
             return {
                 "schema": "PMW_FRONTIER_PORTFOLIO_PAGE_1",
                 "projection_sha256": self.projection_sha256,
+                "presentation_order_policy": "LIFE_SPECIFIC_DETERMINISTIC_ROTATION_NO_PRIORITY",
+                "presentation_offset": offset,
+                "presentation_order_sha256": presentation_order_sha256,
                 "targets": _clone(rows),
             }
 
@@ -2015,8 +2078,7 @@ class PortfolioWorld:
                 target_id = row["target_id"]
                 if (
                     type(target_id) is not str
-                    or target_id not in self._target_cards
-                    or target_id == ranked[0]
+                    or target_id not in ranked[1:]
                     or target_id in seen
                 ):
                     raise PortfolioWorldError("MALFORMED_AGENT_ARGUMENTS")
@@ -2367,6 +2429,7 @@ class PortfolioWorld:
                         "target_card_ref", "route_commit_ref",
                         "artifact_receipt", "verifier_result",
                         "verification_scope", "authority_effect",
+                        "portfolio_semantics",
                     }
                 ):
                     raise PortfolioWorldError("NOT_ARTIFACT_SUBMISSION")
@@ -2537,6 +2600,9 @@ class PortfolioWorld:
                 "verifier_result": result,
                 "verification_scope": "EXACT_TARGET_AND_ARTIFACT_ONLY",
                 "authority_effect": "RECORDED_WITHOUT_MATHEMATICAL_CLOSURE_PROMOTION",
+                "portfolio_semantics": _target_portfolio_semantics(
+                    self._target_cards[target_id]
+                ),
             }
             artifact_submission_ref, base_snapshot_ref, snapshot_ref = self._admit(
                 actor_id="host",
@@ -2576,6 +2642,7 @@ class PortfolioWorld:
                     "schema", "campaign_id", "life_id", "target_id",
                     "target_card_ref", "route_commit_ref", "artifact_receipt",
                     "verifier_result", "verification_scope", "authority_effect",
+                    "portfolio_semantics",
                 }
             ):
                 raise PortfolioWorldError("NOT_ARTIFACT_SUBMISSION")
@@ -2587,6 +2654,7 @@ class PortfolioWorld:
                 "verifier_result": _clone(record["verifier_result"]),
                 "verification_scope": record["verification_scope"],
                 "authority_effect": record["authority_effect"],
+                "portfolio_semantics": _clone(record["portfolio_semantics"]),
             }
 
     def pmw_records(
