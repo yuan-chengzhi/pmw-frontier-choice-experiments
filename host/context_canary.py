@@ -28,9 +28,17 @@ from typing import Any, Mapping
 
 from host.context_probe import (
     CANARY_CAPABILITY,
+    CANARY_MAXIMUM_PROXY_CONNECT_REQUESTS,
     CANARY_MAXIMUM_INPUT_TOKENS,
     CANARY_MINIMUM_INPUT_TOKENS,
+    CANARY_NO_PROXY,
     CANARY_POSTHOC_OUTPUT_TOKEN_LIMIT,
+    CANARY_PROVIDER_APPLICATION_METHOD,
+    CANARY_PROVIDER_APPLICATION_ORIGIN,
+    CANARY_PROVIDER_APPLICATION_PATH,
+    CANARY_PROXY_CONNECT_METHOD,
+    CANARY_PROXY_CONNECT_ORIGIN,
+    CANARY_PROXY_CONNECT_PATH,
     CANARY_TRANSPORT,
     CONFIGURED_CONTEXT_WINDOW_TOKENS,
     MEASUREMENT_AUTHORITY,
@@ -62,9 +70,19 @@ APPARATUS_PATHS = (
     "scripts/context_canary.py",
     "scripts/readiness.py",
 )
-CONSENT_SCHEMA = "PMW_OPENAI_CODEX_OAUTH_CONTEXT_CANARY_CONSENT_2"
-ATTEMPT_SCHEMA = "PMW_PI_CONTEXT_CAPABILITY_PROBE_ATTEMPT_2"
-REPORT_SCHEMA = "PMW_PI_CONTEXT_CAPABILITY_PROBE_2"
+CONSENT_SCHEMA = "PMW_OPENAI_CODEX_OAUTH_CONTEXT_CANARY_CONSENT_3"
+ATTEMPT_SCHEMA = "PMW_PI_CONTEXT_CAPABILITY_PROBE_ATTEMPT_3"
+REPORT_SCHEMA = "PMW_PI_CONTEXT_CAPABILITY_PROBE_3"
+FAILURE_STAGES = frozenset({
+    "TRANSPORT_EXECUTION_FAILURE",
+    "OBSERVATION_CONTRACT_FAILURE",
+    "TRANSPORT_AUDIT_FAILURE",
+    "RECEIPT_BOUNDARY_FAILURE",
+})
+# A failed/malformed trace is not constrained by the valid EVENT_2 maximum of
+# 40 rows.  This larger cap applies only to best-effort failure metadata; the
+# raw owner-held file remains authoritative and no malformed trace is admitted.
+MAXIMUM_FAILURE_AUDIT_EVENT_COUNT = 264
 PASS_ATTEMPT_FIELDS = frozenset({
     "schema",
     "status",
@@ -136,11 +154,25 @@ PASS_REPORT_FIELDS = frozenset({
     "transport_audit_sha256",
     "before_provider_request_count",
     "after_provider_response_count",
+    "raw_http_event_count",
     "raw_http_request_count",
-    "raw_http_unknown_or_nonprovider_request_count",
-    "raw_http_method",
-    "raw_http_origin",
-    "raw_http_path",
+    "provider_application_request_count",
+    "provider_application_send_headers_count",
+    "provider_application_response_headers_count",
+    "provider_application_response_status",
+    "provider_application_post_response_error_count",
+    "provider_application_method",
+    "provider_application_origin",
+    "provider_application_path",
+    "proxy_connect_request_count",
+    "proxy_connect_send_headers_count",
+    "proxy_connect_response_headers_count",
+    "proxy_connect_request_error_count",
+    "proxy_connect_request_maximum",
+    "proxy_connect_method",
+    "proxy_connect_origin",
+    "proxy_connect_path",
+    "disallowed_raw_http_request_count",
     "campaign_state_unchanged",
     "campaign_git_head",
     "campaign_git_tree",
@@ -286,6 +318,70 @@ def _exclusive_json(path: Path, value: object) -> None:
         raise
 
 
+def _best_effort_failure_audit_binding(path: Path) -> dict[str, object]:
+    """Bind a partial raw audit without allowing diagnostics to mask failure."""
+
+    descriptor: int | None = None
+    try:
+        metadata = path.lstat()
+        if (
+            path.is_symlink()
+            or not stat.S_ISREG(metadata.st_mode)
+            or metadata.st_nlink != 1
+            or metadata.st_uid != os.getuid()
+            or metadata.st_mode & 0o077
+            or not 0 <= metadata.st_size <= 65_536
+        ):
+            return {}
+        descriptor = os.open(
+            path,
+            os.O_RDONLY
+            | getattr(os, "O_CLOEXEC", 0)
+            | getattr(os, "O_NOFOLLOW", 0),
+        )
+        opened = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(opened.st_mode)
+            or opened.st_dev != metadata.st_dev
+            or opened.st_ino != metadata.st_ino
+            or opened.st_size != metadata.st_size
+        ):
+            return {}
+        chunks: list[bytes] = []
+        remaining = 65_537
+        while remaining > 0:
+            chunk = os.read(descriptor, min(remaining, 65_537))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        raw = b"".join(chunks)
+        final = os.fstat(descriptor)
+        if (
+            len(raw) > 65_536
+            or final.st_dev != opened.st_dev
+            or final.st_ino != opened.st_ino
+            or final.st_size != opened.st_size
+            or len(raw) != opened.st_size
+        ):
+            return {}
+        event_count = sum(bool(line) for line in raw.splitlines())
+        if event_count > MAXIMUM_FAILURE_AUDIT_EVENT_COUNT:
+            return {}
+        return {
+            "failure_transport_audit_sha256": _sha256(raw),
+            "failure_transport_audit_event_count": event_count,
+        }
+    except (OSError, ValueError):
+        return {}
+    finally:
+        if descriptor is not None:
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
+
+
 def _require_owner_directory(path: Path, *, empty: bool) -> None:
     try:
         metadata = path.lstat()
@@ -404,6 +500,12 @@ class ContextCanarySpec:
             self.maximum_input_tokens,
         ) != (CANARY_MINIMUM_INPUT_TOKENS, CANARY_MAXIMUM_INPUT_TOKENS):
             raise ValueError("canary observed-input interval drift")
+        if (
+            self.http_proxy != CANARY_PROXY_CONNECT_ORIGIN
+            or self.https_proxy != CANARY_PROXY_CONNECT_ORIGIN
+            or self.no_proxy != CANARY_NO_PROXY
+        ):
+            raise ValueError("canary proxy routing drift")
 
     @classmethod
     def from_manifest(cls, campaign_root: Path) -> "ContextCanarySpec":
@@ -664,6 +766,15 @@ def context_canary_consent_template(
         "posthoc_maximum_output_tokens": CANARY_POSTHOC_OUTPUT_TOKEN_LIMIT,
         "retry_count": 0,
         "oauth_refresh_permitted": False,
+        "provider_application_request_cap": 1,
+        "provider_application_method": CANARY_PROVIDER_APPLICATION_METHOD,
+        "provider_application_origin": CANARY_PROVIDER_APPLICATION_ORIGIN,
+        "provider_application_path": CANARY_PROVIDER_APPLICATION_PATH,
+        "proxy_connect_request_minimum": 1,
+        "proxy_connect_request_maximum": CANARY_MAXIMUM_PROXY_CONNECT_REQUESTS,
+        "proxy_connect_method": CANARY_PROXY_CONNECT_METHOD,
+        "proxy_connect_origin": CANARY_PROXY_CONNECT_ORIGIN,
+        "proxy_connect_path": CANARY_PROXY_CONNECT_PATH,
         "acknowledges_chatgpt_account_usage": (
             acknowledges_chatgpt_account_usage
         ),
@@ -725,6 +836,15 @@ def _validate_consent(
         "posthoc_maximum_output_tokens",
         "retry_count",
         "oauth_refresh_permitted",
+        "provider_application_request_cap",
+        "provider_application_method",
+        "provider_application_origin",
+        "provider_application_path",
+        "proxy_connect_request_minimum",
+        "proxy_connect_request_maximum",
+        "proxy_connect_method",
+        "proxy_connect_origin",
+        "proxy_connect_path",
         "acknowledges_chatgpt_account_usage",
         "issued_at",
         "expires_at",
@@ -779,6 +899,22 @@ def _validate_consent(
         or type(consent.get("retry_count")) is not int
         or consent.get("retry_count") != 0
         or consent.get("oauth_refresh_permitted") is not False
+        or type(consent.get("provider_application_request_cap")) is not int
+        or consent.get("provider_application_request_cap") != 1
+        or consent.get("provider_application_method")
+        != CANARY_PROVIDER_APPLICATION_METHOD
+        or consent.get("provider_application_origin")
+        != CANARY_PROVIDER_APPLICATION_ORIGIN
+        or consent.get("provider_application_path")
+        != CANARY_PROVIDER_APPLICATION_PATH
+        or type(consent.get("proxy_connect_request_minimum")) is not int
+        or consent.get("proxy_connect_request_minimum") != 1
+        or type(consent.get("proxy_connect_request_maximum")) is not int
+        or consent.get("proxy_connect_request_maximum")
+        != CANARY_MAXIMUM_PROXY_CONNECT_REQUESTS
+        or consent.get("proxy_connect_method") != CANARY_PROXY_CONNECT_METHOD
+        or consent.get("proxy_connect_origin") != CANARY_PROXY_CONNECT_ORIGIN
+        or consent.get("proxy_connect_path") != CANARY_PROXY_CONNECT_PATH
         or consent.get("acknowledges_chatgpt_account_usage") is not True
         or issued > now
         or expires <= issued
@@ -840,8 +976,25 @@ def _attempt(
     status: str,
     report_sha256: str | None = None,
     transport_audit_sha256: str | None = None,
-    failure_code: str | None = None,
+    failure_stage: str | None = None,
+    failure_transport_audit_sha256: str | None = None,
+    failure_transport_audit_event_count: int | None = None,
 ) -> dict[str, object]:
+    if failure_stage is not None and failure_stage not in FAILURE_STAGES:
+        raise ContextCanaryError("context canary failure stage is invalid")
+    if (failure_transport_audit_sha256 is None) != (
+        failure_transport_audit_event_count is None
+    ):
+        raise ContextCanaryError("context canary failure audit binding is partial")
+    if failure_transport_audit_sha256 is not None and (
+        len(failure_transport_audit_sha256) != 64
+        or any(c not in "0123456789abcdef" for c in failure_transport_audit_sha256)
+        or type(failure_transport_audit_event_count) is not int
+        or not 0 <= failure_transport_audit_event_count <= (
+            MAXIMUM_FAILURE_AUDIT_EVENT_COUNT
+        )
+    ):
+        raise ContextCanaryError("context canary failure audit binding is invalid")
     value: dict[str, object] = {
         "schema": ATTEMPT_SCHEMA,
         "status": status,
@@ -864,8 +1017,18 @@ def _attempt(
         value["report_sha256"] = report_sha256
     if transport_audit_sha256 is not None:
         value["transport_audit_sha256"] = transport_audit_sha256
-    if failure_code is not None:
-        value["failure_code"] = failure_code
+    if failure_stage is not None:
+        value["failure_stage"] = failure_stage
+    if (
+        failure_transport_audit_sha256 is not None
+        and failure_transport_audit_event_count is not None
+    ):
+        value["failure_transport_audit_sha256"] = (
+            failure_transport_audit_sha256
+        )
+        value["failure_transport_audit_event_count"] = (
+            failure_transport_audit_event_count
+        )
     return value
 
 
@@ -888,6 +1051,24 @@ async def run_context_canary_async(
     # the authorization permanently.
     _exclusive_json(spec.attempt_path, _attempt(boundary, status="STARTED"))
     prompt = ""
+    failure_persisted = False
+
+    def persist_failure(stage: str) -> None:
+        nonlocal failure_persisted
+        audit_binding = _best_effort_failure_audit_binding(
+            spec.transport_audit_path
+        )
+        _atomic_json(
+            spec.attempt_path,
+            _attempt(
+                boundary,
+                status="FAIL",
+                failure_stage=stage,
+                **audit_binding,
+            ),
+        )
+        failure_persisted = True
+
     try:
         with tempfile.TemporaryDirectory(
             prefix="pmw-oauth-context-canary-"
@@ -955,24 +1136,38 @@ async def run_context_canary_async(
                 sentinels,
                 filler_token_units=probe_spec.filler_token_units,
             )
-            observation = await (
-                transport or PiOAuthContextProbeTransport()
-            ).run(probe_spec, prompt)
-            facts = validate_probe_observation(
-                probe_spec, sentinels, observation
-            )
-            audit_facts = validate_transport_audit(probe_spec)
-            _require_owner_directory(isolated_cwd, empty=True)
+            try:
+                observation = await (
+                    transport or PiOAuthContextProbeTransport()
+                ).run(probe_spec, prompt)
+            except Exception as exc:
+                persist_failure("TRANSPORT_EXECUTION_FAILURE")
+                raise ContextCanaryError(
+                    "context canary transport execution failed closed"
+                ) from exc
+            try:
+                facts = validate_probe_observation(
+                    probe_spec, sentinels, observation
+                )
+            except Exception as exc:
+                persist_failure("OBSERVATION_CONTRACT_FAILURE")
+                raise ContextCanaryError(
+                    "context canary observation contract failed closed"
+                ) from exc
+            try:
+                audit_facts = validate_transport_audit(probe_spec)
+                _require_owner_directory(isolated_cwd, empty=True)
+            except Exception as exc:
+                persist_failure("TRANSPORT_AUDIT_FAILURE")
+                raise ContextCanaryError(
+                    "context canary transport audit failed closed"
+                ) from exc
     except Exception as exc:
-        # Provider errors can contain secrets, so only a stable code persists.
-        _atomic_json(
-            spec.attempt_path,
-            _attempt(
-                boundary,
-                status="FAIL",
-                failure_code="PROBE_EXECUTION_OR_CONTRACT_FAILURE",
-            ),
-        )
+        # Setup and spawn failures that precede the explicit stages above are
+        # transport failures.  Provider exception text can contain secrets, so
+        # only the stable stage is persisted.
+        if not failure_persisted:
+            persist_failure("TRANSPORT_EXECUTION_FAILURE")
         raise ContextCanaryError("context canary failed closed") from exc
     finally:
         prompt = ""
@@ -1052,7 +1247,10 @@ async def run_context_canary_async(
                 _attempt(
                     boundary,
                     status="FAIL",
-                    failure_code="RECEIPT_OR_BOUNDARY_FAILURE",
+                    failure_stage="RECEIPT_BOUNDARY_FAILURE",
+                    **_best_effort_failure_audit_binding(
+                        spec.transport_audit_path
+                    ),
                 ),
             )
         raise ContextCanaryError("context canary receipt failed closed") from exc

@@ -213,9 +213,11 @@ receipt, and authorization. Any drift before either host phase prompt fails clos
 The preceding context canary binds those same Node/Pi/model identities. It runs
 in a separate owner-only empty cwd, loads only its pinned transport-audit
 extension, and retains a sanitized owner-only JSONL proving one logical
-provider request/response and one raw Undici POST with no auxiliary HTTP
-dispatch. Launch and runtime setup reparse that file and require its hash and
-all four runtime pins to match the canary receipt.
+provider request/response and one target Undici POST create/send/2xx lifecycle.
+One to eight exact local-proxy CONNECT requests to `chatgpt.com:443` are
+separately counted as plumbing; unknown application requests remain forbidden.
+Launch and runtime setup reparse that file and require its hash and all four
+runtime pins to match the canary receipt.
 
 Immediately before one-shot authorization consumption, the launch controller
 detaches a private canonical settlement seed and captures the exact world,

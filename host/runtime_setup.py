@@ -26,11 +26,21 @@ from host.artifacts import ArtifactStore
 from host.compute_kit import ComputeKit, ComputeKitError, load_compute_kit
 from host.context_canary import (
     APPARATUS_PATHS,
+    ATTEMPT_SCHEMA as CONTEXT_ATTEMPT_SCHEMA,
     PASS_ATTEMPT_FIELDS,
     PASS_REPORT_FIELDS,
+    REPORT_SCHEMA as CONTEXT_REPORT_SCHEMA,
 )
 from host.context_status import ContextThresholds, load_thresholds
 from host.context_probe import (
+    CANARY_MAXIMUM_PROXY_CONNECT_REQUESTS,
+    CANARY_PROVIDER_APPLICATION_METHOD,
+    CANARY_PROVIDER_APPLICATION_ORIGIN,
+    CANARY_PROVIDER_APPLICATION_PATH,
+    CANARY_PROXY_CONNECT_METHOD,
+    CANARY_PROXY_CONNECT_ORIGIN,
+    CANARY_PROXY_CONNECT_PATH,
+    CANARY_TRANSPORT_AUDIT_SCHEMA,
     OAUTH_MINIMUM_VALIDITY_SECONDS,
     openai_codex_credential_identity,
     validate_persisted_transport_audit,
@@ -1654,7 +1664,7 @@ def _validate_context_safety(
         ) from exc
     valid_receipt = (
         set(receipt) == PASS_REPORT_FIELDS
-        and receipt.get("schema") == "PMW_PI_CONTEXT_CAPABILITY_PROBE_2"
+        and receipt.get("schema") == CONTEXT_REPORT_SCHEMA
         and receipt.get("status") == "PASS"
         and _validate_timestamp(receipt.get("generated_at"))
         and receipt.get("provider") == runtime.provider
@@ -1720,14 +1730,42 @@ def _validate_context_safety(
         and receipt.get("isolated_owner_only_cwd") is True
         and receipt.get("campaign_project_pi_absent") is True
         and receipt.get("transport_audit_schema")
-        == "PMW_CANARY_TRANSPORT_AUDIT_EVENT_1"
+        == CANARY_TRANSPORT_AUDIT_SCHEMA
         and receipt.get("before_provider_request_count") == 1
         and receipt.get("after_provider_response_count") == 1
-        and receipt.get("raw_http_request_count") == 1
-        and receipt.get("raw_http_unknown_or_nonprovider_request_count") == 0
-        and receipt.get("raw_http_method") == "POST"
-        and receipt.get("raw_http_origin") == "https://chatgpt.com"
-        and receipt.get("raw_http_path") == "/backend-api/codex/responses"
+        and type(receipt.get("raw_http_event_count")) is int
+        and receipt["raw_http_event_count"] >= 5
+        and type(receipt.get("proxy_connect_request_count")) is int
+        and 1 <= receipt["proxy_connect_request_count"]
+        <= CANARY_MAXIMUM_PROXY_CONNECT_REQUESTS
+        and receipt.get("raw_http_request_count")
+        == 1 + receipt["proxy_connect_request_count"]
+        and receipt.get("provider_application_request_count") == 1
+        and receipt.get("provider_application_send_headers_count") == 1
+        and receipt.get("provider_application_response_headers_count") == 1
+        and type(receipt.get("provider_application_response_status")) is int
+        and 200 <= receipt["provider_application_response_status"] < 300
+        and type(receipt.get("provider_application_post_response_error_count"))
+        is int
+        and receipt["provider_application_post_response_error_count"] in {0, 1}
+        and receipt.get("provider_application_method")
+        == CANARY_PROVIDER_APPLICATION_METHOD
+        and receipt.get("provider_application_origin")
+        == CANARY_PROVIDER_APPLICATION_ORIGIN
+        and receipt.get("provider_application_path")
+        == CANARY_PROVIDER_APPLICATION_PATH
+        and receipt.get("proxy_connect_send_headers_count")
+        == receipt["proxy_connect_request_count"]
+        and receipt.get("proxy_connect_response_headers_count") == 0
+        and type(receipt.get("proxy_connect_request_error_count")) is int
+        and 0 <= receipt["proxy_connect_request_error_count"]
+        <= receipt["proxy_connect_request_count"]
+        and receipt.get("proxy_connect_request_maximum")
+        == CANARY_MAXIMUM_PROXY_CONNECT_REQUESTS
+        and receipt.get("proxy_connect_method") == CANARY_PROXY_CONNECT_METHOD
+        and receipt.get("proxy_connect_origin") == CANARY_PROXY_CONNECT_ORIGIN
+        and receipt.get("proxy_connect_path") == CANARY_PROXY_CONNECT_PATH
+        and receipt.get("disallowed_raw_http_request_count") == 0
         and receipt.get("campaign_state_unchanged") is True
         and receipt.get("campaign_git_head") == spec.campaign.commit
         and receipt.get("campaign_git_tree") == campaign.campaign_tree
@@ -1752,20 +1790,35 @@ def _validate_context_safety(
         raise RuntimeSetupError(
             "CONTEXT_CAPABILITY_UNTRUSTED", "transport audit semantics"
         ) from exc
-    if any(receipt.get(name) != value for name, value in audit_facts.items()):
+    if any(
+        type(receipt.get(name)) is not type(value)
+        or receipt.get(name) != value
+        for name, value in audit_facts.items()
+    ):
         raise RuntimeSetupError(
             "CONTEXT_CAPABILITY_UNTRUSTED", "transport audit receipt binding"
         )
 
-    attempt_path = receipt_path.with_name(
-        f"{receipt_path.stem}-attempt{receipt_path.suffix}"
-    )
+    attempt_value = runtime_section.get("context_capability_attempt_path")
+    if type(attempt_value) is not str or not attempt_value:
+        raise RuntimeSetupError(
+            "CONTEXT_CAPABILITY_UNTRUSTED", "attempt campaign binding"
+        )
+    attempt_path = Path(attempt_value)
+    if not attempt_path.is_absolute():
+        attempt_path = spec.campaign.root / attempt_path
+    try:
+        attempt_path = attempt_path.resolve(strict=True)
+    except OSError as exc:
+        raise RuntimeSetupError(
+            "CONTEXT_CAPABILITY_UNTRUSTED", "attempt path"
+        ) from exc
     attempt, _attempt_raw = _owner_json(
         attempt_path, label="context capability attempt"
     )
     valid_attempt = (
         set(attempt) == PASS_ATTEMPT_FIELDS
-        and attempt.get("schema") == "PMW_PI_CONTEXT_CAPABILITY_PROBE_ATTEMPT_2"
+        and attempt.get("schema") == CONTEXT_ATTEMPT_SCHEMA
         and attempt.get("status") == "PASS"
         and attempt.get("report_sha256") == _sha256(receipt_raw)
         and attempt.get("account_id_sha256") == receipt.get("account_id_sha256")

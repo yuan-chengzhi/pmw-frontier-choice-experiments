@@ -50,7 +50,12 @@ The canary itself uses a fresh owner-only empty cwd, rejects campaign-local
 `.pi`, and pins the actual Node binary, Pi installation tree, `models.json`,
 and `models-store.json`. A dedicated no-tool audit extension records exactly
 one logical provider request/response and every raw Undici dispatch; its
-sanitized 0600 JSONL is retained and revalidated before M01.
+query-redacted 0600 JSONL is retained and revalidated before M01. Admission
+requires exactly one target POST create/send/2xx lifecycle. One to eight exact
+`127.0.0.1:7890 -> chatgpt.com:443` CONNECT requests are counted separately as
+proxy plumbing; any other application request, including OAuth refresh, fails.
+The consumed v2 canary and the non-destructive v3 supersession are recorded in
+[`docs/CANARY-INCIDENT-2026-08-15.md`](docs/CANARY-INCIDENT-2026-08-15.md).
 
 The OAuth backend does not expose the direct API's `/responses/input_tokens`
 preflight endpoint. Before each generation, the Pi extension freezes the

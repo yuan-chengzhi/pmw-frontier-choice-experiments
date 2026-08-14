@@ -20,8 +20,21 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from host.compute_kit import ComputeKitError, load_compute_kit
-from host.context_canary import PASS_ATTEMPT_FIELDS, PASS_REPORT_FIELDS
+from host.context_canary import (
+    ATTEMPT_SCHEMA as CONTEXT_ATTEMPT_SCHEMA,
+    PASS_ATTEMPT_FIELDS,
+    PASS_REPORT_FIELDS,
+    REPORT_SCHEMA as CONTEXT_REPORT_SCHEMA,
+)
 from host.context_probe import (
+    CANARY_MAXIMUM_PROXY_CONNECT_REQUESTS,
+    CANARY_PROVIDER_APPLICATION_METHOD,
+    CANARY_PROVIDER_APPLICATION_ORIGIN,
+    CANARY_PROVIDER_APPLICATION_PATH,
+    CANARY_PROXY_CONNECT_METHOD,
+    CANARY_PROXY_CONNECT_ORIGIN,
+    CANARY_PROXY_CONNECT_PATH,
+    CANARY_TRANSPORT_AUDIT_SCHEMA,
     OAUTH_MINIMUM_VALIDITY_SECONDS,
     canary_runtime_pins,
     openai_codex_credential_identity,
@@ -717,7 +730,10 @@ def _verifier_receipts(
 def _context_receipt(
     manifest: dict[str, Any], blockers: list[dict[str, str]]
 ) -> bool:
-    path = ROOT / str(manifest["runtime"]["context_capability_receipt_path"])
+    runtime = manifest["runtime"]
+    path = Path(str(runtime["context_capability_receipt_path"]))
+    if not path.is_absolute():
+        path = ROOT / path
     if not path.is_file():
         _append(
             blockers,
@@ -725,7 +741,17 @@ def _context_receipt(
             "no server-observed openai-codex OAuth 345k lower-bound receipt is present",
         )
         return False
-    attempt_path = path.with_name(f"{path.stem}-attempt{path.suffix}")
+    attempt_value = runtime.get("context_capability_attempt_path")
+    if type(attempt_value) is not str or not attempt_value:
+        _append(
+            blockers,
+            "CONTEXT_CAPABILITY_RECEIPT_INVALID",
+            "the campaign attempt path is absent",
+        )
+        return False
+    attempt_path = Path(attempt_value)
+    if not attempt_path.is_absolute():
+        attempt_path = ROOT / attempt_path
     if not attempt_path.is_file():
         _append(
             blockers,
@@ -794,7 +820,7 @@ def _context_receipt(
         runtime_pins = None
     valid_attempt = (
         set(attempt) == PASS_ATTEMPT_FIELDS
-        and attempt.get("schema") == "PMW_PI_CONTEXT_CAPABILITY_PROBE_ATTEMPT_2"
+        and attempt.get("schema") == CONTEXT_ATTEMPT_SCHEMA
         and attempt.get("status") == "PASS"
         and attempt.get("report_sha256") == receipt_sha256
         and attempt.get("account_id_sha256") == receipt.get("account_id_sha256")
@@ -826,14 +852,16 @@ def _context_receipt(
             expected_sha256=str(receipt.get("transport_audit_sha256", "")),
         )
         transport_audit_valid = all(
-            receipt.get(name) == value for name, value in audit_facts.items()
+            type(receipt.get(name)) is type(value)
+            and receipt.get(name) == value
+            for name, value in audit_facts.items()
         )
     except Exception:
         transport_audit_valid = False
 
     valid = (
         set(receipt) == PASS_REPORT_FIELDS
-        and receipt.get("schema") == "PMW_PI_CONTEXT_CAPABILITY_PROBE_2"
+        and receipt.get("schema") == CONTEXT_REPORT_SCHEMA
         and receipt.get("status") == "PASS"
         and timestamp_valid
         and receipt.get("provider") == "openai-codex"
@@ -903,16 +931,48 @@ def _context_receipt(
         and receipt.get("isolated_owner_only_cwd") is True
         and receipt.get("campaign_project_pi_absent") is True
         and receipt.get("transport_audit_schema")
-        == "PMW_CANARY_TRANSPORT_AUDIT_EVENT_1"
+        == CANARY_TRANSPORT_AUDIT_SCHEMA
         and _is_exact_int(receipt.get("before_provider_request_count"), 1)
         and _is_exact_int(receipt.get("after_provider_response_count"), 1)
-        and _is_exact_int(receipt.get("raw_http_request_count"), 1)
+        and type(receipt.get("raw_http_event_count")) is int
+        and receipt["raw_http_event_count"] >= 5
+        and type(receipt.get("proxy_connect_request_count")) is int
+        and 1 <= receipt["proxy_connect_request_count"]
+        <= CANARY_MAXIMUM_PROXY_CONNECT_REQUESTS
+        and receipt.get("raw_http_request_count")
+        == 1 + receipt["proxy_connect_request_count"]
+        and _is_exact_int(receipt.get("provider_application_request_count"), 1)
         and _is_exact_int(
-            receipt.get("raw_http_unknown_or_nonprovider_request_count"), 0
+            receipt.get("provider_application_send_headers_count"), 1
         )
-        and receipt.get("raw_http_method") == "POST"
-        and receipt.get("raw_http_origin") == "https://chatgpt.com"
-        and receipt.get("raw_http_path") == "/backend-api/codex/responses"
+        and _is_exact_int(
+            receipt.get("provider_application_response_headers_count"), 1
+        )
+        and type(receipt.get("provider_application_response_status")) is int
+        and 200 <= receipt["provider_application_response_status"] < 300
+        and type(receipt.get("provider_application_post_response_error_count"))
+        is int
+        and receipt["provider_application_post_response_error_count"] in {0, 1}
+        and receipt.get("provider_application_method")
+        == CANARY_PROVIDER_APPLICATION_METHOD
+        and receipt.get("provider_application_origin")
+        == CANARY_PROVIDER_APPLICATION_ORIGIN
+        and receipt.get("provider_application_path")
+        == CANARY_PROVIDER_APPLICATION_PATH
+        and receipt.get("proxy_connect_send_headers_count")
+        == receipt["proxy_connect_request_count"]
+        and _is_exact_int(receipt.get("proxy_connect_response_headers_count"), 0)
+        and type(receipt.get("proxy_connect_request_error_count")) is int
+        and 0 <= receipt["proxy_connect_request_error_count"]
+        <= receipt["proxy_connect_request_count"]
+        and _is_exact_int(
+            receipt.get("proxy_connect_request_maximum"),
+            CANARY_MAXIMUM_PROXY_CONNECT_REQUESTS,
+        )
+        and receipt.get("proxy_connect_method") == CANARY_PROXY_CONNECT_METHOD
+        and receipt.get("proxy_connect_origin") == CANARY_PROXY_CONNECT_ORIGIN
+        and receipt.get("proxy_connect_path") == CANARY_PROXY_CONNECT_PATH
+        and _is_exact_int(receipt.get("disallowed_raw_http_request_count"), 0)
         and receipt.get("campaign_state_unchanged") is True
         and receipt.get("campaign_git_head") == current_head
         and receipt.get("campaign_git_tree") == current_tree

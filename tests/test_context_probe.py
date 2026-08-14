@@ -30,6 +30,7 @@ from host.context_probe import (
     build_probe_prompt,
     openai_codex_credential_identity,
     validate_oauth_sse_profile,
+    validate_persisted_transport_audit,
     validate_probe_observation,
 )
 
@@ -287,36 +288,95 @@ class _FakeRpc:
 
 
 class ContextProbeTests(unittest.TestCase):
-    def test_transport_audit_extension_observes_actual_local_undici_dispatch(self) -> None:
+    def _undici_proxy_fixture(self, mode: str) -> tuple[bytes, dict[str, object]]:
         node = Path("/usr/local/bin/node")
         if not node.is_file():
             self.skipTest("pinned Node is unavailable")
-        extension = (
-            Path(__file__).resolve().parents[1]
-            / "extension"
-            / "context-canary-audit.ts"
-        )
+        root = Path(__file__).resolve().parents[1]
+        extension = root / "extension" / "context-canary-audit.ts"
+        manifest = json.loads((root / "campaign.json").read_text(encoding="utf-8"))
+        pi_cli = Path(manifest["runtime"]["pi_resolved_cli_path"])
+        undici = pi_cli.parent.parent / "node_modules" / "undici" / "index.js"
+        if not undici.is_file():
+            self.skipTest("pinned Undici fixture dependency is unavailable")
         with tempfile.TemporaryDirectory() as temporary:
-            audit = Path(temporary) / "audit.jsonl"
+            fixture_root = Path(temporary)
+            audit = fixture_root / "audit.jsonl"
             audit.write_bytes(b"")
             os.chmod(audit, 0o600)
             script = r'''
 import { createServer } from "node:http";
+import { connect } from "node:net";
 import { pathToFileURL } from "node:url";
+const { Client } = await import(pathToFileURL(process.argv[2]).href);
 const hooks = new Map();
 const module = await import(pathToFileURL(process.argv[1]).href);
 module.default({ on(name, callback) { hooks.set(name, callback); } });
-await hooks.get("before_provider_request")({}, {});
-const server = createServer((_request, response) => response.end("ok"));
-await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-const address = server.address();
-await fetch(`http://127.0.0.1:${address.port}/probe?q=1`, {
-  method: "POST",
-  body: "fixture",
+const appSocket = process.argv[3];
+const proxySocket = process.argv[4];
+const mode = process.argv[5];
+let serverReceived = 0;
+const app = createServer((request, response) => {
+  serverReceived += 1;
+  request.resume();
+  request.on("end", () => {
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.end("data: fixture\n\n");
+  });
 });
+const proxy = createServer();
+proxy.on("connect", (_request, socket) => {
+  // A successful CONNECT response is enough to exercise Undici's raw tunnel
+  // request locally; closing it avoids any target or Internet connection.
+  socket.end("HTTP/1.1 200 Connection Established\r\n\r\n");
+});
+await new Promise((resolve, reject) => {
+  app.once("error", reject);
+  app.listen(appSocket, resolve);
+});
+await new Promise((resolve, reject) => {
+  proxy.once("error", reject);
+  proxy.listen(proxySocket, resolve);
+});
+const connector = (socketPath) => (_options, callback) => {
+  const socket = connect(socketPath);
+  socket.once("connect", () => callback(null, socket));
+  socket.once("error", callback);
+};
+async function post(origin, path) {
+  const client = new Client(origin, { connect: connector(appSocket) });
+  try {
+    const response = await client.request({ method: "POST", path, body: "fixture" });
+    await response.body.text();
+  } finally {
+    await client.destroy();
+  }
+}
+await hooks.get("before_provider_request")({}, {});
+await post("https://chatgpt.com", "/backend-api/codex/responses");
+if (mode === "retry") {
+  await post("https://chatgpt.com", "/backend-api/codex/responses");
+}
+if (mode === "refresh") {
+  await post("https://auth.openai.com", "/oauth/token?refresh_secret=DO_NOT_PERSIST");
+}
+for (let index = 0; index < 2; index += 1) {
+  const client = new Client("http://127.0.0.1:7890", {
+    connect: connector(proxySocket),
+  });
+  try {
+    await client.connect({ path: "chatgpt.com:443" });
+  } catch (_error) {
+    // The local fixture intentionally closes the established tunnel.
+  } finally {
+    await client.destroy();
+  }
+}
 await hooks.get("after_provider_response")({ status: 200 }, {});
-await new Promise((resolve) => server.close(resolve));
+await new Promise((resolve) => app.close(resolve));
+await new Promise((resolve) => proxy.close(resolve));
 await hooks.get("session_shutdown")({}, {});
+process.stdout.write(JSON.stringify({ server_received: serverReceived }));
 '''
             environment = {
                 **os.environ,
@@ -331,6 +391,10 @@ await hooks.get("session_shutdown")({}, {});
                     "-e",
                     script,
                     str(extension),
+                    str(undici),
+                    str(fixture_root / "app.sock"),
+                    str(fixture_root / "proxy.sock"),
+                    mode,
                 ],
                 env=environment,
                 stdin=subprocess.DEVNULL,
@@ -340,21 +404,118 @@ await hooks.get("session_shutdown")({}, {});
                 timeout=30,
             )
             self.assertEqual(completed.returncode, 0, completed.stderr.decode())
-            rows = [json.loads(line) for line in audit.read_text().splitlines()]
-            self.assertEqual(
-                [row["kind"] for row in rows],
-                [
-                    "extension_loaded",
-                    "before_provider_request",
-                    "raw_http_request",
-                    "after_provider_response",
-                    "session_shutdown",
-                ],
+            return audit.read_bytes(), json.loads(completed.stdout)
+
+    def test_transport_audit_allows_one_post_and_multiple_exact_connects(self) -> None:
+        raw, fixture = self._undici_proxy_fixture("pass")
+        self.assertEqual(fixture["server_received"], 1)
+        with tempfile.TemporaryDirectory() as temporary:
+            audit = Path(temporary) / "audit.jsonl"
+            audit.write_bytes(raw)
+            os.chmod(audit, 0o600)
+            facts = validate_persisted_transport_audit(
+                audit,
+                expected_sha256=hashlib.sha256(raw).hexdigest(),
             )
-            raw = rows[2]
-            self.assertEqual(raw["method"], "POST")
-            self.assertTrue(raw["origin"].startswith("http://127.0.0.1:"))
-            self.assertEqual(raw["path"], "/probe?q=1")
+        self.assertEqual(facts["provider_application_request_count"], 1)
+        self.assertEqual(facts["provider_application_send_headers_count"], 1)
+        self.assertEqual(facts["provider_application_response_headers_count"], 1)
+        self.assertEqual(facts["proxy_connect_request_count"], 2)
+        self.assertEqual(facts["proxy_connect_send_headers_count"], 2)
+        self.assertEqual(facts["disallowed_raw_http_request_count"], 0)
+
+    def test_transport_audit_rejects_two_provider_posts_as_retry(self) -> None:
+        raw, fixture = self._undici_proxy_fixture("retry")
+        self.assertEqual(fixture["server_received"], 2)
+        with tempfile.TemporaryDirectory() as temporary:
+            audit = Path(temporary) / "audit.jsonl"
+            audit.write_bytes(raw)
+            os.chmod(audit, 0o600)
+            with self.assertRaises(ContextProbeError):
+                validate_persisted_transport_audit(
+                    audit,
+                    expected_sha256=hashlib.sha256(raw).hexdigest(),
+                )
+
+    def test_transport_audit_rejects_foreign_refresh_without_query_leak(self) -> None:
+        raw, fixture = self._undici_proxy_fixture("refresh")
+        self.assertEqual(fixture["server_received"], 2)
+        self.assertNotIn(b"DO_NOT_PERSIST", raw)
+        with tempfile.TemporaryDirectory() as temporary:
+            audit = Path(temporary) / "audit.jsonl"
+            audit.write_bytes(raw)
+            os.chmod(audit, 0o600)
+            with self.assertRaises(ContextProbeError):
+                validate_persisted_transport_audit(
+                    audit,
+                    expected_sha256=hashlib.sha256(raw).hexdigest(),
+                )
+
+    def test_transport_audit_rejects_lifecycle_before_request_create(self) -> None:
+        raw, _fixture = self._undici_proxy_fixture("pass")
+        rows = [json.loads(line) for line in raw.splitlines()]
+        create_index = next(
+            index
+            for index, row in enumerate(rows)
+            if row.get("kind") == "raw_http_request"
+            and row.get("method") == "CONNECT"
+        )
+        request_id = rows[create_index]["request_id"]
+        send_index = next(
+            index
+            for index, row in enumerate(rows)
+            if row.get("kind") == "raw_http_send_headers"
+            and row.get("request_id") == request_id
+        )
+        send = rows.pop(send_index)
+        rows.insert(create_index, send)
+        for sequence, row in enumerate(rows, start=1):
+            row["sequence"] = sequence
+        malformed = b"".join(
+            json.dumps(row, sort_keys=True, separators=(",", ":")).encode()
+            + b"\n"
+            for row in rows
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            audit = Path(temporary) / "audit.jsonl"
+            audit.write_bytes(malformed)
+            os.chmod(audit, 0o600)
+            with self.assertRaises(ContextProbeError):
+                validate_persisted_transport_audit(
+                    audit,
+                    expected_sha256=hashlib.sha256(malformed).hexdigest(),
+                )
+
+    def test_transport_audit_rejects_bool_or_float_integer_fields(self) -> None:
+        raw, _fixture = self._undici_proxy_fixture("pass")
+        original = [json.loads(line) for line in raw.splitlines()]
+        mutations = []
+        float_sequence = [dict(row) for row in original]
+        float_sequence[0]["sequence"] = 1.0
+        mutations.append(float_sequence)
+        boolean_request_id = [dict(row) for row in original]
+        lifecycle = next(
+            row for row in boolean_request_id
+            if row.get("kind") == "raw_http_send_headers"
+        )
+        lifecycle["request_id"] = True
+        mutations.append(boolean_request_id)
+        for rows in mutations:
+            with self.subTest(rows=rows[:2]):
+                malformed = b"".join(
+                    json.dumps(row, sort_keys=True, separators=(",", ":")).encode()
+                    + b"\n"
+                    for row in rows
+                )
+                with tempfile.TemporaryDirectory() as temporary:
+                    audit = Path(temporary) / "audit.jsonl"
+                    audit.write_bytes(malformed)
+                    os.chmod(audit, 0o600)
+                    with self.assertRaises(ContextProbeError):
+                        validate_persisted_transport_audit(
+                            audit,
+                            expected_sha256=hashlib.sha256(malformed).hexdigest(),
+                        )
 
     def test_prompt_places_exact_three_sentinels_near_ten_fifty_ninety(self) -> None:
         sentinels = ("alpha", "beta", "gamma")
@@ -505,6 +666,8 @@ await hooks.get("session_shutdown")({}, {});
             spec(provider="openai", api="openai-responses")
         with self.assertRaises(ValueError):
             spec(context_window_tokens=1_050_000)
+        with self.assertRaises(ValueError):
+            spec(https_proxy="http://127.0.0.1:7891")
 
 
 if __name__ == "__main__":

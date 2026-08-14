@@ -37,6 +37,15 @@ CANARY_MINIMUM_INPUT_TOKENS = 345_000
 CANARY_MAXIMUM_INPUT_TOKENS = 355_000
 CANARY_FILLER_TOKEN_UNITS = 348_000
 CANARY_POSTHOC_OUTPUT_TOKEN_LIMIT = 512
+CANARY_TRANSPORT_AUDIT_SCHEMA = "PMW_CANARY_TRANSPORT_AUDIT_EVENT_2"
+CANARY_PROVIDER_APPLICATION_METHOD = "POST"
+CANARY_PROVIDER_APPLICATION_ORIGIN = "https://chatgpt.com"
+CANARY_PROVIDER_APPLICATION_PATH = "/backend-api/codex/responses"
+CANARY_PROXY_CONNECT_METHOD = "CONNECT"
+CANARY_PROXY_CONNECT_ORIGIN = "http://127.0.0.1:7890"
+CANARY_PROXY_CONNECT_PATH = "chatgpt.com:443"
+CANARY_MAXIMUM_PROXY_CONNECT_REQUESTS = 8
+CANARY_NO_PROXY = "127.0.0.1,localhost"
 CANARY_TIMEOUT_SECONDS = 7_200
 M01_MAXIMUM_WALL_SECONDS = 15_600
 OAUTH_VALIDITY_SAFETY_SECONDS = 3_600
@@ -434,6 +443,12 @@ class ContextProbeSpec:
             raise ValueError("OAuth Codex post-hoc output limit drift")
         if self.timeout_seconds != CANARY_TIMEOUT_SECONDS:
             raise ValueError("OAuth Codex canary timeout drift")
+        if (
+            self.http_proxy != CANARY_PROXY_CONNECT_ORIGIN
+            or self.https_proxy != CANARY_PROXY_CONNECT_ORIGIN
+            or self.no_proxy != CANARY_NO_PROXY
+        ):
+            raise ValueError("OAuth Codex canary proxy routing drift")
         for digest in (
             self.credential_file_sha256,
             self.account_id_sha256,
@@ -495,7 +510,13 @@ def _validate_transport_audit_raw(
         ]
     except (UnicodeError, ValueError) as exc:
         raise ContextProbeError("canary transport audit is invalid") from exc
-    if not rows or len(rows) > 6:
+    # One application POST is permitted.  Undici's proxy dispatcher may open
+    # more than one identical local CONNECT tunnel while establishing or
+    # unwinding that single logical dispatch.  Keep a finite bound so a noisy
+    # or adversarial trace cannot be admitted accidentally.
+    maximum_proxy_connect_requests = CANARY_MAXIMUM_PROXY_CONNECT_REQUESTS
+    maximum_audit_events = 4 * (maximum_proxy_connect_requests + 1) + 4
+    if not rows or len(rows) > maximum_audit_events:
         raise ContextProbeError("canary transport audit event count is invalid")
     if expected_nonce_sha256 is None:
         candidate_nonce = rows[0].get("nonce_sha256")
@@ -511,7 +532,13 @@ def _validate_transport_audit_raw(
         kind = row.get("kind")
         expected = common
         if kind == "raw_http_request":
-            expected = common | {"method", "origin", "path"}
+            expected = common | {
+                "request_id", "method", "origin", "path", "query_present"
+            }
+        elif kind in {"raw_http_send_headers", "raw_http_request_error"}:
+            expected = common | {"request_id"}
+        elif kind == "raw_http_response_headers":
+            expected = common | {"request_id", "status"}
         elif kind == "after_provider_response":
             expected = common | {"status"}
         elif kind not in {
@@ -522,9 +549,33 @@ def _validate_transport_audit_raw(
             raise ContextProbeError("canary transport audit event kind is invalid")
         if (
             set(row) != expected
-            or row.get("schema") != "PMW_CANARY_TRANSPORT_AUDIT_EVENT_1"
+            or row.get("schema") != CANARY_TRANSPORT_AUDIT_SCHEMA
             or row.get("nonce_sha256") != expected_nonce_sha256
+            or type(row.get("sequence")) is not int
             or row.get("sequence") != sequence
+            or (
+                kind == "raw_http_request"
+                and (
+                    type(row.get("request_id")) is not int
+                    or row["request_id"] <= 0
+                    or type(row.get("query_present")) is not bool
+                )
+            )
+            or (
+                kind in {
+                    "raw_http_send_headers",
+                    "raw_http_response_headers",
+                    "raw_http_request_error",
+                }
+                and (
+                    type(row.get("request_id")) is not int
+                    or row["request_id"] <= 0
+                )
+            )
+            or (
+                kind == "raw_http_response_headers"
+                and type(row.get("status")) is not int
+            )
         ):
             raise ContextProbeError("canary transport audit event binding is invalid")
 
@@ -534,41 +585,170 @@ def _validate_transport_audit_raw(
     loaded = selected("extension_loaded")
     before = selected("before_provider_request")
     raw_requests = selected("raw_http_request")
+    raw_send_headers = selected("raw_http_send_headers")
+    raw_response_headers = selected("raw_http_response_headers")
+    raw_request_errors = selected("raw_http_request_error")
     after = selected("after_provider_response")
     shutdown = selected("session_shutdown")
-    expected_path = "/backend-api/codex/responses"
-    exact_raw = [
+    provider_method = CANARY_PROVIDER_APPLICATION_METHOD
+    provider_origin = CANARY_PROVIDER_APPLICATION_ORIGIN
+    provider_path = CANARY_PROVIDER_APPLICATION_PATH
+    proxy_method = CANARY_PROXY_CONNECT_METHOD
+    proxy_origin = CANARY_PROXY_CONNECT_ORIGIN
+    proxy_path = CANARY_PROXY_CONNECT_PATH
+    provider_application_requests = [
         row
         for row in raw_requests
-        if row.get("method") == "POST"
-        and row.get("origin") == "https://chatgpt.com"
-        and row.get("path") == expected_path
+        if row.get("method") == provider_method
+        and row.get("origin") == provider_origin
+        and row.get("path") == provider_path
+        and row.get("query_present") is False
+    ]
+    proxy_connect_requests = [
+        row
+        for row in raw_requests
+        if row.get("method") == proxy_method
+        and row.get("origin") == proxy_origin
+        and row.get("path") == proxy_path
+        and row.get("query_present") is False
+    ]
+    admitted_raw_sequences = {
+        row["sequence"]
+        for row in provider_application_requests + proxy_connect_requests
+    }
+    disallowed_raw_requests = [
+        row for row in raw_requests if row["sequence"] not in admitted_raw_sequences
+    ]
+    request_ids = [row.get("request_id") for row in raw_requests]
+    created_by_id = {
+        row["request_id"]: row
+        for row in raw_requests
+        if type(row.get("request_id")) is int
+    }
+    lifecycle_rows = raw_send_headers + raw_response_headers + raw_request_errors
+    application_request_id = (
+        provider_application_requests[0].get("request_id")
+        if len(provider_application_requests) == 1
+        else None
+    )
+    application_send_headers = [
+        row for row in raw_send_headers
+        if row.get("request_id") == application_request_id
+    ]
+    application_response_headers = [
+        row for row in raw_response_headers
+        if row.get("request_id") == application_request_id
+    ]
+    application_errors = [
+        row for row in raw_request_errors
+        if row.get("request_id") == application_request_id
+    ]
+    proxy_request_ids = {row["request_id"] for row in proxy_connect_requests}
+    proxy_send_headers = [
+        row for row in raw_send_headers if row.get("request_id") in proxy_request_ids
+    ]
+    proxy_response_headers = [
+        row for row in raw_response_headers
+        if row.get("request_id") in proxy_request_ids
+    ]
+    proxy_errors = [
+        row for row in raw_request_errors if row.get("request_id") in proxy_request_ids
     ]
     if (
         len(loaded) != 1
         or len(before) != 1
-        or len(raw_requests) != 1
-        or len(exact_raw) != 1
+        or request_ids != list(range(1, len(raw_requests) + 1))
+        or len(created_by_id) != len(raw_requests)
+        or len(provider_application_requests) != 1
+        or not 1 <= len(proxy_connect_requests) <= maximum_proxy_connect_requests
+        or len(raw_requests)
+        != len(provider_application_requests) + len(proxy_connect_requests)
+        or disallowed_raw_requests
+        or any(row.get("request_id") not in created_by_id for row in lifecycle_rows)
+        or any(
+            created_by_id[lifecycle["request_id"]]["sequence"]
+            >= lifecycle["sequence"]
+            for lifecycle in lifecycle_rows
+        )
+        or len(application_send_headers) != 1
+        or len(application_response_headers) != 1
+        or type(application_response_headers[0].get("status")) is not int
+        or not 200 <= application_response_headers[0]["status"] < 300
+        or len(application_errors) > 1
         or len(after) != 1
+        or any(row["sequence"] <= after[0]["sequence"] for row in application_errors)
+        or len(proxy_send_headers) != len(proxy_connect_requests)
+        or any(
+            sum(
+                row.get("request_id") == proxy_request["request_id"]
+                for row in proxy_send_headers
+            )
+            != 1
+            for proxy_request in proxy_connect_requests
+        )
+        or proxy_response_headers
+        or len(proxy_errors) > len(proxy_connect_requests)
+        or any(
+            sum(
+                row.get("request_id") == proxy_request["request_id"]
+                for row in proxy_errors
+            )
+            > 1
+            for proxy_request in proxy_connect_requests
+        )
+        or any(
+            error["sequence"]
+            <= next(
+                row["sequence"]
+                for row in proxy_send_headers
+                if row.get("request_id") == error.get("request_id")
+            )
+            for error in proxy_errors
+        )
         or type(after[0].get("status")) is not int
         or not 200 <= after[0]["status"] < 300
+        or after[0]["status"] != application_response_headers[0]["status"]
         or len(shutdown) > 1
         or rows[0].get("kind") != "extension_loaded"
-        or before[0]["sequence"] >= raw_requests[0]["sequence"]
-        or raw_requests[0]["sequence"] >= after[0]["sequence"]
+        or before[0]["sequence"] >= provider_application_requests[0]["sequence"]
+        or provider_application_requests[0]["sequence"]
+        >= application_send_headers[0]["sequence"]
+        or application_send_headers[0]["sequence"]
+        >= application_response_headers[0]["sequence"]
+        or application_response_headers[0]["sequence"] >= after[0]["sequence"]
+        or any(
+            row["sequence"] <= before[0]["sequence"]
+            for row in proxy_connect_requests
+        )
         or (shutdown and shutdown[0]["sequence"] != len(rows))
     ):
         raise ContextProbeError("canary transport audit did not prove one dispatch")
     return {
-        "transport_audit_schema": "PMW_CANARY_TRANSPORT_AUDIT_EVENT_1",
+        "transport_audit_schema": CANARY_TRANSPORT_AUDIT_SCHEMA,
         "transport_audit_sha256": hashlib.sha256(raw).hexdigest(),
         "before_provider_request_count": 1,
         "after_provider_response_count": 1,
-        "raw_http_request_count": 1,
-        "raw_http_unknown_or_nonprovider_request_count": 0,
-        "raw_http_method": "POST",
-        "raw_http_origin": "https://chatgpt.com",
-        "raw_http_path": expected_path,
+        "raw_http_event_count": len(lifecycle_rows) + len(raw_requests),
+        "raw_http_request_count": len(raw_requests),
+        "provider_application_request_count": 1,
+        "provider_application_send_headers_count": 1,
+        "provider_application_response_headers_count": 1,
+        "provider_application_response_status": application_response_headers[0][
+            "status"
+        ],
+        "provider_application_post_response_error_count": len(application_errors),
+        "provider_application_method": provider_method,
+        "provider_application_origin": provider_origin,
+        "provider_application_path": provider_path,
+        "proxy_connect_request_count": len(proxy_connect_requests),
+        "proxy_connect_send_headers_count": len(proxy_send_headers),
+        "proxy_connect_response_headers_count": 0,
+        "proxy_connect_request_error_count": len(proxy_errors),
+        "proxy_connect_request_maximum": maximum_proxy_connect_requests,
+        "proxy_connect_method": proxy_method,
+        "proxy_connect_origin": proxy_origin,
+        "proxy_connect_path": proxy_path,
+        "disallowed_raw_http_request_count": 0,
     }
 
 

@@ -28,11 +28,21 @@ import tempfile
 from typing import Any, Callable, Mapping, NoReturn, Protocol
 
 from host.context_canary import (
+    ATTEMPT_SCHEMA as CONTEXT_ATTEMPT_SCHEMA,
     PASS_ATTEMPT_FIELDS,
     PASS_REPORT_FIELDS,
+    REPORT_SCHEMA as CONTEXT_REPORT_SCHEMA,
     context_apparatus_sha256,
 )
 from host.context_probe import (
+    CANARY_MAXIMUM_PROXY_CONNECT_REQUESTS,
+    CANARY_PROVIDER_APPLICATION_METHOD,
+    CANARY_PROVIDER_APPLICATION_ORIGIN,
+    CANARY_PROVIDER_APPLICATION_PATH,
+    CANARY_PROXY_CONNECT_METHOD,
+    CANARY_PROXY_CONNECT_ORIGIN,
+    CANARY_PROXY_CONNECT_PATH,
+    CANARY_TRANSPORT_AUDIT_SCHEMA,
     OAUTH_MINIMUM_VALIDITY_SECONDS,
     CanaryRuntimePins,
     canary_runtime_pins,
@@ -1017,7 +1027,7 @@ def _validate_context(
     observed_output = receipt.get("provider_reported_output_tokens")
     if (
         set(receipt) != PASS_REPORT_FIELDS
-        or receipt.get("schema") != "PMW_PI_CONTEXT_CAPABILITY_PROBE_2"
+        or receipt.get("schema") != CONTEXT_REPORT_SCHEMA
         or receipt.get("status") != "PASS"
         or _timestamp(receipt.get("generated_at"), label="context canary generated_at")
         > datetime.now(timezone.utc)
@@ -1084,16 +1094,44 @@ def _validate_context(
         or receipt.get("isolated_owner_only_cwd") is not True
         or receipt.get("campaign_project_pi_absent") is not True
         or receipt.get("transport_audit_schema")
-        != "PMW_CANARY_TRANSPORT_AUDIT_EVENT_1"
+        != CANARY_TRANSPORT_AUDIT_SCHEMA
         or type(receipt.get("transport_audit_sha256")) is not str
         or SHA256_RE.fullmatch(receipt["transport_audit_sha256"]) is None
         or receipt.get("before_provider_request_count") != 1
         or receipt.get("after_provider_response_count") != 1
-        or receipt.get("raw_http_request_count") != 1
-        or receipt.get("raw_http_unknown_or_nonprovider_request_count") != 0
-        or receipt.get("raw_http_method") != "POST"
-        or receipt.get("raw_http_origin") != "https://chatgpt.com"
-        or receipt.get("raw_http_path") != "/backend-api/codex/responses"
+        or type(receipt.get("raw_http_event_count")) is not int
+        or receipt["raw_http_event_count"] < 5
+        or type(receipt.get("raw_http_request_count")) is not int
+        or receipt.get("raw_http_request_count")
+        != 1 + receipt.get("proxy_connect_request_count", -1)
+        or receipt.get("provider_application_request_count") != 1
+        or receipt.get("provider_application_send_headers_count") != 1
+        or receipt.get("provider_application_response_headers_count") != 1
+        or type(receipt.get("provider_application_response_status")) is not int
+        or not 200 <= receipt["provider_application_response_status"] < 300
+        or receipt.get("provider_application_post_response_error_count")
+        not in {0, 1}
+        or receipt.get("provider_application_method")
+        != CANARY_PROVIDER_APPLICATION_METHOD
+        or receipt.get("provider_application_origin")
+        != CANARY_PROVIDER_APPLICATION_ORIGIN
+        or receipt.get("provider_application_path")
+        != CANARY_PROVIDER_APPLICATION_PATH
+        or type(receipt.get("proxy_connect_request_count")) is not int
+        or not 1 <= receipt["proxy_connect_request_count"]
+        <= CANARY_MAXIMUM_PROXY_CONNECT_REQUESTS
+        or receipt.get("proxy_connect_send_headers_count")
+        != receipt.get("proxy_connect_request_count")
+        or receipt.get("proxy_connect_response_headers_count") != 0
+        or type(receipt.get("proxy_connect_request_error_count")) is not int
+        or not 0 <= receipt["proxy_connect_request_error_count"]
+        <= receipt["proxy_connect_request_count"]
+        or receipt.get("proxy_connect_request_maximum")
+        != CANARY_MAXIMUM_PROXY_CONNECT_REQUESTS
+        or receipt.get("proxy_connect_method") != CANARY_PROXY_CONNECT_METHOD
+        or receipt.get("proxy_connect_origin") != CANARY_PROXY_CONNECT_ORIGIN
+        or receipt.get("proxy_connect_path") != CANARY_PROXY_CONNECT_PATH
+        or receipt.get("disallowed_raw_http_request_count") != 0
         or receipt.get("sentinel_count") != 3
         or receipt.get("all_sentinels_exact") is not True
         or not valid_sentinels
@@ -1108,7 +1146,8 @@ def _validate_context(
     except Exception as exc:
         raise LaunchError("CONTEXT_CANARY_TRANSPORT_AUDIT_INVALID") from exc
     if any(
-        receipt.get(name) != value
+        type(receipt.get(name)) is not type(value)
+        or receipt.get(name) != value
         for name, value in audit_facts.items()
     ):
         _fail("CONTEXT_CANARY_TRANSPORT_AUDIT_INVALID", "receipt disagreement")
@@ -1117,7 +1156,7 @@ def _validate_context(
     )
     if (
         set(attempt) != PASS_ATTEMPT_FIELDS
-        or attempt.get("schema") != "PMW_PI_CONTEXT_CAPABILITY_PROBE_ATTEMPT_2"
+        or attempt.get("schema") != CONTEXT_ATTEMPT_SCHEMA
         or attempt.get("status") != "PASS"
         or attempt.get("report_sha256") != _sha256(receipt_raw)
         or attempt.get("account_id_sha256") != account_id_sha256

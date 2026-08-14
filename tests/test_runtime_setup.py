@@ -1265,16 +1265,42 @@ class ContextSafetyTests(unittest.TestCase):
             {"kind": "before_provider_request"},
             {
                 "kind": "raw_http_request",
+                "request_id": 1,
                 "method": "POST",
                 "origin": "https://chatgpt.com",
                 "path": "/backend-api/codex/responses",
+                "query_present": False,
             },
+            {"kind": "raw_http_send_headers", "request_id": 1},
+            {
+                "kind": "raw_http_response_headers",
+                "request_id": 1,
+                "status": 200,
+            },
+            {
+                "kind": "raw_http_request",
+                "request_id": 2,
+                "method": "CONNECT",
+                "origin": "http://127.0.0.1:7890",
+                "path": "chatgpt.com:443",
+                "query_present": False,
+            },
+            {"kind": "raw_http_send_headers", "request_id": 2},
+            {
+                "kind": "raw_http_request",
+                "request_id": 3,
+                "method": "CONNECT",
+                "origin": "http://127.0.0.1:7890",
+                "path": "chatgpt.com:443",
+                "query_present": False,
+            },
+            {"kind": "raw_http_send_headers", "request_id": 3},
             {"kind": "after_provider_response", "status": 200},
         ]
         audit_raw = b"".join(
             json.dumps(
                 {
-                    "schema": "PMW_CANARY_TRANSPORT_AUDIT_EVENT_1",
+                    "schema": "PMW_CANARY_TRANSPORT_AUDIT_EVENT_2",
                     "nonce_sha256": "7" * 64,
                     "sequence": sequence,
                     **row,
@@ -1287,7 +1313,7 @@ class ContextSafetyTests(unittest.TestCase):
         audit_path = root / "authority" / "context-transport-audit.jsonl"
         audit_pin = write_pin(audit_path, audit_raw, owner_only=True)
         receipt = {
-            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_2",
+            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_3",
             "status": "PASS",
             "generated_at": "2026-08-14T00:00:00Z",
             "provider": runtime.provider,
@@ -1339,15 +1365,29 @@ class ContextSafetyTests(unittest.TestCase):
             "session_reuse": False,
             "isolated_owner_only_cwd": True,
             "campaign_project_pi_absent": True,
-            "transport_audit_schema": "PMW_CANARY_TRANSPORT_AUDIT_EVENT_1",
+            "transport_audit_schema": "PMW_CANARY_TRANSPORT_AUDIT_EVENT_2",
             "transport_audit_sha256": audit_pin.sha256,
             "before_provider_request_count": 1,
             "after_provider_response_count": 1,
-            "raw_http_request_count": 1,
-            "raw_http_unknown_or_nonprovider_request_count": 0,
-            "raw_http_method": "POST",
-            "raw_http_origin": "https://chatgpt.com",
-            "raw_http_path": "/backend-api/codex/responses",
+            "raw_http_event_count": 7,
+            "raw_http_request_count": 3,
+            "provider_application_request_count": 1,
+            "provider_application_send_headers_count": 1,
+            "provider_application_response_headers_count": 1,
+            "provider_application_response_status": 200,
+            "provider_application_post_response_error_count": 0,
+            "provider_application_method": "POST",
+            "provider_application_origin": "https://chatgpt.com",
+            "provider_application_path": "/backend-api/codex/responses",
+            "proxy_connect_request_count": 2,
+            "proxy_connect_send_headers_count": 2,
+            "proxy_connect_response_headers_count": 0,
+            "proxy_connect_request_error_count": 0,
+            "proxy_connect_request_maximum": 8,
+            "proxy_connect_method": "CONNECT",
+            "proxy_connect_origin": "http://127.0.0.1:7890",
+            "proxy_connect_path": "chatgpt.com:443",
+            "disallowed_raw_http_request_count": 0,
             "campaign_state_unchanged": True,
             "campaign_git_head": campaign_commit,
             "campaign_git_tree": campaign_tree,
@@ -1356,7 +1396,7 @@ class ContextSafetyTests(unittest.TestCase):
         receipt_raw = json.dumps(receipt, sort_keys=True, separators=(",", ":")).encode()
         receipt_pin = write_pin(receipt_path, receipt_raw, owner_only=True)
         attempt = {
-            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_ATTEMPT_2",
+            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_ATTEMPT_3",
             "status": "PASS",
             "report_sha256": receipt_pin.sha256,
             "account_id_sha256": receipt["account_id_sha256"],
@@ -1404,6 +1444,9 @@ class ContextSafetyTests(unittest.TestCase):
             manifest={
                 "runtime": {
                     "context_capability_receipt_path": str(receipt_path),
+                    "context_capability_attempt_path": str(
+                        receipt_path.with_name("context-attempt.json")
+                    ),
                     "context_canary_transport_audit_path": str(audit_path),
                 }
             },
@@ -1431,6 +1474,15 @@ class ContextSafetyTests(unittest.TestCase):
             self.assertEqual(receipt_pin.path, receipt_path)
             receipt_path.write_bytes(receipt_path.read_bytes() + b"\n")
             os.chmod(receipt_path, 0o600)
+            with self.assertRaises(RuntimeSetupError):
+                runtime_setup._validate_context_safety(spec, campaign)
+
+    def test_context_attempt_uses_explicit_campaign_path(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="pmw-context-setup-") as raw:
+            spec, campaign, _receipt_path = self._fixture(Path(raw).resolve())
+            campaign.manifest["runtime"]["context_capability_attempt_path"] = str(
+                Path(raw).resolve() / "authority" / "wrong-attempt.json"
+            )
             with self.assertRaises(RuntimeSetupError):
                 runtime_setup._validate_context_safety(spec, campaign)
 

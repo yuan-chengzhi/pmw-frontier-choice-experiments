@@ -109,7 +109,10 @@ The canary uses an owner-only empty temporary cwd rather than the campaign,
 rejects a campaign-local `.pi`, and binds the Node file, complete Pi install
 tree, both model catalog files, and its sole explicitly loaded no-tool audit
 extension. The sanitized audit independently joins Pi's logical provider hooks
-to exactly one raw Undici POST and is retained for M01 revalidation.
+to exactly one target Undici POST create/send/2xx lifecycle. Bounded exact
+`127.0.0.1:7890 -> chatgpt.com:443` CONNECT events are retained and counted as
+proxy plumbing rather than provider replays; every other origin/path fails.
+M01 revalidates the retained audit under EVENT_2 semantics.
 
 The OAuth adapter is not represented as having a physical refresh-disable
 switch. Preflight instead requires validity beyond the run bound, and every

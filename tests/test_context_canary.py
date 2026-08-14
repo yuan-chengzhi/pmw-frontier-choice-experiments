@@ -26,7 +26,15 @@ from host.context_canary import (
 )
 from host.context_probe import (
     CANARY_CAPABILITY,
+    CANARY_MAXIMUM_PROXY_CONNECT_REQUESTS,
     CANARY_POSTHOC_OUTPUT_TOKEN_LIMIT,
+    CANARY_PROVIDER_APPLICATION_METHOD,
+    CANARY_PROVIDER_APPLICATION_ORIGIN,
+    CANARY_PROVIDER_APPLICATION_PATH,
+    CANARY_PROXY_CONNECT_METHOD,
+    CANARY_PROXY_CONNECT_ORIGIN,
+    CANARY_PROXY_CONNECT_PATH,
+    CANARY_TRANSPORT_AUDIT_SCHEMA,
     CANARY_TRANSPORT,
     MEASUREMENT_AUTHORITY,
     OAUTH_MINIMUM_VALIDITY_SECONDS,
@@ -97,23 +105,55 @@ class FakeTransport:
             {"kind": "before_provider_request"},
             {
                 "kind": "raw_http_request",
+                "request_id": 1,
                 "method": "POST",
                 "origin": "https://chatgpt.com",
                 "path": "/backend-api/codex/responses",
+                "query_present": False,
+            },
+            {"kind": "raw_http_send_headers", "request_id": 1},
+            {
+                "kind": "raw_http_response_headers",
+                "request_id": 1,
+                "status": 200,
             },
         ]
+        next_request_id = 2
         if self.extra_raw_request:
             rows.append({
                 "kind": "raw_http_request",
+                "request_id": next_request_id,
                 "method": "POST",
                 "origin": "https://auth.openai.com",
                 "path": "/oauth/token",
+                "query_present": False,
             })
+            rows.append({
+                "kind": "raw_http_send_headers",
+                "request_id": next_request_id,
+            })
+            next_request_id += 1
+        for _index in range(2):
+            rows.extend((
+                {
+                    "kind": "raw_http_request",
+                    "request_id": next_request_id,
+                    "method": "CONNECT",
+                    "origin": "http://127.0.0.1:7890",
+                    "path": "chatgpt.com:443",
+                    "query_present": False,
+                },
+                {
+                    "kind": "raw_http_send_headers",
+                    "request_id": next_request_id,
+                },
+            ))
+            next_request_id += 1
         rows.append({"kind": "after_provider_response", "status": 200})
         with spec.transport_audit_path.open("ab") as audit:
             for sequence, row in enumerate(rows, start=1):
                 value = {
-                    "schema": "PMW_CANARY_TRANSPORT_AUDIT_EVENT_1",
+                    "schema": CANARY_TRANSPORT_AUDIT_SCHEMA,
                     "nonce_sha256": spec.transport_audit_nonce_sha256,
                     "sequence": sequence,
                     **row,
@@ -323,6 +363,17 @@ class ContextCanaryControllerTests(unittest.TestCase):
             "posthoc_maximum_output_tokens": CANARY_POSTHOC_OUTPUT_TOKEN_LIMIT,
             "retry_count": 0,
             "oauth_refresh_permitted": False,
+            "provider_application_request_cap": 1,
+            "provider_application_method": CANARY_PROVIDER_APPLICATION_METHOD,
+            "provider_application_origin": CANARY_PROVIDER_APPLICATION_ORIGIN,
+            "provider_application_path": CANARY_PROVIDER_APPLICATION_PATH,
+            "proxy_connect_request_minimum": 1,
+            "proxy_connect_request_maximum": (
+                CANARY_MAXIMUM_PROXY_CONNECT_REQUESTS
+            ),
+            "proxy_connect_method": CANARY_PROXY_CONNECT_METHOD,
+            "proxy_connect_origin": CANARY_PROXY_CONNECT_ORIGIN,
+            "proxy_connect_path": CANARY_PROXY_CONNECT_PATH,
             "acknowledges_chatgpt_account_usage": True,
             "issued_at": (now - timedelta(minutes=1)).isoformat(),
             "expires_at": (now + timedelta(hours=1)).isoformat(),
@@ -376,7 +427,11 @@ class ContextCanaryControllerTests(unittest.TestCase):
         self.assertEqual(report["observed_input_tokens"], 350_000)
         self.assertEqual(report["provider_reported_output_tokens"], 12)
         self.assertIs(report["isolated_owner_only_cwd"], True)
-        self.assertEqual(report["raw_http_request_count"], 1)
+        self.assertEqual(report["raw_http_request_count"], 3)
+        self.assertEqual(report["provider_application_request_count"], 1)
+        self.assertEqual(report["provider_application_send_headers_count"], 1)
+        self.assertEqual(report["proxy_connect_request_count"], 2)
+        self.assertEqual(report["proxy_connect_send_headers_count"], 2)
         self.assertEqual(report["before_provider_request_count"], 1)
         self.assertEqual(report["after_provider_response_count"], 1)
         self.assertNotEqual(transport.working_directories, [self.root])
@@ -415,6 +470,7 @@ class ContextCanaryControllerTests(unittest.TestCase):
         self.assertEqual(transport.calls, 1)
         attempt = json.loads(self.spec.attempt_path.read_text(encoding="utf-8"))
         self.assertEqual(attempt["status"], "FAIL")
+        self.assertEqual(attempt["failure_stage"], "TRANSPORT_EXECUTION_FAILURE")
         self.assertFalse(self.spec.report_path.exists())
 
     def test_project_level_pi_override_blocks_before_attempt(self) -> None:
@@ -432,6 +488,11 @@ class ContextCanaryControllerTests(unittest.TestCase):
         self.assertEqual(transport.calls, 1)
         attempt = json.loads(self.spec.attempt_path.read_text(encoding="utf-8"))
         self.assertEqual(attempt["status"], "FAIL")
+        self.assertEqual(attempt["failure_stage"], "TRANSPORT_AUDIT_FAILURE")
+        self.assertEqual(
+            attempt["failure_transport_audit_sha256"],
+            hashlib.sha256(self.spec.transport_audit_path.read_bytes()).hexdigest(),
+        )
         self.assertFalse(self.spec.report_path.exists())
 
     def test_node_runtime_drift_after_provider_fails_receipt(self) -> None:
@@ -448,6 +509,14 @@ class ContextCanaryControllerTests(unittest.TestCase):
 
     def test_stale_or_broadened_consent_blocks_before_attempt(self) -> None:
         self._write_consent(maximum_model_calls=2)
+        transport = FakeTransport()
+        with self.assertRaises(ContextCanaryError):
+            self._run(transport)
+        self.assertEqual(transport.calls, 0)
+        self.assertFalse(self.spec.attempt_path.exists())
+
+    def test_boolean_cannot_satisfy_integer_transport_consent_cap(self) -> None:
+        self._write_consent(provider_application_request_cap=True)
         transport = FakeTransport()
         with self.assertRaises(ContextCanaryError):
             self._run(transport)

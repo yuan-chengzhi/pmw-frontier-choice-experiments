@@ -112,7 +112,10 @@ adapter 不保证执行这个请求上限；系统只在响应后记录 output u
 canary 在新建的 owner-only 空 cwd 中启动，拒绝 campaign-local `.pi`，并绑定
 实际 Node 文件、完整 Pi installation tree 与两个 model catalog。它唯一加载的
 扩展只记录 provider 逻辑 hooks 与每次原始 Undici request（不读 header/body）；
-PASS 及后续 M01 复核都要求恰好一个匹配 POST、零额外请求，并重读保留的
+query 只记录是否存在，不保存其内容。PASS 及后续 M01 复核要求目标 POST 的
+create/sendHeaders/2xx response headers 各恰好一次。对
+`127.0.0.1:7890 -> chatgpt.com:443` 的 1--8 次精确 CONNECT 被单独计作代理
+管道；任何其他应用请求（包括 OAuth refresh）均失败。系统会重读保留的
 owner-only 脱敏审计文件。
 
 15,600,000 ms 的研究 wall limit 同样是一个跨阶段的累计上限，不会在 S1

@@ -166,10 +166,14 @@ attempt if the campaign checkout contains a project-level `.pi`. Its consent,
 attempt, and PASS receipt bind the actual Node executable, complete Pi
 installation tree, both model catalog files, and a dedicated no-tool audit
 extension. The retained owner-only audit records the logical provider hooks
-and every raw Undici request creation (method/origin/path only, never headers or
-body). PASS requires exactly one raw request to the frozen ChatGPT Codex SSE
-endpoint and no unknown or auxiliary HTTP request; M01 preflight reparses the
-audit and rechecks every runtime pin.
+and every sanitized Undici request creation (method/origin/path, never headers
+or body; query values are never persisted). EVENT_2 also joins request identity to
+`sendHeaders`, response headers, and redacted error events. PASS requires one
+and only one target POST create, one send, and one 2xx response-header event.
+Between one and eight exact local-proxy CONNECT requests to `chatgpt.com:443`
+are admitted and counted as plumbing; every CONNECT must send exactly once.
+Any other application request, including OAuth refresh, fails. M01 preflight
+reparses the audit and rechecks every runtime pin.
 
 After every successful response, the same extension records provider-reported
 OAuth usage and binds it to the frozen request projection. This post-hoc usage

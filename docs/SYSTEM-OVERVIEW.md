@@ -145,8 +145,11 @@ so output usage is recorded post-response.
 The canary starts in a fresh owner-only empty cwd, rejects campaign-local `.pi`,
 and binds the Node file, Pi installation tree, and both model catalogs. Its only
 extension records logical provider hooks plus every raw Undici request without
-headers or bodies; PASS and later M01 validation require one matching POST and
-zero auxiliary requests, backed by a retained owner-only sanitized audit.
+headers or bodies and never persists query values. PASS and later M01
+validation require exactly one target POST create/send/2xx lifecycle. One to
+eight exact local-proxy CONNECT requests to `chatgpt.com:443` are separately
+counted as transport plumbing; any other application request is forbidden.
+The owner-only sanitized audit is retained and reparsed.
 
 The 15,600,000-ms research wall limit is likewise one cumulative limit, not a
 fresh timer for each phase. Its monotonic watchdog starts immediately before

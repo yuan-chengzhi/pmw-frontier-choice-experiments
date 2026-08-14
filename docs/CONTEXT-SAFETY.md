@@ -61,7 +61,7 @@ that file:
     "hard_stop_tokens": 0
   },
   "capability_receipt": {
-    "path": ".launch/context-capability-probe.json",
+    "path": "context-capability-probe-v3.json",
     "sha256": "<frozen lowercase sha256>",
     "expected_capability": "<frozen capability name>"
   }
@@ -100,7 +100,7 @@ required by readiness and may be present):
 
 ```json
 {
-  "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_2",
+  "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_3",
   "status": "PASS",
   "provider": "<active Pi provider>",
   "model": "<active Pi model id>",
@@ -128,11 +128,16 @@ installation tree, `models.json`, `models-store.json`, and the dedicated audit
 extension. That no-tool extension records both the logical
 `before_provider_request`/`after_provider_response` hooks and every Node Undici
 request creation without reading headers or bodies. PASS requires exactly one
-logical request, one successful response, and one raw `POST` to
-`https://chatgpt.com/backend-api/codex/responses`, with no other raw HTTP
-request. Its sanitized owner-only JSONL remains at
-`.launch/context-canary-transport-audit.jsonl`; the receipt binds its hash and
-launch/readiness/runtime setup reparse it independently.
+logical request and one successful response. EVENT_2 binds request identity to
+create, `sendHeaders`, 2xx response headers, and redacted error events. The
+target `POST` to `https://chatgpt.com/backend-api/codex/responses` must be
+created and sent exactly once. One to eight exact
+`http://127.0.0.1:7890 -> chatgpt.com:443` CONNECT requests are admitted and
+counted separately as proxy plumbing; every other application request fails.
+Query presence is recorded but query content is discarded. The sanitized
+owner-only JSONL remains at `.launch/context-canary-transport-audit-v3.jsonl`;
+the receipt binds its hash and launch/readiness/runtime setup reparse it
+independently.
 The receipt binds an account-ID hash, not an API key. It attests only that one
 fresh OAuth/SSE Pi session returned all three sentinels with provider-reported
 input usage in the 345,000--355,000 range. It neither locates a degradation

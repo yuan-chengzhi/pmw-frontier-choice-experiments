@@ -9,7 +9,10 @@ import {
 } from "node:fs";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-const AUDIT_SCHEMA = "PMW_CANARY_TRANSPORT_AUDIT_EVENT_1";
+// V2 keeps sanitized diagnostics-channel rows (query presence but never query
+// contents).  Classification into the one application POST versus local-proxy
+// CONNECT plumbing is deliberately owned by the Python receipt validator.
+const AUDIT_SCHEMA = "PMW_CANARY_TRANSPORT_AUDIT_EVENT_2";
 const path = process.env.PMW_CANARY_TRANSPORT_AUDIT_PATH;
 const nonceSha256 = process.env.PMW_CANARY_TRANSPORT_AUDIT_NONCE_SHA256;
 
@@ -37,6 +40,8 @@ if (
 
 let sequence = 0;
 let closed = false;
+let requestSequence = 0;
+const requestIds = new WeakMap<object, number>();
 
 function append(kind: string, fields: Record<string, unknown> = {}): void {
   if (closed) throw new Error("context canary transport audit is closed");
@@ -61,11 +66,46 @@ subscribe("undici:request:create", (message: unknown) => {
     origin?: unknown;
     path?: unknown;
   } | null;
+  const requestId = ++requestSequence;
+  if (request !== null && typeof request === "object") {
+    requestIds.set(request, requestId);
+  }
+  const rawPath = typeof candidate?.path === "string" ? candidate.path : null;
+  const queryIndex = rawPath?.indexOf("?") ?? -1;
   append("raw_http_request", {
+    request_id: requestId,
     method: typeof candidate?.method === "string" ? candidate.method : null,
     origin: typeof candidate?.origin === "string" ? candidate.origin : null,
-    path: typeof candidate?.path === "string" ? candidate.path : null,
+    path: rawPath === null || queryIndex < 0 ? rawPath : rawPath.slice(0, queryIndex),
+    query_present: queryIndex >= 0,
   });
+});
+
+function requestId(message: unknown): number | null {
+  const request = (message as { request?: unknown } | null)?.request;
+  return request !== null && typeof request === "object"
+    ? requestIds.get(request) ?? null
+    : null;
+}
+
+subscribe("undici:client:sendHeaders", (message: unknown) => {
+  append("raw_http_send_headers", { request_id: requestId(message) });
+});
+
+subscribe("undici:request:headers", (message: unknown) => {
+  const response = (message as { response?: unknown } | null)?.response as {
+    statusCode?: unknown;
+  } | null;
+  append("raw_http_response_headers", {
+    request_id: requestId(message),
+    status: typeof response?.statusCode === "number" ? response.statusCode : null,
+  });
+});
+
+subscribe("undici:request:error", (message: unknown) => {
+  // Error objects may contain URLs, headers, or credential material.  The raw
+  // audit therefore records only that the already identified request errored.
+  append("raw_http_request_error", { request_id: requestId(message) });
 });
 
 export default function registerContextCanaryAudit(pi: ExtensionAPI): void {

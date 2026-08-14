@@ -7,7 +7,7 @@ import { Type } from "typebox";
 
 const SAFETY_SCHEMA = "PMW_CONTEXT_SAFETY_MANIFEST_1";
 const CAMPAIGN_SCHEMA = "PMW_FRONTIER_CHOICE_CAMPAIGN_3";
-const RECEIPT_SCHEMA = "PMW_PI_CONTEXT_CAPABILITY_PROBE_2";
+const RECEIPT_SCHEMA = "PMW_PI_CONTEXT_CAPABILITY_PROBE_3";
 const STATUS_SCHEMA = "PMW_CONTEXT_STATUS_1";
 const HARD_GATE_SCHEMA = "PMW_CONTEXT_INPUT_HARD_GATE_1";
 const HARD_GATE_ENTRY_TYPE = "pmw-context-input-hard-gate";
@@ -442,7 +442,7 @@ function verifyReceipt(
     || receipt.session_reuse !== false
     || receipt.isolated_owner_only_cwd !== true
     || receipt.campaign_project_pi_absent !== true
-    || receipt.transport_audit_schema !== "PMW_CANARY_TRANSPORT_AUDIT_EVENT_1"
+    || receipt.transport_audit_schema !== "PMW_CANARY_TRANSPORT_AUDIT_EVENT_2"
     || !DIGEST_RE.test(String(receipt.node_file_sha256 ?? ""))
     || !DIGEST_RE.test(String(receipt.pi_installation_tree_sha256 ?? ""))
     || !DIGEST_RE.test(String(receipt.pi_models_sha256 ?? ""))
@@ -451,11 +451,45 @@ function verifyReceipt(
     || !DIGEST_RE.test(String(receipt.transport_audit_sha256 ?? ""))
     || receipt.before_provider_request_count !== 1
     || receipt.after_provider_response_count !== 1
-    || receipt.raw_http_request_count !== 1
-    || receipt.raw_http_unknown_or_nonprovider_request_count !== 0
-    || receipt.raw_http_method !== "POST"
-    || receipt.raw_http_origin !== "https://chatgpt.com"
-    || receipt.raw_http_path !== "/backend-api/codex/responses"
+    || typeof receipt.raw_http_event_count !== "number"
+    || !Number.isSafeInteger(receipt.raw_http_event_count)
+    || receipt.raw_http_event_count < 5
+    || receipt.raw_http_event_count > 28
+    || typeof receipt.proxy_connect_request_count !== "number"
+    || !Number.isSafeInteger(receipt.proxy_connect_request_count)
+    || receipt.proxy_connect_request_count < 1
+    || receipt.proxy_connect_request_count > 8
+    || receipt.raw_http_request_count !== 1 + receipt.proxy_connect_request_count
+    || receipt.provider_application_request_count !== 1
+    || receipt.provider_application_send_headers_count !== 1
+    || receipt.provider_application_response_headers_count !== 1
+    || typeof receipt.provider_application_response_status !== "number"
+    || !Number.isSafeInteger(receipt.provider_application_response_status)
+    || receipt.provider_application_response_status < 200
+    || receipt.provider_application_response_status >= 300
+    || (receipt.provider_application_post_response_error_count !== 0
+      && receipt.provider_application_post_response_error_count !== 1)
+    || receipt.provider_application_method !== "POST"
+    || receipt.provider_application_origin !== "https://chatgpt.com"
+    || receipt.provider_application_path !== "/backend-api/codex/responses"
+    || receipt.proxy_connect_send_headers_count !== receipt.proxy_connect_request_count
+    || receipt.proxy_connect_response_headers_count !== 0
+    || typeof receipt.proxy_connect_request_error_count !== "number"
+    || !Number.isSafeInteger(receipt.proxy_connect_request_error_count)
+    || receipt.proxy_connect_request_error_count < 0
+    || receipt.proxy_connect_request_error_count > receipt.proxy_connect_request_count
+    || receipt.raw_http_event_count !== receipt.raw_http_request_count
+      + receipt.provider_application_send_headers_count
+      + receipt.provider_application_response_headers_count
+      + receipt.provider_application_post_response_error_count
+      + receipt.proxy_connect_send_headers_count
+      + receipt.proxy_connect_response_headers_count
+      + receipt.proxy_connect_request_error_count
+    || receipt.proxy_connect_request_maximum !== 8
+    || receipt.proxy_connect_method !== "CONNECT"
+    || receipt.proxy_connect_origin !== "http://127.0.0.1:7890"
+    || receipt.proxy_connect_path !== "chatgpt.com:443"
+    || receipt.disallowed_raw_http_request_count !== 0
     || receipt.campaign_state_unchanged !== true
   ) {
     return { trusted: false, reason: "CAPABILITY_RECEIPT_SEMANTICS_INVALID", sha256: null };
