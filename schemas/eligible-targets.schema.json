@@ -18,7 +18,7 @@
     "targets"
   ],
   "properties": {
-    "schema": {"const": "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_2"},
+    "schema": {"const": "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_3"},
     "campaign_id": {"type": "string", "minLength": 1, "maxLength": 160},
     "source": {
       "type": "object",
@@ -49,7 +49,7 @@
       }
     },
     "selection_stage": {"const": "experimental_eligible"},
-    "projection_policy": {"const": "EXPERIMENTAL_ELIGIBLE_AGENT_NEUTRAL_V2"},
+    "projection_policy": {"const": "EXPERIMENTAL_ELIGIBLE_AGENT_NEUTRAL_V3_OAUTH"},
     "ordering": {"const": "TARGET_ID_ASCENDING"},
     "excluded_fields": {
       "type": "array",
@@ -294,10 +294,10 @@
           "additionalProperties": false,
           "required": ["context_tokens", "host_context_steers", "host_phase_prompts", "input_tokens_per_provider_request", "output_tokens_per_provider_request", "provider_request_attempts", "tool_calls", "verifier_calls", "wall_ms"],
           "properties": {
-            "context_tokens": {"const": 1050000},
+            "context_tokens": {"const": 372000},
             "host_context_steers": {"const": 2},
             "host_phase_prompts": {"const": 2},
-            "input_tokens_per_provider_request": {"const": 922000},
+            "input_tokens_per_provider_request": {"const": 325000},
             "output_tokens_per_provider_request": {"const": 128000},
             "provider_request_attempts": {"const": 516},
             "tool_calls": {"const": 512},
@@ -317,8 +317,8 @@
             {"const": "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled."},
             {"const": "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first."},
             {"const": "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first."},
-            {"const": "The host aborts before another provider request whenever trusted context plus a conservative pending-result bound cannot prove that input remains at most 922,000 tokens; the configured context window is 1,050,000 tokens."},
-            {"const": "Each provider request may request at most 128,000 output tokens, and the complete life may invoke its target verifier at most 8 times."},
+            {"const": "The host aborts before another provider request when trusted Pi context usage reaches the 325,000-token operational gate; the configured 372,000-token catalog value is not claimed as a backend hard limit."},
+            {"const": "The Pi runtime catalog advertises a 128,000-token maximum output value, but the OAuth adapter does not enforce it as a provider request cap; provider-reported output is recorded after each response, and the complete life may invoke its target verifier at most 8 times."},
             {"const": "No automatic retry, replacement life, context compaction, or host-authored summary is permitted."},
             {"const": "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection."},
             {"const": "No receipt or target bundle grants model-launch or provider-billing authority."}

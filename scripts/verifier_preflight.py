@@ -232,10 +232,10 @@ def write_exclusive_or_identical(path: Path, raw: bytes) -> None:
 
 def _validate_projection(projection: dict[str, Any]) -> list[dict[str, Any]]:
     if (
-        projection.get("schema") != "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_2"
+        projection.get("schema") != "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_3"
         or projection.get("selection_stage") != "experimental_eligible"
         or projection.get("projection_policy")
-        != "EXPERIMENTAL_ELIGIBLE_AGENT_NEUTRAL_V2"
+        != "EXPERIMENTAL_ELIGIBLE_AGENT_NEUTRAL_V3_OAUTH"
     ):
         _fail("campaign projection is not the frozen experimental v2 projection")
     targets = projection.get("targets")

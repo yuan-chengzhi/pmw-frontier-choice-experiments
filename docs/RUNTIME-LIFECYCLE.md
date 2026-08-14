@@ -1,6 +1,7 @@
 # Persistent two-phase runtime contract
 
-Status: design contract; charged execution remains unauthorized.
+Status: implemented contract; each charged entrypoint remains separately
+consent- and authorization-gated.
 
 One mathematical life is one Pi RPC process and one persistent Pi session. S0
 and S1 are two host-issued phase prompts in that same session. They are not two
@@ -40,7 +41,7 @@ evidence prevents a clean wave settlement.
 
 Every transition is append-only evidence. The supervisor never retries a
 provider request, replaces a failed life, compacts context, inserts a summary,
-or silently opens a new session. This v2 treatment freezes an all-or-nothing
+or silently opens a new session. This v3 treatment freezes an all-or-nothing
 pre-S1 barrier: if any life fails during profile setup or S0, does not seal a
 valid ballot, or misses its frozen deadline, the host aborts the entire wave
 before S1 and records `WAVE_ABORTED_BEFORE_S1` for every otherwise-admitted
@@ -119,14 +120,28 @@ The first two are sent only while the agent is streaming; after settlement they
 are recorded without reopening a turn. A single unexpectedly large tool result
 can cross multiple thresholds; only the highest immediate action is enacted.
 
-The occupancy estimate is not dispatch authority. Before every generation, an
-awaited extension derives one immutable projected request, obtains its exact
-count from OpenAI's `/v1/responses/input_tokens` endpoint, durably binds the
-count and generation payload hashes, and permits dispatch only when
-`input_tokens < 922000`. The boundary is exclusive: 921,999 passes and 922,000
-does not. Provider-reported input usage from the completed generation must then
-equal the pre-generation count. A failed count, malformed response, payload
-drift, or usage mismatch latches the life closed; none is retried.
+The frozen soft thresholds are 280,000 for checkpoint and 300,000 for
+finalization. Before every generation, an awaited extension independently
+binds the exact context-message projection and provider-payload hashes, samples
+Pi's heuristic current-context estimate, and—until a valid provider response has
+established a prefix-inclusive base—adds the exact outgoing instructions/tools
+UTF-8 byte length as a token upper bound. Dispatch is permitted only when that
+combined conservative bound is strictly below the 325,000-token operational
+cap. Thus 324,999 may pass and 325,000 is blocked; a first-request raw Pi
+estimate below the cap may still be blocked after adding the static surface.
+This is a deliberately conservative
+pre-dispatch gate, not an exact provider-side count: the account-OAuth backend
+does not supply the direct API's preflight count endpoint.
+
+After each assistant response, the extension binds `openai-codex`
+provider-reported input, cache and output usage to the same request ordinal and
+hashes. This is the authoritative post-response observation. Missing or invalid
+usage, a broken chain, or reported input at or above the operational cap
+latches the life closed; none is retried. The Pi catalog's 372,000 context value
+is not represented as a hard or stable backend limit. Its configured 128,000
+maximum-output value is likewise not claimed as a provider request cap because
+the OAuth adapter does not guarantee that enforcement; output usage is observed
+afterward instead.
 
 ## Evidence and accounting
 
@@ -136,16 +151,15 @@ context high-water observations, phase transition receipts, process-group
 termination facts, and hashes of final text. Usage is cumulative over both
 phases of the one life. Tool counts distinguish starts from successful ends.
 
-Billing accounting deliberately uses different names for different events.
+Account-use accounting deliberately uses different names for different events.
 `host_phase_prompt_count` counts the two host RPC `prompt` commands.
-`input_token_count_request_attempt_count` records calls to
-`/v1/responses/input_tokens` made by the first awaited pre-generation hook.
-`provider_request_attempt_count` records the subsequent generation call after
-the exact count has passed. Its frozen measurement point is
+`provider_request_attempt_count` records a generation call after the trusted
+Pi-estimate plus initial-static-upper-bound gate has passed. Its frozen
+measurement point is
 `AWAITED_PRE_HTTP_DISPATCH_AFTER_CONTEXT_GATE_BEFORE_CLIENT_REQUEST`: it is a
 pre-HTTP generation attempt, not a claim that a socket write occurred or that
 the provider billed it. A local client, network, or service failure can
-therefore leave an unmatched attempt in either independent ledger.
+therefore leave an unmatched attempt.
 `provider_response_count` is written by `after_provider_response` when an HTTP
 response is received. `logical_provider_turn_start_count` separately counts Pi
 `turn_start` events, while `logical_assistant_response_count` counts finalized
@@ -155,44 +169,53 @@ that receives two phase prompts and performs fifteen tool-result continuations
 reports more than two provider requests; it is never settled as “two model
 calls.”
 
-Both operation families append canonical owner-only JSONL records through
-extension-held descriptors. Before each count fetch or generation-client
-dispatch, the corresponding attempt record is written and `fsync`ed. Records
-bind campaign, life, phase, cap, monotone sequence, request/response ordinals,
-HTTP status, and a SHA-256 hash chain. Count records additionally bind the exact
-count/generation payload hashes and the frozen credential, CA-bundle, endpoint,
-and proxy identities; neither log contains credentials or model text. The host
-independently validates file type, owner, mode, link count, canonical encoding,
-ordering, and the complete chains. Missing, malformed, partial, or unbound
-evidence fails accounting closed.
+Generation attempts append canonical owner-only JSONL records through an
+extension-held descriptor. Before each generation-client dispatch, its attempt
+record is written and `fsync`ed. Records bind campaign, life, phase, cap,
+monotone sequence, request/response ordinals, HTTP status, and a SHA-256 hash
+chain; they contain neither OAuth credentials nor model text. The custom
+session proofs separately bind the raw Pi estimate, provider-static byte upper
+bound, combined conservative pre-dispatch bound, and post-response provider
+usage to the exact context-message and payload hashes.
+The host independently validates file type, owner, mode, link count, canonical
+encoding, ordering, and the complete chains. Missing, malformed, partial, or
+unbound evidence fails accounting closed.
 
-The separately consented caps are 516 exact-count requests per life and,
-independently, 516 generation attempts per life. For each ledger that is 516 in
-C0 and 2,064 in M01; the saturated combined outbound-operation ceilings are
-therefore 1,032 and 4,128 respectively. The generation cap covers 2
+The separately consented cap is 516 generation attempts per life: 516 in C0
+and 2,064 total in M01. It covers 2
 phase-prompt initial requests, at most 512 tool-result continuations, and at
 most 2 one-shot context-steer continuations. Retry, compaction, follow-up
-queues, replacement sessions, and host summaries are disabled. Before an
-over-cap count or generation can reach its provider client, its awaited hook
+queues, replacement sessions, and host summaries are disabled. OAuth validity
+is required to outlast the run, so refresh is not expected, but the adapter
+refresh path is not claimed to be physically disabled. Credential path/digest
+drift is checked at every context, pre-provider and assistant-end hook and
+fails closed; this is not an absolute raw-network no-refresh proof.
+Before an over-cap generation can reach its provider client, its awaited hook
 appends a `BUDGET_BLOCKED` record, aborts the active run, and returns the frozen
 blocked payload. A context-gate blocked payload is never counted as a generation
 attempt.
 The host also checks the logical event cap and settlement validates transport,
 logical, per-life, and treatment totals. A clean no-retry run must have equal
-successful count requests, generation attempts, generation responses, logical
-turn starts, and completed assistant responses, with zero invalid count
-responses, request errors, or count/generation usage mismatches. Consent binds
-both actual request caps, not merely the 2/8 host prompt counts. The consent,
-authorization, consumption, and settlement records carry both measurement
-points and cap-enforcement constants, so the two 516/2,064 ledgers do not have
-to be inferred from the pinned code.
+generation attempts, generation responses, logical turn starts, completed
+assistant responses, and valid provider-usage observations, with zero request
+errors or unmatched usage chains. Consent binds the actual generation-request
+cap, not merely the 2/8 host prompt counts. Consent, authorization, consumption,
+and settlement records carry the measurement point and cap-enforcement
+constants rather than leaving them to be inferred from code.
 
 The runtime receipt must bind the exact Pi installation tree, Node executable,
-isolated provider profile, model catalog, policy settings, credential-file
-identity (hash only), extension sources, tool allowlist, sandbox policy, and the
+isolated `openai-codex` OAuth/SSE profile, model catalog, policy settings,
+credential-file and account identities (hashes only), OAuth validity/digest-stability
+boundary, extension sources, tool allowlist, sandbox policy, and the
 compute-kit manifest/tree/interpreter identities,
 campaign commit, experimental-portfolio ref, fresh-world genesis, context-capability
 receipt, and authorization. Any drift before either host phase prompt fails closed.
+The preceding context canary binds those same Node/Pi/model identities. It runs
+in a separate owner-only empty cwd, loads only its pinned transport-audit
+extension, and retains a sanitized owner-only JSONL proving one logical
+provider request/response and one raw Undici POST with no auxiliary HTTP
+dispatch. Launch and runtime setup reparse that file and require its hash and
+all four runtime pins to match the canary receipt.
 
 Immediately before one-shot authorization consumption, the launch controller
 detaches a private canonical settlement seed and captures the exact world,
@@ -237,7 +260,7 @@ container/cgroup isolation.
 Each life has a frozen logical workspace budget of 4 GiB total regular-file
 bytes, 100,000 filesystem entries, 64 MiB for any one regular file, maximum
 depth 256, and a 500-ms active audit interval. These values and their byte,
-entry, and symlink semantics are part of the treatment's billing consent and
+entry, and symlink semantics are part of the treatment's account-use consent and
 immutable launch authorization, then rechecked against the assembled runtime
 and final quota receipt. The entry limit deliberately counts directories and
 allowed symlinks as well as files, so a directory bomb cannot evade the nominal
@@ -295,10 +318,13 @@ through cleanup and makes observational treatment settlement terminal.
 ## Experimental sequence
 
 1. offline unit, adversarial, extension-load and profile probes;
-2. one separately authorized direct-provider context canary;
-3. C0: one-life fixed-target integration run, excluded from choice analysis;
-4. M01: four concurrent lives sampling the neutral 14-target experimental
-   pool, followed by live S1 coordination;
+2. one separately authorized fresh-session `openai-codex` OAuth/SSE context
+   canary, establishing only a 345,000--355,000 observed input lower bound;
+3. optional C0, only under its separate authorization: one-life fixed-target
+   integration run, excluded from choice analysis and not a prerequisite for
+   M01;
+4. M01 under its own authorization: four concurrent lives sampling the neutral
+   14-target experimental pool, followed by live S1 coordination;
 5. independent target-specific verification and descriptive settlement.
 
 C0 and M01 use distinct authorization records. A C0 result is never seeded

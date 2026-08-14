@@ -239,9 +239,12 @@ class ProjectionTests(unittest.TestCase):
             source_commit=project_portfolio.DEFAULT_SOURCE_COMMIT,
             campaign_id="fixture-fourteen-target-campaign",
         )
-        self.assertEqual(projection["schema"], "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_2")
+        self.assertEqual(projection["schema"], "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_3")
         self.assertEqual(projection["selection_stage"], "experimental_eligible")
-        self.assertEqual(projection["projection_policy"], "EXPERIMENTAL_ELIGIBLE_AGENT_NEUTRAL_V2")
+        self.assertEqual(
+            projection["projection_policy"],
+            "EXPERIMENTAL_ELIGIBLE_AGENT_NEUTRAL_V3_OAUTH",
+        )
         self.assertEqual(projection["source"]["git_commit"], project_portfolio.DEFAULT_SOURCE_COMMIT)
         self.assertEqual(projection["source"]["path"], "data/experimental-portfolio.json")
         self.assertEqual(projection["eligible_target_count"], 14)

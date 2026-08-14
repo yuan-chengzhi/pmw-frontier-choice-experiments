@@ -1,20 +1,21 @@
-"""Fail-closed controller for the one charged long-context canary.
+"""Fail-closed controller for the one OpenAI Codex OAuth context canary.
 
-The transport in :mod:`host.context_probe` owns the direct provider exchange.
-This module owns the surrounding campaign boundary: clean committed sources,
-one explicit billing consent, a durable no-retry attempt marker, redacted
-receipts, and a proof that tracked campaign state did not change.
+The canary uses the same ChatGPT-account OAuth provider and Pi RPC path as a
+research life.  This module owns the local authorization boundary, durable
+single-attempt marker, and redacted lower-bound receipt.  Preflight is entirely
+offline.  Only :func:`run_context_canary` may start the supplied transport.
 
-Importing this module, constructing a specification, and running preflight are
-all zero-network operations.  Only :func:`run_context_canary` may call the
-supplied transport, and it does so at most once after every local check passes.
+The OAuth file is pinned in memory across the request so a token refresh is a
+contract failure.  Its digest and tokens are never written to a receipt; the
+only credential-derived public identifier is a domain-separated account-ID
+hash.
 """
 
 from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -26,17 +27,32 @@ import tempfile
 from typing import Any, Mapping
 
 from host.context_probe import (
+    CANARY_CAPABILITY,
+    CANARY_MAXIMUM_INPUT_TOKENS,
+    CANARY_MINIMUM_INPUT_TOKENS,
+    CANARY_POSTHOC_OUTPUT_TOKEN_LIMIT,
+    CANARY_TRANSPORT,
+    CONFIGURED_CONTEXT_WINDOW_TOKENS,
+    MEASUREMENT_AUTHORITY,
+    M01_MAXIMUM_WALL_SECONDS,
+    OAUTH_MINIMUM_VALIDITY_SECONDS,
+    OAUTH_VALIDITY_SAFETY_SECONDS,
+    OPENAI_CODEX_BASE_URL,
+    OPERATIONAL_INPUT_CAP_TOKENS,
     ContextProbeSpec,
     ContextProbeTransport,
-    DirectOpenAIContextProbeTransport,
+    PiOAuthContextProbeTransport,
     build_probe_prompt,
-    direct_openai_credential_sha256,
+    canary_runtime_pins,
+    openai_codex_credential_identity,
+    validate_oauth_sse_profile,
     validate_probe_observation,
-    verify_tls_ca_bundle,
+    validate_transport_audit,
 )
 
 
 APPARATUS_PATHS = (
+    "extension/context-canary-audit.ts",
     "extension/context-status.ts",
     "host/context_canary.py",
     "host/context_probe.py",
@@ -46,14 +62,89 @@ APPARATUS_PATHS = (
     "scripts/context_canary.py",
     "scripts/readiness.py",
 )
-CONSENT_SCHEMA = "PMW_DIRECT_OPENAI_CONTEXT_CANARY_CONSENT_1"
-ATTEMPT_SCHEMA = "PMW_PI_CONTEXT_CAPABILITY_PROBE_ATTEMPT_1"
-REPORT_SCHEMA = "PMW_PI_CONTEXT_CAPABILITY_PROBE_1"
+CONSENT_SCHEMA = "PMW_OPENAI_CODEX_OAUTH_CONTEXT_CANARY_CONSENT_2"
+ATTEMPT_SCHEMA = "PMW_PI_CONTEXT_CAPABILITY_PROBE_ATTEMPT_2"
+REPORT_SCHEMA = "PMW_PI_CONTEXT_CAPABILITY_PROBE_2"
 PASS_ATTEMPT_FIELDS = frozenset({
-    "schema", "status", "report_sha256", "credential_file_sha256",
-    "billing_consent_sha256", "apparatus_sha256", "tls_ca_bundle_path",
-    "tls_ca_bundle_sha256", "campaign_git_head", "campaign_git_tree",
+    "schema",
+    "status",
+    "report_sha256",
+    "account_id_sha256",
+    "pi_settings_sha256",
+    "node_file_sha256",
+    "pi_installation_tree_sha256",
+    "pi_models_sha256",
+    "pi_models_store_sha256",
+    "transport_audit_extension_sha256",
+    "transport_audit_sha256",
+    "canary_consent_sha256",
+    "apparatus_sha256",
+    "campaign_git_head",
+    "campaign_git_tree",
     "prompt_or_sentinel_material_persisted",
+})
+PASS_REPORT_FIELDS = frozenset({
+    "schema",
+    "status",
+    "generated_at",
+    "provider",
+    "model",
+    "api",
+    "base_url",
+    "auth_type",
+    "account_id_sha256",
+    "pi_settings_sha256",
+    "node_file_sha256",
+    "pi_installation_tree_sha256",
+    "pi_models_sha256",
+    "pi_models_store_sha256",
+    "transport_audit_extension_sha256",
+    "canary_consent_sha256",
+    "apparatus_sha256",
+    "runtime_maximum_output_tokens",
+    "probe_thinking_level",
+    "oauth_minimum_validity_seconds_at_preflight",
+    "oauth_refresh_during_canary",
+    "capability",
+    "generation_transport",
+    "measurement_authority",
+    "claim_scope",
+    "one_million_context_claimed",
+    "provider_evidence_sha256",
+    "observed_input_tokens",
+    "provider_reported_output_tokens",
+    "provider_reported_total_tokens",
+    "posthoc_output_token_limit",
+    "posthoc_output_token_limit_passed",
+    "configured_context_window_tokens",
+    "operational_input_cap_tokens",
+    "sentinel_count",
+    "all_sentinels_exact",
+    "sentinels",
+    "input_token_count_request_count",
+    "model_call_count",
+    "provider_response_count",
+    "retry_count",
+    "tool_call_count",
+    "cache_read_tokens",
+    "cache_write_tokens",
+    "automatic_compaction",
+    "session_reuse",
+    "isolated_owner_only_cwd",
+    "campaign_project_pi_absent",
+    "transport_audit_schema",
+    "transport_audit_sha256",
+    "before_provider_request_count",
+    "after_provider_response_count",
+    "raw_http_request_count",
+    "raw_http_unknown_or_nonprovider_request_count",
+    "raw_http_method",
+    "raw_http_origin",
+    "raw_http_path",
+    "campaign_state_unchanged",
+    "campaign_git_head",
+    "campaign_git_tree",
+    "manifest_sha256",
 })
 
 
@@ -90,11 +181,18 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def _strict_json(path: Path, *, maximum_bytes: int = 1_048_576) -> tuple[dict[str, Any], bytes]:
+def _strict_json(
+    path: Path, *, maximum_bytes: int = 1_048_576
+) -> tuple[dict[str, Any], bytes]:
     try:
         metadata = path.lstat()
-        if path.is_symlink() or not stat.S_ISREG(metadata.st_mode):
-            raise ContextCanaryError("control JSON must be a regular non-symlink file")
+        if (
+            path.is_symlink()
+            or not stat.S_ISREG(metadata.st_mode)
+            or metadata.st_nlink != 1
+            or metadata.st_uid != os.getuid()
+        ):
+            raise ContextCanaryError("control JSON file identity is invalid")
         if not 0 < metadata.st_size <= maximum_bytes:
             raise ContextCanaryError("control JSON exceeds its byte contract")
         raw = path.read_bytes()
@@ -159,7 +257,7 @@ def _atomic_json(path: Path, value: object) -> None:
 
 
 def _exclusive_json(path: Path, value: object) -> None:
-    """Durably create one JSON file without ever replacing a rival attempt."""
+    """Durably create one JSON file without replacing a rival attempt."""
 
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -184,8 +282,26 @@ def _exclusive_json(path: Path, value: object) -> None:
         finally:
             os.close(directory_descriptor)
     except BaseException:
-        # A partially created marker still blocks retries.  Do not unlink it.
+        # Even a partial marker consumes the one-attempt authorization.
         raise
+
+
+def _require_owner_directory(path: Path, *, empty: bool) -> None:
+    try:
+        metadata = path.lstat()
+        if (
+            path.is_symlink()
+            or not stat.S_ISDIR(metadata.st_mode)
+            or metadata.st_uid != os.getuid()
+            or metadata.st_mode & 0o077
+        ):
+            raise ContextCanaryError("canary temporary directory is not owner-only")
+        if empty and any(path.iterdir()):
+            raise ContextCanaryError("canary working directory is not empty")
+    except ContextCanaryError:
+        raise
+    except OSError as exc:
+        raise ContextCanaryError("canary temporary directory is unavailable") from exc
 
 
 def _git(root: Path, *arguments: str) -> bytes:
@@ -209,14 +325,17 @@ def context_apparatus_sha256(root: Path) -> str:
 
     resolved = root.resolve(strict=True)
     digest = hashlib.sha256()
-    for relative_text in APPARATUS_PATHS:
-        path = resolved / relative_text
-        raw = path.read_bytes()
-        relative = relative_text.encode("utf-8")
-        digest.update(len(relative).to_bytes(8, "big"))
-        digest.update(relative)
-        digest.update(len(raw).to_bytes(8, "big"))
-        digest.update(raw)
+    try:
+        for relative_text in APPARATUS_PATHS:
+            path = resolved / relative_text
+            raw = path.read_bytes()
+            relative = relative_text.encode("utf-8")
+            digest.update(len(relative).to_bytes(8, "big"))
+            digest.update(relative)
+            digest.update(len(raw).to_bytes(8, "big"))
+            digest.update(raw)
+    except OSError as exc:
+        raise ContextCanaryError("context canary apparatus is unavailable") from exc
     return digest.hexdigest()
 
 
@@ -229,6 +348,8 @@ class ContextCanarySpec:
     consent_path: Path
     report_path: Path
     attempt_path: Path
+    transport_audit_path: Path
+    node_path: Path
     pi_path: Path
     pi_config_dir: Path
     provider: str
@@ -236,14 +357,13 @@ class ContextCanarySpec:
     api: str
     base_url: str
     context_window_tokens: int
+    operational_input_cap_tokens: int
     runtime_maximum_output_tokens: int
     minimum_input_tokens: int
     maximum_input_tokens: int
     http_proxy: str
     https_proxy: str
     no_proxy: str
-    tls_ca_bundle_path: Path
-    tls_ca_bundle_sha256: str
 
     def __post_init__(self) -> None:
         root = self.campaign_root.resolve(strict=True)
@@ -255,32 +375,35 @@ class ContextCanarySpec:
             self.consent_path,
             self.report_path,
             self.attempt_path,
+            self.transport_audit_path,
+            self.node_path,
+            self.pi_path,
+            self.pi_config_dir,
         ):
             if not path.is_absolute():
-                raise ValueError("canary control paths must be absolute")
-        if self.report_path == self.attempt_path or self.report_path == self.consent_path:
+                raise ValueError("canary paths must be absolute")
+        if len({
+            self.consent_path,
+            self.report_path,
+            self.attempt_path,
+            self.transport_audit_path,
+        }) != 4:
             raise ValueError("canary control paths must be distinct")
-        if self.attempt_path == self.consent_path:
-            raise ValueError("canary control paths must be distinct")
-        if self.provider != "openai" or self.api != "openai-responses":
-            raise ValueError("canary requires direct OpenAI Responses")
-        if self.base_url.rstrip("/") != "https://api.openai.com/v1":
+        if self.provider != "openai-codex" or self.api != "openai-codex-responses":
+            raise ValueError("canary requires OpenAI Codex OAuth Responses")
+        if self.base_url.rstrip("/") != OPENAI_CODEX_BASE_URL:
             raise ValueError("canary base URL drift")
-        if self.context_window_tokens != 1_050_000:
-            raise ValueError("canary context window drift")
+        if self.context_window_tokens != CONFIGURED_CONTEXT_WINDOW_TOKENS:
+            raise ValueError("canary configured context window drift")
+        if self.operational_input_cap_tokens != OPERATIONAL_INPUT_CAP_TOKENS:
+            raise ValueError("canary operational input cap drift")
         if self.runtime_maximum_output_tokens != 128_000:
             raise ValueError("canary runtime output ceiling drift")
-        if (self.minimum_input_tokens, self.maximum_input_tokens) != (895_000, 905_000):
-            raise ValueError("canary observed-input interval drift")
         if (
-            not self.tls_ca_bundle_path.is_absolute()
-            or len(self.tls_ca_bundle_sha256) != 64
-            or any(
-                character not in "0123456789abcdef"
-                for character in self.tls_ca_bundle_sha256
-            )
-        ):
-            raise ValueError("canary TLS CA identity is invalid")
+            self.minimum_input_tokens,
+            self.maximum_input_tokens,
+        ) != (CANARY_MINIMUM_INPUT_TOKENS, CANARY_MAXIMUM_INPUT_TOKENS):
+            raise ValueError("canary observed-input interval drift")
 
     @classmethod
     def from_manifest(cls, campaign_root: Path) -> "ContextCanarySpec":
@@ -288,9 +411,11 @@ class ContextCanarySpec:
         manifest_path = root / "campaign.json"
         manifest, _raw = _strict_json(manifest_path)
         runtime = manifest.get("runtime")
-        if type(runtime) is not dict:
-            raise ContextCanaryError("campaign runtime is malformed")
+        portfolio = manifest.get("portfolio")
+        if type(runtime) is not dict or type(portfolio) is not dict:
+            raise ContextCanaryError("campaign runtime or portfolio is malformed")
         required = {
+            "node_path",
             "pi_resolved_cli_path",
             "pi_config_dir",
             "provider",
@@ -298,26 +423,29 @@ class ContextCanarySpec:
             "api",
             "base_url",
             "context_window_tokens",
+            "maximum_input_tokens",
             "maximum_output_tokens",
             "minimum_capability_probe_input_tokens",
             "maximum_capability_probe_input_tokens",
             "http_proxy",
             "https_proxy",
             "no_proxy",
-            "tls_ca_bundle_path",
-            "tls_ca_bundle_sha256",
             "context_capability_receipt_path",
             "context_capability_attempt_path",
             "context_canary_consent_path",
+            "context_canary_transport_audit_path",
         }
         if not required <= set(runtime):
-            raise ContextCanaryError("campaign runtime lacks canary fields")
+            raise ContextCanaryError("campaign runtime lacks OAuth canary fields")
+        projection_value = portfolio.get("projection_path")
+        if type(projection_value) is not str or not projection_value:
+            raise ContextCanaryError("campaign portfolio projection is malformed")
 
         def absolute(value: object, label: str) -> Path:
             path = Path(str(value))
             if not path.is_absolute():
                 path = root / path
-            if label in {"receipt", "attempt", "consent"}:
+            if label in {"receipt", "attempt", "consent", "transport audit"}:
                 try:
                     path.resolve().relative_to(root)
                 except (OSError, ValueError) as exc:
@@ -328,10 +456,15 @@ class ContextCanarySpec:
             campaign_root=root,
             campaign_id=str(manifest.get("experiment_id", "")),
             manifest_path=manifest_path,
-            projection_path=root / str(manifest["portfolio"]["projection_path"]),
+            projection_path=absolute(projection_value, "projection"),
             consent_path=absolute(runtime["context_canary_consent_path"], "consent"),
             report_path=absolute(runtime["context_capability_receipt_path"], "receipt"),
             attempt_path=absolute(runtime["context_capability_attempt_path"], "attempt"),
+            transport_audit_path=absolute(
+                runtime["context_canary_transport_audit_path"],
+                "transport audit",
+            ),
+            node_path=absolute(runtime["node_path"], "node"),
             pi_path=absolute(runtime["pi_resolved_cli_path"], "pi"),
             pi_config_dir=absolute(runtime["pi_config_dir"], "config"),
             provider=str(runtime["provider"]),
@@ -339,14 +472,13 @@ class ContextCanarySpec:
             api=str(runtime["api"]),
             base_url=str(runtime["base_url"]),
             context_window_tokens=runtime["context_window_tokens"],
+            operational_input_cap_tokens=runtime["maximum_input_tokens"],
             runtime_maximum_output_tokens=runtime["maximum_output_tokens"],
             minimum_input_tokens=runtime["minimum_capability_probe_input_tokens"],
             maximum_input_tokens=runtime["maximum_capability_probe_input_tokens"],
             http_proxy=str(runtime["http_proxy"]),
             https_proxy=str(runtime["https_proxy"]),
             no_proxy=str(runtime["no_proxy"]),
-            tls_ca_bundle_path=absolute(runtime["tls_ca_bundle_path"], "TLS CA bundle"),
-            tls_ca_bundle_sha256=str(runtime["tls_ca_bundle_sha256"]),
         )
 
 
@@ -357,13 +489,27 @@ class _Boundary:
     manifest_sha256: str
     projection_sha256: str
     apparatus_sha256: str
-    credential_file_sha256: str
-    tls_ca_bundle_path: str
-    tls_ca_bundle_sha256: str
-    billing_consent_sha256: str
+    account_id_sha256: str
+    credential_file_sha256: str  # In-memory TOCTOU pin; never serialized.
+    credential_expires_at_milliseconds: int  # Never serialized.
+    pi_settings_sha256: str
+    node_file_sha256: str
+    pi_installation_tree_sha256: str
+    pi_models_sha256: str
+    pi_models_store_sha256: str
+    transport_audit_extension_sha256: str
+    canary_consent_sha256: str
 
 
-def _committed_boundary(spec: ContextCanarySpec) -> _Boundary:
+def _committed_boundary(
+    spec: ContextCanarySpec,
+    *,
+    minimum_oauth_validity_seconds: int,
+    require_consent: bool = True,
+) -> _Boundary:
+    project_pi = spec.campaign_root / ".pi"
+    if project_pi.exists() or project_pi.is_symlink():
+        raise ContextCanaryError("campaign project-level .pi override is forbidden")
     tracked_status = _git(
         spec.campaign_root,
         "status",
@@ -374,15 +520,14 @@ def _committed_boundary(spec: ContextCanarySpec) -> _Boundary:
         raise ContextCanaryError("campaign tracked worktree is not clean")
     head = _git(spec.campaign_root, "rev-parse", "HEAD").decode().strip()
     tree = _git(spec.campaign_root, "rev-parse", "HEAD^{tree}").decode().strip()
-    committed_manifest = _git(
-        spec.campaign_root,
-        "show",
-        f"{head}:campaign.json",
-    )
-    manifest_raw = spec.manifest_path.read_bytes()
+    committed_manifest = _git(spec.campaign_root, "show", f"{head}:campaign.json")
+    try:
+        manifest_raw = spec.manifest_path.read_bytes()
+        projection_raw = spec.projection_path.read_bytes()
+    except OSError as exc:
+        raise ContextCanaryError("committed campaign input is unavailable") from exc
     if committed_manifest != manifest_raw:
         raise ContextCanaryError("campaign manifest is not the committed HEAD bytes")
-    projection_raw = spec.projection_path.read_bytes()
     try:
         projection_relative = spec.projection_path.resolve(strict=True).relative_to(
             spec.campaign_root.resolve(strict=True)
@@ -396,23 +541,139 @@ def _committed_boundary(spec: ContextCanarySpec) -> _Boundary:
     )
     if committed_projection != projection_raw:
         raise ContextCanaryError("portfolio projection is not the committed HEAD bytes")
-    credential_sha256 = direct_openai_credential_sha256(spec.pi_config_dir)
-    verify_tls_ca_bundle(spec.tls_ca_bundle_path, spec.tls_ca_bundle_sha256)
+    for relative in APPARATUS_PATHS:
+        try:
+            committed_apparatus = _git(
+                spec.campaign_root, "show", f"{head}:{relative}"
+            )
+            working_apparatus = (spec.campaign_root / relative).read_bytes()
+        except OSError as exc:
+            raise ContextCanaryError(
+                "context canary apparatus is not committed"
+            ) from exc
+        if committed_apparatus != working_apparatus:
+            raise ContextCanaryError(
+                "context canary apparatus is not the committed HEAD bytes"
+            )
+    try:
+        identity = openai_codex_credential_identity(
+            spec.pi_config_dir,
+            minimum_validity_seconds=minimum_oauth_validity_seconds,
+        )
+        settings_sha256 = validate_oauth_sse_profile(spec.pi_config_dir)
+        runtime_pins = canary_runtime_pins(
+            spec.node_path,
+            spec.pi_path,
+            spec.pi_config_dir,
+            spec.campaign_root / "extension" / "context-canary-audit.ts",
+        )
+    except Exception as exc:
+        raise ContextCanaryError("OpenAI Codex OAuth profile is not ready") from exc
     apparatus_sha256 = context_apparatus_sha256(spec.campaign_root)
-    consent, consent_raw = _strict_json(spec.consent_path)
+    if require_consent:
+        consent, consent_raw = _strict_json(spec.consent_path)
+    else:
+        consent, consent_raw = {}, b""
     boundary = _Boundary(
         git_head=head,
         git_tree=tree,
         manifest_sha256=_sha256(manifest_raw),
         projection_sha256=_sha256(projection_raw),
         apparatus_sha256=apparatus_sha256,
-        credential_file_sha256=credential_sha256,
-        tls_ca_bundle_path=str(spec.tls_ca_bundle_path),
-        tls_ca_bundle_sha256=spec.tls_ca_bundle_sha256,
-        billing_consent_sha256=_sha256(consent_raw),
+        account_id_sha256=identity.account_id_sha256,
+        credential_file_sha256=identity.credential_file_sha256,
+        credential_expires_at_milliseconds=identity.expires_at_milliseconds,
+        pi_settings_sha256=settings_sha256,
+        node_file_sha256=runtime_pins.node_file_sha256,
+        pi_installation_tree_sha256=(
+            runtime_pins.pi_installation_tree_sha256
+        ),
+        pi_models_sha256=runtime_pins.pi_models_sha256,
+        pi_models_store_sha256=runtime_pins.pi_models_store_sha256,
+        transport_audit_extension_sha256=(
+            runtime_pins.transport_audit_extension_sha256
+        ),
+        canary_consent_sha256=_sha256(consent_raw),
     )
-    _validate_consent(spec, consent, boundary)
+    if require_consent:
+        _validate_consent(spec, consent, boundary)
     return boundary
+
+
+def context_canary_consent_template(
+    spec: ContextCanarySpec,
+    *,
+    acknowledges_chatgpt_account_usage: bool = False,
+    issued_at: datetime | None = None,
+    expires_at: datetime | None = None,
+) -> dict[str, object]:
+    """Build, but never persist, an exact zero-network OAuth consent template."""
+
+    issued = issued_at or datetime.now(timezone.utc)
+    expires = expires_at or issued + timedelta(hours=4)
+    if (
+        issued.tzinfo is None
+        or expires.tzinfo is None
+        or expires <= issued
+        or type(acknowledges_chatgpt_account_usage) is not bool
+    ):
+        raise ContextCanaryError("context canary consent template timing is invalid")
+    if (
+        spec.report_path.exists()
+        or spec.attempt_path.exists()
+        or spec.transport_audit_path.exists()
+        or spec.transport_audit_path.is_symlink()
+    ):
+        raise ContextCanaryError("context canary authorization is already consumed")
+    boundary = _committed_boundary(
+        spec,
+        minimum_oauth_validity_seconds=OAUTH_MINIMUM_VALIDITY_SECONDS,
+        require_consent=False,
+    )
+    return {
+        "schema": CONSENT_SCHEMA,
+        "campaign_id": spec.campaign_id,
+        "authorization_kind": "OAUTH_CONTEXT_CAPABILITY_CANARY_ONLY",
+        "capability": CANARY_CAPABILITY,
+        "claim_scope": "OBSERVED_ACCEPTED_INPUT_LOWER_BOUND_ONLY",
+        "provider": spec.provider,
+        "model": spec.model,
+        "api": spec.api,
+        "base_url": spec.base_url.rstrip("/"),
+        "generation_transport": CANARY_TRANSPORT,
+        "measurement_authority": MEASUREMENT_AUTHORITY,
+        "campaign_git_head": boundary.git_head,
+        "campaign_git_tree": boundary.git_tree,
+        "manifest_sha256": boundary.manifest_sha256,
+        "apparatus_sha256": boundary.apparatus_sha256,
+        "account_id_sha256": boundary.account_id_sha256,
+        "pi_settings_sha256": boundary.pi_settings_sha256,
+        "node_file_sha256": boundary.node_file_sha256,
+        "pi_installation_tree_sha256": boundary.pi_installation_tree_sha256,
+        "pi_models_sha256": boundary.pi_models_sha256,
+        "pi_models_store_sha256": boundary.pi_models_store_sha256,
+        "transport_audit_extension_sha256": (
+            boundary.transport_audit_extension_sha256
+        ),
+        "configured_context_window_tokens": spec.context_window_tokens,
+        "operational_input_cap_tokens": spec.operational_input_cap_tokens,
+        "minimum_observed_input_tokens": spec.minimum_input_tokens,
+        "maximum_observed_input_tokens": spec.maximum_input_tokens,
+        "maximum_input_token_count_requests": 0,
+        "maximum_model_calls": 1,
+        "posthoc_maximum_output_tokens": CANARY_POSTHOC_OUTPUT_TOKEN_LIMIT,
+        "retry_count": 0,
+        "oauth_refresh_permitted": False,
+        "acknowledges_chatgpt_account_usage": (
+            acknowledges_chatgpt_account_usage
+        ),
+        "issued_at": issued.astimezone(timezone.utc).isoformat().replace(
+            "+00:00", "Z"
+        ),
+        "expires_at": expires.astimezone(timezone.utc).isoformat().replace(
+            "+00:00", "Z"
+        ),
+    }
 
 
 def _timestamp(value: object, label: str) -> datetime:
@@ -436,22 +697,35 @@ def _validate_consent(
         "schema",
         "campaign_id",
         "authorization_kind",
+        "capability",
+        "claim_scope",
         "provider",
         "model",
         "api",
         "base_url",
+        "generation_transport",
+        "measurement_authority",
         "campaign_git_head",
         "campaign_git_tree",
         "manifest_sha256",
         "apparatus_sha256",
-        "credential_file_sha256",
-        "tls_ca_bundle_path",
-        "tls_ca_bundle_sha256",
+        "account_id_sha256",
+        "pi_settings_sha256",
+        "node_file_sha256",
+        "pi_installation_tree_sha256",
+        "pi_models_sha256",
+        "pi_models_store_sha256",
+        "transport_audit_extension_sha256",
+        "configured_context_window_tokens",
+        "operational_input_cap_tokens",
+        "minimum_observed_input_tokens",
+        "maximum_observed_input_tokens",
         "maximum_input_token_count_requests",
         "maximum_model_calls",
-        "maximum_output_tokens",
+        "posthoc_maximum_output_tokens",
         "retry_count",
-        "acknowledges_provider_usage_billing",
+        "oauth_refresh_permitted",
+        "acknowledges_chatgpt_account_usage",
         "issued_at",
         "expires_at",
     }
@@ -462,43 +736,76 @@ def _validate_consent(
         set(consent) != exact
         or consent.get("schema") != CONSENT_SCHEMA
         or consent.get("campaign_id") != spec.campaign_id
-        or consent.get("authorization_kind") != "CONTEXT_CAPABILITY_CANARY_ONLY"
+        or consent.get("authorization_kind")
+        != "OAUTH_CONTEXT_CAPABILITY_CANARY_ONLY"
+        or consent.get("capability") != CANARY_CAPABILITY
+        or consent.get("claim_scope")
+        != "OBSERVED_ACCEPTED_INPUT_LOWER_BOUND_ONLY"
         or consent.get("provider") != spec.provider
         or consent.get("model") != spec.model
         or consent.get("api") != spec.api
         or consent.get("base_url") != spec.base_url.rstrip("/")
+        or consent.get("generation_transport") != CANARY_TRANSPORT
+        or consent.get("measurement_authority") != MEASUREMENT_AUTHORITY
         or consent.get("campaign_git_head") != boundary.git_head
         or consent.get("campaign_git_tree") != boundary.git_tree
         or consent.get("manifest_sha256") != boundary.manifest_sha256
         or consent.get("apparatus_sha256") != boundary.apparatus_sha256
-        or consent.get("credential_file_sha256") != boundary.credential_file_sha256
-        or consent.get("tls_ca_bundle_path") != boundary.tls_ca_bundle_path
-        or consent.get("tls_ca_bundle_sha256") != boundary.tls_ca_bundle_sha256
+        or consent.get("account_id_sha256") != boundary.account_id_sha256
+        or consent.get("pi_settings_sha256") != boundary.pi_settings_sha256
+        or consent.get("node_file_sha256") != boundary.node_file_sha256
+        or consent.get("pi_installation_tree_sha256")
+        != boundary.pi_installation_tree_sha256
+        or consent.get("pi_models_sha256") != boundary.pi_models_sha256
+        or consent.get("pi_models_store_sha256")
+        != boundary.pi_models_store_sha256
+        or consent.get("transport_audit_extension_sha256")
+        != boundary.transport_audit_extension_sha256
+        or consent.get("configured_context_window_tokens")
+        != spec.context_window_tokens
+        or consent.get("operational_input_cap_tokens")
+        != spec.operational_input_cap_tokens
+        or consent.get("minimum_observed_input_tokens")
+        != spec.minimum_input_tokens
+        or consent.get("maximum_observed_input_tokens")
+        != spec.maximum_input_tokens
         or type(consent.get("maximum_input_token_count_requests")) is not int
-        or consent.get("maximum_input_token_count_requests") != 1
+        or consent.get("maximum_input_token_count_requests") != 0
         or type(consent.get("maximum_model_calls")) is not int
         or consent.get("maximum_model_calls") != 1
-        or type(consent.get("maximum_output_tokens")) is not int
-        or consent.get("maximum_output_tokens") != 256
+        or type(consent.get("posthoc_maximum_output_tokens")) is not int
+        or consent.get("posthoc_maximum_output_tokens")
+        != CANARY_POSTHOC_OUTPUT_TOKEN_LIMIT
         or type(consent.get("retry_count")) is not int
         or consent.get("retry_count") != 0
-        or consent.get("acknowledges_provider_usage_billing") is not True
+        or consent.get("oauth_refresh_permitted") is not False
+        or consent.get("acknowledges_chatgpt_account_usage") is not True
         or issued > now
         or expires <= issued
         or expires <= now
     ):
-        raise ContextCanaryError("direct-provider billing consent is invalid or stale")
+        raise ContextCanaryError("OAuth account-usage consent is invalid or stale")
 
 
 def preflight_context_canary(spec: ContextCanarySpec) -> dict[str, object]:
-    """Validate the exact paid boundary without creating any runtime file."""
+    """Validate the exact OAuth boundary without network or file creation."""
 
-    if spec.report_path.exists() or spec.attempt_path.exists():
-        raise ContextCanaryError("context canary already has an attempt or receipt")
-    boundary = _committed_boundary(spec)
+    if (
+        spec.report_path.exists()
+        or spec.attempt_path.exists()
+        or spec.transport_audit_path.exists()
+        or spec.transport_audit_path.is_symlink()
+    ):
+        raise ContextCanaryError(
+            "context canary already has an attempt, receipt, or transport audit"
+        )
+    boundary = _committed_boundary(
+        spec,
+        minimum_oauth_validity_seconds=OAUTH_MINIMUM_VALIDITY_SECONDS,
+    )
     return {
         "schema": "PMW_CONTEXT_CANARY_PREFLIGHT_1",
-        "status": "READY_FOR_ONE_CHARGED_CANARY",
+        "status": "READY_FOR_ONE_OAUTH_CANARY",
         "zero_network_calls": True,
         "zero_model_calls": True,
         "campaign_id": spec.campaign_id,
@@ -507,38 +814,56 @@ def preflight_context_canary(spec: ContextCanarySpec) -> dict[str, object]:
         "manifest_sha256": boundary.manifest_sha256,
         "projection_sha256": boundary.projection_sha256,
         "apparatus_sha256": boundary.apparatus_sha256,
-        "credential_file_sha256": boundary.credential_file_sha256,
-        "tls_ca_bundle_path": boundary.tls_ca_bundle_path,
-        "tls_ca_bundle_sha256": boundary.tls_ca_bundle_sha256,
-        "billing_consent_sha256": boundary.billing_consent_sha256,
-        "input_token_count_request_cap": 1,
+        "account_id_sha256": boundary.account_id_sha256,
+        "pi_settings_sha256": boundary.pi_settings_sha256,
+        "node_file_sha256": boundary.node_file_sha256,
+        "pi_installation_tree_sha256": boundary.pi_installation_tree_sha256,
+        "pi_models_sha256": boundary.pi_models_sha256,
+        "pi_models_store_sha256": boundary.pi_models_store_sha256,
+        "transport_audit_extension_sha256": (
+            boundary.transport_audit_extension_sha256
+        ),
+        "canary_consent_sha256": boundary.canary_consent_sha256,
+        "oauth_minimum_validity_seconds": OAUTH_MINIMUM_VALIDITY_SECONDS,
+        "oauth_refresh_permitted": False,
+        "input_token_count_request_cap": 0,
         "model_call_cap": 1,
         "retry_count_cap": 0,
+        "claim_scope": "OBSERVED_ACCEPTED_INPUT_LOWER_BOUND_ONLY",
+        "one_million_context_claimed": False,
     }
 
 
 def _attempt(
-    spec: ContextCanarySpec,
     boundary: _Boundary,
     *,
     status: str,
     report_sha256: str | None = None,
+    transport_audit_sha256: str | None = None,
     failure_code: str | None = None,
 ) -> dict[str, object]:
     value: dict[str, object] = {
         "schema": ATTEMPT_SCHEMA,
         "status": status,
-        "credential_file_sha256": boundary.credential_file_sha256,
-        "billing_consent_sha256": boundary.billing_consent_sha256,
+        "account_id_sha256": boundary.account_id_sha256,
+        "pi_settings_sha256": boundary.pi_settings_sha256,
+        "node_file_sha256": boundary.node_file_sha256,
+        "pi_installation_tree_sha256": boundary.pi_installation_tree_sha256,
+        "pi_models_sha256": boundary.pi_models_sha256,
+        "pi_models_store_sha256": boundary.pi_models_store_sha256,
+        "transport_audit_extension_sha256": (
+            boundary.transport_audit_extension_sha256
+        ),
+        "canary_consent_sha256": boundary.canary_consent_sha256,
         "apparatus_sha256": boundary.apparatus_sha256,
-        "tls_ca_bundle_path": boundary.tls_ca_bundle_path,
-        "tls_ca_bundle_sha256": boundary.tls_ca_bundle_sha256,
         "campaign_git_head": boundary.git_head,
         "campaign_git_tree": boundary.git_tree,
         "prompt_or_sentinel_material_persisted": False,
     }
     if report_sha256 is not None:
         value["report_sha256"] = report_sha256
+    if transport_audit_sha256 is not None:
+        value["transport_audit_sha256"] = transport_audit_sha256
     if failure_code is not None:
         value["failure_code"] = failure_code
     return value
@@ -548,48 +873,101 @@ async def run_context_canary_async(
     spec: ContextCanarySpec,
     transport: ContextProbeTransport | None = None,
 ) -> dict[str, object]:
-    """Consume the one authorized canary attempt and return its redacted report."""
+    """Consume the one authorized OAuth canary and return a redacted receipt."""
 
     preflight_context_canary(spec)
-    boundary = _committed_boundary(spec)
+    boundary = _committed_boundary(
+        spec,
+        minimum_oauth_validity_seconds=OAUTH_MINIMUM_VALIDITY_SECONDS,
+    )
     sentinels = tuple(
         f"pmw-frontier-context-{index}-{secrets.token_hex(24)}"
         for index in range(1, 4)
     )
-    probe_spec = ContextProbeSpec(
-        pi_path=spec.pi_path,
-        pi_config_dir=spec.pi_config_dir,
-        provider=spec.provider,
-        model=spec.model,
-        api=spec.api,
-        base_url=spec.base_url,
-        credential_file_sha256=boundary.credential_file_sha256,
-        context_window_tokens=spec.context_window_tokens,
-        runtime_maximum_output_tokens=spec.runtime_maximum_output_tokens,
-        minimum_input_tokens=spec.minimum_input_tokens,
-        maximum_input_tokens=spec.maximum_input_tokens,
-        http_proxy=spec.http_proxy,
-        https_proxy=spec.https_proxy,
-        no_proxy=spec.no_proxy,
-        tls_ca_bundle_path=spec.tls_ca_bundle_path,
-        tls_ca_bundle_sha256=spec.tls_ca_bundle_sha256,
-    )
-    prompt = build_probe_prompt(sentinels, filler_token_units=probe_spec.filler_token_units)
-    # This marker is the durable non-retry boundary.  From here onward any
-    # failure consumes the authorization permanently.
-    _exclusive_json(spec.attempt_path, _attempt(spec, boundary, status="STARTED"))
+    # This durable marker is the no-retry boundary.  Any later failure consumes
+    # the authorization permanently.
+    _exclusive_json(spec.attempt_path, _attempt(boundary, status="STARTED"))
+    prompt = ""
     try:
-        observation = await (transport or DirectOpenAIContextProbeTransport()).run(
-            probe_spec,
-            prompt,
-        )
-        facts = validate_probe_observation(probe_spec, sentinels, observation)
+        with tempfile.TemporaryDirectory(
+            prefix="pmw-oauth-context-canary-"
+        ) as temporary_text:
+            temporary_root = Path(temporary_text)
+            os.chmod(temporary_root, 0o700)
+            isolated_cwd = temporary_root / "cwd"
+            isolated_cwd.mkdir(mode=0o700)
+            _require_owner_directory(isolated_cwd, empty=True)
+            spec.transport_audit_path.parent.mkdir(
+                mode=0o700, parents=True, exist_ok=True
+            )
+            _require_owner_directory(
+                spec.transport_audit_path.parent, empty=False
+            )
+            descriptor = os.open(
+                spec.transport_audit_path,
+                os.O_WRONLY
+                | os.O_CREAT
+                | os.O_EXCL
+                | getattr(os, "O_NOFOLLOW", 0)
+                | getattr(os, "O_CLOEXEC", 0),
+                0o600,
+            )
+            os.close(descriptor)
+            audit_nonce_sha256 = _sha256(secrets.token_bytes(32))
+            probe_spec = ContextProbeSpec(
+                node_path=spec.node_path,
+                pi_path=spec.pi_path,
+                pi_config_dir=spec.pi_config_dir,
+                working_directory=isolated_cwd,
+                transport_audit_extension_path=(
+                    spec.campaign_root
+                    / "extension"
+                    / "context-canary-audit.ts"
+                ),
+                transport_audit_path=spec.transport_audit_path,
+                transport_audit_nonce_sha256=audit_nonce_sha256,
+                provider=spec.provider,
+                model=spec.model,
+                api=spec.api,
+                base_url=spec.base_url,
+                credential_file_sha256=boundary.credential_file_sha256,
+                account_id_sha256=boundary.account_id_sha256,
+                settings_file_sha256=boundary.pi_settings_sha256,
+                node_file_sha256=boundary.node_file_sha256,
+                pi_installation_tree_sha256=(
+                    boundary.pi_installation_tree_sha256
+                ),
+                pi_models_sha256=boundary.pi_models_sha256,
+                pi_models_store_sha256=boundary.pi_models_store_sha256,
+                transport_audit_extension_sha256=(
+                    boundary.transport_audit_extension_sha256
+                ),
+                context_window_tokens=spec.context_window_tokens,
+                operational_input_cap_tokens=spec.operational_input_cap_tokens,
+                runtime_maximum_output_tokens=spec.runtime_maximum_output_tokens,
+                minimum_input_tokens=spec.minimum_input_tokens,
+                maximum_input_tokens=spec.maximum_input_tokens,
+                http_proxy=spec.http_proxy,
+                https_proxy=spec.https_proxy,
+                no_proxy=spec.no_proxy,
+            )
+            prompt = build_probe_prompt(
+                sentinels,
+                filler_token_units=probe_spec.filler_token_units,
+            )
+            observation = await (
+                transport or PiOAuthContextProbeTransport()
+            ).run(probe_spec, prompt)
+            facts = validate_probe_observation(
+                probe_spec, sentinels, observation
+            )
+            audit_facts = validate_transport_audit(probe_spec)
+            _require_owner_directory(isolated_cwd, empty=True)
     except Exception as exc:
-        # Keep one stable public code; raw provider errors can contain secrets.
+        # Provider errors can contain secrets, so only a stable code persists.
         _atomic_json(
             spec.attempt_path,
             _attempt(
-                spec,
                 boundary,
                 status="FAIL",
                 failure_code="PROBE_EXECUTION_OR_CONTRACT_FAILURE",
@@ -601,9 +979,18 @@ async def run_context_canary_async(
         sentinels = ("", "", "")
 
     try:
-        after = _committed_boundary(spec)
+        # The initial 26,400-second requirement budgets a 7,200-second canary,
+        # then leaves the 15,600-second M01 wall bound plus 3,600-second margin.
+        after = _committed_boundary(
+            spec,
+            minimum_oauth_validity_seconds=(
+                M01_MAXIMUM_WALL_SECONDS + OAUTH_VALIDITY_SAFETY_SECONDS
+            ),
+        )
         if after != boundary:
-            raise ContextCanaryError("campaign or authorization changed during canary")
+            raise ContextCanaryError(
+                "campaign, OAuth credential, or authorization changed during canary"
+            )
         report = {
             "schema": REPORT_SCHEMA,
             "status": "PASS",
@@ -612,16 +999,30 @@ async def run_context_canary_async(
             "model": spec.model,
             "api": spec.api,
             "base_url": spec.base_url.rstrip("/"),
-            "credential_file_sha256": boundary.credential_file_sha256,
-            "billing_consent_sha256": boundary.billing_consent_sha256,
+            "auth_type": "oauth",
+            "account_id_sha256": boundary.account_id_sha256,
+            "pi_settings_sha256": boundary.pi_settings_sha256,
+            "node_file_sha256": boundary.node_file_sha256,
+            "pi_installation_tree_sha256": (
+                boundary.pi_installation_tree_sha256
+            ),
+            "pi_models_sha256": boundary.pi_models_sha256,
+            "pi_models_store_sha256": boundary.pi_models_store_sha256,
+            "transport_audit_extension_sha256": (
+                boundary.transport_audit_extension_sha256
+            ),
+            "canary_consent_sha256": boundary.canary_consent_sha256,
             "apparatus_sha256": boundary.apparatus_sha256,
-            "tls_ca_bundle_path": boundary.tls_ca_bundle_path,
-            "tls_ca_bundle_sha256": boundary.tls_ca_bundle_sha256,
-            "context_window_tokens": spec.context_window_tokens,
             "runtime_maximum_output_tokens": spec.runtime_maximum_output_tokens,
-            "probe_maximum_output_tokens": 256,
-            "probe_reasoning_effort": "none",
+            "probe_thinking_level": "minimal",
+            "oauth_minimum_validity_seconds_at_preflight": (
+                OAUTH_MINIMUM_VALIDITY_SECONDS
+            ),
+            "oauth_refresh_during_canary": False,
             **facts,
+            "isolated_owner_only_cwd": True,
+            "campaign_project_pi_absent": True,
+            **audit_facts,
             "campaign_state_unchanged": True,
             "campaign_git_head": boundary.git_head,
             "campaign_git_tree": boundary.git_tree,
@@ -632,10 +1033,12 @@ async def run_context_canary_async(
         _atomic_json(
             spec.attempt_path,
             _attempt(
-                spec,
                 boundary,
                 status="PASS",
                 report_sha256=report_sha256,
+                transport_audit_sha256=str(
+                    audit_facts["transport_audit_sha256"]
+                ),
             ),
         )
         return report
@@ -647,7 +1050,6 @@ async def run_context_canary_async(
             _atomic_json(
                 spec.attempt_path,
                 _attempt(
-                    spec,
                     boundary,
                     status="FAIL",
                     failure_code="RECEIPT_OR_BOUNDARY_FAILURE",
@@ -660,7 +1062,7 @@ def run_context_canary(
     spec: ContextCanarySpec,
     transport: ContextProbeTransport | None = None,
 ) -> dict[str, object]:
-    """Synchronous entry point; never call from an already-running event loop."""
+    """Synchronous entry point; do not call inside an active event loop."""
 
     return asyncio.run(run_context_canary_async(spec, transport))
 
@@ -670,10 +1072,12 @@ __all__ = [
     "ATTEMPT_SCHEMA",
     "CONSENT_SCHEMA",
     "PASS_ATTEMPT_FIELDS",
+    "PASS_REPORT_FIELDS",
     "REPORT_SCHEMA",
     "ContextCanaryError",
     "ContextCanarySpec",
     "context_apparatus_sha256",
+    "context_canary_consent_template",
     "preflight_context_canary",
     "run_context_canary",
     "run_context_canary_async",

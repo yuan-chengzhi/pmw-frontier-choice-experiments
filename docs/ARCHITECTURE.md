@@ -19,13 +19,16 @@ each life sandbox
 
 host runtime authorities
   |-- persistent Pi RPC supervisor (S0 + barrier + S1, one monotonic deadline)
+  |     `-- account openai-codex OAuth/SSE identity; no API key; long-valid digest pin
   |-- authenticated/idempotent PMW tool broker with absolute action deadlines
   |     `-- terminal seal + queued/active drain before world snapshot
   |-- exact artifact store + 64 MiB/life integrity/retention settlement
   |-- target verifier runner + 4 MiB/call, 32 MiB/life evidence settlement
   |-- safe Web/search + long jobs with 64 MiB/life log/evidence settlement
-  |-- exact /responses/input_tokens gate (< 922k) before each generation
-  |-- independent count/generation audits and 516/life caps for each
+  |-- Pi estimate + initial static-prefix upper-bound gate (soft 280k/300k;
+  |     block the combined bound at 325k)
+  |-- post-response provider-usage proofs bound to each frozen request
+  |-- one durable generation audit with a 516/life attempt cap
   |-- detached process-group discovery, cleanup, and fail-closed receipts
   `-- immutable treatment consumption and aggregate resource settlement
 ```
@@ -94,6 +97,25 @@ The runner is implemented, but implementation is not launch authority. It
 assembles dormant sessions with all source/runtime identities pinned, then the
 charged entrypoint rechecks those identities against separate owner consent,
 authorization and an unconsumed treatment marker before starting Pi.
+
+The context capability receipt comes from one separately consented fresh
+OAuth/SSE canary whose provider-reported input must fall between 345k and 355k.
+That receipt establishes only an observed lower bound. Pi's configured 372k
+window is catalog metadata, not a backend hard-limit claim. Likewise, the
+configured 128k maximum-output value is part of runtime identity, but the
+`openai-codex` adapter does not guarantee a provider request cap; output usage
+is checked only after the response.
+The canary uses an owner-only empty temporary cwd rather than the campaign,
+rejects a campaign-local `.pi`, and binds the Node file, complete Pi install
+tree, both model catalog files, and its sole explicitly loaded no-tool audit
+extension. The sanitized audit independently joins Pi's logical provider hooks
+to exactly one raw Undici POST and is retained for M01 revalidation.
+
+The OAuth adapter is not represented as having a physical refresh-disable
+switch. Preflight instead requires validity beyond the run bound, and every
+context, pre-provider, and assistant-end hook rechecks the owner-held
+`auth.json` path and digest. Any rewrite fails closed; an unchanged digest is
+not an absolute wire-level proof that no refresh request was attempted.
 
 For a plain-language description of every state layer and all 33 agent tools,
 see [SYSTEM-OVERVIEW.md](SYSTEM-OVERVIEW.md) or

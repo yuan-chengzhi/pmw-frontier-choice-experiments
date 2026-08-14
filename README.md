@@ -1,4 +1,4 @@
-# PMW Frontier Choice v2
+# PMW Frontier Choice v3 (account OAuth)
 
 This is the launch-gated campaign for a real multi-problem mathematical
 research experiment. Four persistent Pi research lives will independently
@@ -36,24 +36,45 @@ The cards also span `FULL_PROBLEM`, `RECORD_IMPROVEMENT`,
 `BOUNDED_COUNTEREXAMPLE`, `PARAMETER_RANGE`, and `FINITE_INSTANCE` claim
 scopes. A PASS in one scope is not silently upgraded to another.
 
-No research model, provider canary, C0 life, or M01 life has been called from
-this campaign preparation. Every eligible target has a frozen offline verifier
-path. The three audited targets additionally retain their independent
-verifier/red-team apparatus receipts; passing the other eleven paths does not
-upgrade them to that tier.
-Launch remains fail-closed until the separately consented direct-provider 1M
-canary, a derived context-safety manifest, valid isolated-profile credentials,
-and explicit treatment billing consent/authorization all pass.
+Repository preparation and offline checks do not themselves call a research
+model, provider canary, C0 life, or M01 life. Every eligible target has a frozen
+offline verifier path. The three audited targets additionally retain their
+independent verifier/red-team apparatus receipts; passing the other eleven
+paths does not upgrade them to that tier.
+Launch remains fail-closed until a separately consented real Pi canary succeeds
+through the existing `openai-codex` account-OAuth route, a derived
+context-safety manifest is bound to that receipt, the isolated SSE profile and
+long-valid owner-held OAuth identity remain digest-stable, and explicit
+treatment account-use consent/authorization pass. No API key is used or requested.
+The canary itself uses a fresh owner-only empty cwd, rejects campaign-local
+`.pi`, and pins the actual Node binary, Pi installation tree, `models.json`,
+and `models-store.json`. A dedicated no-tool audit extension records exactly
+one logical provider request/response and every raw Undici dispatch; its
+sanitized 0600 JSONL is retained and revalidated before M01.
 
-Every eventual generation is preceded by an independently audited exact call
-to OpenAI's `/v1/responses/input_tokens` endpoint over the same immutable
-projected request. Dispatch requires `input_tokens < 922000` (921,999 passes;
-922,000 does not), and the generation's reported usage must match. Count calls
-and generation calls have separate 516-per-life caps, separate durable
-pre-dispatch audit chains, and no retries: C0 authorizes 516 of each, while M01
-authorizes 2,064 of each. Workspace limits are authorization-bound, and clean
-settlement also requires intact artifact, long-job, verifier, workspace, and
-detached-process cleanup evidence.
+The OAuth backend does not expose the direct API's `/responses/input_tokens`
+preflight endpoint. Before each generation, the Pi extension freezes the
+projected messages and blocks at 325,000 using Pi's heuristic current-context
+estimate plus a first-request UTF-8-byte upper bound for the outgoing system
+prompt/tool surface. After each response it
+records the `openai-codex` provider-reported usage and binds it to the same
+request. Generation attempts have a durable 516-per-life pre-dispatch ledger
+and no retries: C0 authorizes at most 516 attempts, while M01 authorizes at most
+2,064 total. A successful 345k--355k canary establishes only an observed lower
+bound; neither that result nor the 372k configured catalog value is represented
+as a stable backend hard limit. The configured 128k maximum-output value is
+runtime/catalog identity only: the OAuth adapter does not guarantee it as a
+provider request cap, and output usage is checked post-response. Workspace
+limits are authorization-bound, and
+clean settlement also requires intact artifact, long-job, verifier, workspace,
+OAuth-usage, and detached-process cleanup evidence.
+
+OAuth refresh is not expected within the authorized wall interval because
+preflight requires a longer remaining validity window, but the adapter's refresh
+mechanism is not claimed to be physically disabled. The owner-held `auth.json`
+path and digest are rechecked at every context, pre-provider, and assistant-end
+hook; drift fails closed. The unchanged-file checks do not constitute an
+absolute packet-level proof that no refresh network attempt occurred.
 
 Natural-language proofs and conjectures are first-class PMW progress, not
 pseudo-verifier output. Machine closure is target-scoped: only the frozen exact
@@ -66,7 +87,7 @@ status, novelty, or Lean closure. Results are kept separate by evidence tier,
 closure mechanism, and claim scope rather than summed into a “problems solved”
 number.
 
-In this v2 portfolio, all fourteen current `TARGET_CANDIDATE` closure paths are
+In this v3 portfolio, all fourteen current `TARGET_CANDIDATE` closure paths are
 the frozen executable verifiers. The six `proof_assistant` labels mean that a
 pinned upstream Lean statement exists; they do not create a Lean-root
 admission path here. Agent-written Lean remains valuable auxiliary research,
@@ -84,7 +105,12 @@ These commands make no model call:
 make check
 python3 scripts/verifier_preflight.py
 python3 scripts/readiness.py --apparatus-only
+python3 scripts/context_canary.py consent-template
 ```
+
+The consent template defaults its account-use acknowledgement to `false` and
+binds the currently committed runtime pins; printing it neither persists
+authority nor contacts the provider.
 
 `scripts/context_canary.py execute` and `scripts/experiment.py run` are the
 only charged entrypoints. Both require owner-held consent plus an exact
@@ -102,8 +128,9 @@ one-shot confirmation. There is no retry or replacement command.
   deterministic rotation per life: the set and card bytes are identical, only
   the listing start changes, and order is never a ranking.
 
-C0 and M01 have different fresh worlds, authorizations, consumption markers,
-and settlements. C0 cannot seed or automatically authorize M01.
+C0 and M01 have different fresh worlds, account-use consent, authorizations,
+consumption markers, and settlements. C0 is optional, is not a prerequisite for
+M01, and cannot seed or automatically authorize it.
 
 M01 records are deliberately written for later successors, but this treatment launches
 only C0 and M01. It does not yet implement automatic successor enrollment or a

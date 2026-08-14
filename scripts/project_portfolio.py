@@ -35,7 +35,7 @@ from urllib.parse import urlparse
 CAMPAIGN_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SOURCE_ROOT = CAMPAIGN_ROOT.parent / "agent-math-frontier"
 DEFAULT_OUTPUT = CAMPAIGN_ROOT / "portfolio" / "eligible-targets.json"
-DEFAULT_CAMPAIGN_ID = "pmw-live-pi-frontier-choice-14-v2-2026-08-14"
+DEFAULT_CAMPAIGN_ID = "pmw-live-pi-frontier-choice-14-v3-oauth-2026-08-15"
 DEFAULT_SOURCE_COMMIT = "cd7ec71fd76541f3ee2a5134753aedd1b6ddbf8d"
 
 EXPERIMENTAL_PORTFOLIO_PATH = "data/experimental-portfolio.json"
@@ -54,8 +54,8 @@ BUDGET_RECEIPT_SCHEMA = "AMF_BUDGET_RECEIPT_2"
 AGENT_BRIEF_SCHEMA = "AMF_AGENT_BASELINE_BRIEF_1"
 VERIFIER_MANIFEST_SCHEMA = "AMF_VERIFIER_MANIFEST_1"
 
-PROJECTION_SCHEMA = "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_2"
-PROJECTION_POLICY = "EXPERIMENTAL_ELIGIBLE_AGENT_NEUTRAL_V2"
+PROJECTION_SCHEMA = "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_3"
+PROJECTION_POLICY = "EXPERIMENTAL_ELIGIBLE_AGENT_NEUTRAL_V3_OAUTH"
 EXCLUDED_FIELDS = ("fit", "recommendation", "selection_note_zh")
 FORBIDDEN_FIELDS = frozenset(EXCLUDED_FIELDS)
 PORTFOLIO_ROLES = frozenset({"audited_active", "experimental_active"})
@@ -68,11 +68,27 @@ GATE_FIELDS = frozenset({
 GATE_VALUES = frozenset({"pass", "conditional", "fail", "unknown"})
 BUDGET_PROVENANCE = "CAMPAIGN_HOST_CONTRACT_NOT_AMF_RECEIPT"
 
-FROZEN_LIMITS: dict[str, int] = {
+# The pinned AMF active bundles were audited against the superseded direct-API
+# treatment.  Validate those source receipts exactly, but do not misrepresent
+# them as approval of this stricter OAuth runtime.  The agent-visible budget
+# below is always the independently versioned campaign host contract.
+SOURCE_AUDITED_BUDGET_LIMITS: dict[str, int] = {
     "context_tokens": 1_050_000,
     "host_context_steers": 2,
     "host_phase_prompts": 2,
     "input_tokens_per_provider_request": 922_000,
+    "output_tokens_per_provider_request": 128_000,
+    "provider_request_attempts": 516,
+    "tool_calls": 512,
+    "verifier_calls": 8,
+    "wall_ms": 15_600_000,
+}
+
+FROZEN_LIMITS: dict[str, int] = {
+    "context_tokens": 372_000,
+    "host_context_steers": 2,
+    "host_phase_prompts": 2,
+    "input_tokens_per_provider_request": 325_000,
     "output_tokens_per_provider_request": 128_000,
     "provider_request_attempts": 516,
     "tool_calls": 512,
@@ -93,6 +109,18 @@ CLAIM_SCOPES = frozenset({
     "FORMALIZATION_MILESTONE",
 })
 FROZEN_BUDGET_STOP_CONDITIONS = (
+    "Each life uses exactly one persistent Pi RPC session with at most two host-issued phase prompts: S0 then S1; these prompts are not a count of provider requests.",
+    "Actual provider-request attempts include tool-result and host-steering continuations, are counted separately, and stop at 516 per life.",
+    "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
+    "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
+    "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
+    "The host aborts before another provider request when trusted Pi context usage reaches the 325,000-token operational gate; the configured 372,000-token catalog value is not claimed as a backend hard limit.",
+    "The Pi runtime catalog advertises a 128,000-token maximum output value, but the OAuth adapter does not enforce it as a provider request cap; provider-reported output is recorded after each response, and the complete life may invoke its target verifier at most 8 times.",
+    "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
+    "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
+    "No receipt or target bundle grants model-launch or provider-billing authority.",
+)
+SOURCE_AUDITED_BUDGET_STOP_CONDITIONS = (
     "Each life uses exactly one persistent Pi RPC session with at most two host-issued phase prompts: S0 then S1; these prompts are not a count of provider requests.",
     "Actual provider-request attempts include tool-result and host-steering continuations, are counted separately, and stop at 516 per life.",
     "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
@@ -713,14 +741,20 @@ def _validate_budget(
         "maximum_artifact_bytes", "retain_failures", "stop_conditions", "checked_at",
     }, "budget receipt")
     _validate_receipt_common(receipt, schema=BUDGET_RECEIPT_SCHEMA, problem_id=problem_id, target_sha=target_sha, label="budget receipt")
-    if receipt["limits"] != FROZEN_LIMITS:
-        _fail("budget receipt.limits", f"must equal frozen limits {FROZEN_LIMITS}")
+    if receipt["limits"] != SOURCE_AUDITED_BUDGET_LIMITS:
+        _fail(
+            "budget receipt.limits",
+            f"must equal pinned source limits {SOURCE_AUDITED_BUDGET_LIMITS}",
+        )
     if receipt["maximum_artifact_bytes"] != FROZEN_MAXIMUM_ARTIFACT_BYTES:
         _fail("budget receipt.maximum_artifact_bytes", "does not equal the frozen cap")
     if receipt["retain_failures"] is not True:
         _fail("budget receipt.retain_failures", "must be true")
-    if receipt["stop_conditions"] != list(FROZEN_BUDGET_STOP_CONDITIONS):
-        _fail("budget receipt.stop_conditions", "does not equal the frozen ordered stop contract")
+    if receipt["stop_conditions"] != list(SOURCE_AUDITED_BUDGET_STOP_CONDITIONS):
+        _fail(
+            "budget receipt.stop_conditions",
+            "does not equal the pinned source ordered stop contract",
+        )
     _iso_date(receipt["checked_at"], "budget receipt.checked_at")
     return {
         "limits": dict(FROZEN_LIMITS),

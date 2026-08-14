@@ -24,9 +24,7 @@ from host.pi_session import (
     RpcFailure,
     atomic_json,
     canonical_json,
-    input_token_count_record_sha256,
     provider_transport_record_sha256,
-    read_input_token_count_audit,
     read_provider_transport_audit,
     sha256_file,
     sha256_tree,
@@ -46,7 +44,17 @@ def assistant_message(*, tokens: int, error: str | None = None) -> dict[str, obj
     message: dict[str, object] = {
         "role": "assistant",
         "content": [{"type": "text", "text": "phase output"}],
+        "provider": "openai-codex",
+        "api": "openai-codex-responses",
+        "model": "gpt-5.6-sol",
         "stopReason": "error" if error else "stop",
+        "usage": {
+            "input": tokens,
+            "output": 1,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "totalTokens": tokens + 1,
+        },
     }
     if error is not None:
         message["errorMessage"] = error
@@ -56,10 +64,10 @@ def assistant_message(*, tokens: int, error: str | None = None) -> dict[str, obj
 def context_hard_gate_event(
     *,
     status: str = "HARD_STOP",
-    stage: str = "INPUT_TOKEN_COUNT",
-    reason: str = "PROVIDER_EXACT_INPUT_LIMIT_REACHED",
+    stage: str = "CONSERVATIVE_CONTEXT_ESTIMATE",
+    reason: str = "CONSERVATIVE_CONTEXT_ESTIMATE_LIMIT_REACHED",
     observed: int | None = None,
-    upper_bound: int | None = 922_001,
+    upper_bound: int | None = 325_001,
 ) -> dict[str, object]:
     return {
         "type": "entry_appended",
@@ -71,7 +79,7 @@ def context_hard_gate_event(
                 "status": status,
                 "stage": stage,
                 "reason_code": reason,
-                "maximum_input_tokens": 922_000,
+                "maximum_input_tokens": 325_000,
                 "observed_utf8_bytes": observed,
                 "structural_margin_bytes": None,
                 "conservative_token_upper_bound": upper_bound,
@@ -164,12 +172,6 @@ class FakeRpc:
         self.audit_requests = 0
         self.audit_responses = 0
         self.audit_previous = "0" * 64
-        self.count_audit_sequence = 0
-        self.count_audit_requests = 0
-        self.count_audit_responses = 0
-        self.count_audit_errors = 0
-        self.count_audit_mismatches = 0
-        self.count_audit_previous = "0" * 64
         self.started = False
         self.terminated = False
         self.closed = False
@@ -178,7 +180,6 @@ class FakeRpc:
         self.started = True
         if not self.delay_audit_until_get_commands:
             self._append_provider_audit("AUDIT_OPEN", None, None)
-            self._append_count_audit("AUDIT_OPEN", None, None, None)
 
     def _append_provider_audit(
         self, event: str, phase: str | None, status: int | None
@@ -216,80 +217,6 @@ class FakeRpc:
         self.audit_previous = str(record["record_sha256"])
         self.audit_sequence += 1
 
-    def _append_count_audit(
-        self,
-        event: str,
-        phase: str | None,
-        status: int | None,
-        reported: int | None,
-    ) -> None:
-        count_sha: str | None = None
-        generation_sha: str | None = None
-        error_code: str | None = None
-        provider_reported: int | None = None
-        if event == "PRE_HTTP_INPUT_TOKEN_COUNT_ATTEMPT":
-            self.count_audit_requests += 1
-        elif event == "RESPONSE":
-            self.count_audit_responses += 1
-        elif event == "REQUEST_ERROR":
-            self.count_audit_errors += 1
-            error_code = "INPUT_TOKEN_COUNT_FETCH_FAILED"
-        elif event == "GENERATION_USAGE_MISMATCH":
-            self.count_audit_mismatches += 1
-            error_code = "COUNT_GENERATION_USAGE_MISMATCH"
-            provider_reported = (reported or 0) + 1
-        if event != "AUDIT_OPEN":
-            ordinal = max(self.count_audit_requests, 1)
-            count_sha = hashlib.sha256(f"count-{ordinal}".encode()).hexdigest()
-            generation_sha = hashlib.sha256(
-                f"generation-{ordinal}".encode()
-            ).hexdigest()
-        if event == "BUDGET_BLOCKED":
-            error_code = "COUNT_REQUEST_CAP_REACHED"
-        overlay = self.config.environment_overlay
-        core: dict[str, object] = {
-            "campaign_id": self.config.provider_transport_campaign_id,
-            "count_payload_sha256": count_sha,
-            "credential_file_sha256": self.config.credential.sha256,
-            "endpoint": "https://api.openai.com/v1/responses/input_tokens",
-            "error_code": error_code,
-            "error_ordinal": self.count_audit_errors,
-            "event": event,
-            "generation_payload_sha256": generation_sha,
-            "http_proxy": str(overlay.get("HTTP_PROXY", "")),
-            "http_status": status,
-            "https_proxy": str(overlay.get("HTTPS_PROXY", "")),
-            "life_id": self.config.run_id,
-            "measurement_point": (
-                "AWAITED_PROVIDER_INPUT_TOKEN_COUNT_BEFORE_GENERATION_PRE_HTTP_HOOK"
-            ),
-            "mismatch_ordinal": self.count_audit_mismatches,
-            "no_proxy": str(overlay.get("NO_PROXY", "")),
-            "phase": phase,
-            "previous_record_sha256": self.count_audit_previous,
-            "provider_reported_generation_input_tokens": provider_reported,
-            "recorded_at_unix_ms": self.count_audit_sequence,
-            "reported_input_tokens": reported,
-            "request_cap": self.config.input_token_count_request_cap,
-            "request_ordinal": (
-                self.count_audit_requests + 1
-                if event == "BUDGET_BLOCKED"
-                else self.count_audit_requests
-            ),
-            "response_ordinal": self.count_audit_responses,
-            "schema": "PMW_PI_INPUT_TOKEN_COUNT_AUDIT_1",
-            "sequence": self.count_audit_sequence,
-            "tls_ca_bundle_sha256": str(
-                overlay.get("PMW_INPUT_COUNT_TLS_CA_BUNDLE_SHA256", "")
-            ),
-        }
-        record = {**core, "record_sha256": input_token_count_record_sha256(core)}
-        with self.config.input_token_count_audit_path.open("ab") as stream:
-            stream.write(canonical_json(record) + b"\n")
-        os.chmod(self.config.input_token_count_audit_path, 0o600)
-        self.count_audit_previous = str(record["record_sha256"])
-        self.count_audit_sequence += 1
-
     async def call(
         self,
         command: str,
@@ -323,7 +250,6 @@ class FakeRpc:
                 and not self.config.provider_transport_audit_path.exists()
             ):
                 self._append_provider_audit("AUDIT_OPEN", None, None)
-                self._append_count_audit("AUDIT_OPEN", None, None, None)
             return self._response(command, {
                 "commands": [
                     {"name": name, "source": "extension"}
@@ -372,10 +298,6 @@ class FakeRpc:
                 and frame["message"].get("role") == "assistant"
             )
             for _ in range(assistant_responses):
-                self._append_count_audit(
-                    "PRE_HTTP_INPUT_TOKEN_COUNT_ATTEMPT", phase, None, None
-                )
-                self._append_count_audit("RESPONSE", phase, 200, 100)
                 self._append_provider_audit(
                     "PRE_HTTP_PROVIDER_REQUEST_ATTEMPT", phase, None
                 )
@@ -511,9 +433,9 @@ class PiSessionTests(unittest.IsolatedAsyncioTestCase):
             "expected_tool_names": tools,
             "expected_tool_allowlist_sha256": tool_allowlist_sha256(tools),
             "required_extension_commands": ("frontier-extension-probe",),
-            "provider": "openai",
-            "api": "openai-responses",
-            "base_url": "https://api.openai.com/v1",
+            "provider": "openai-codex",
+            "api": "openai-codex-responses",
+            "base_url": "https://chatgpt.com/backend-api",
             "model": "gpt-5.6-sol",
             "thinking": "max",
             "context_window_tokens": 1_000,
@@ -530,7 +452,6 @@ class PiSessionTests(unittest.IsolatedAsyncioTestCase):
                 "HTTP_PROXY": "http://127.0.0.1:7890",
                 "HTTPS_PROXY": "http://127.0.0.1:7890",
                 "NO_PROXY": "127.0.0.1,localhost",
-                "PMW_INPUT_COUNT_TLS_CA_BUNDLE_SHA256": "a" * 64,
             },
             "s0_phase_timeout_seconds": 2,
             "s1_phase_timeout_seconds": 3,
@@ -732,73 +653,6 @@ class PiSessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             unsafe_link.exception.code, "PROVIDER_ACCOUNTING_AUDIT_FAILED"
         )
-
-    def _read_count_audit(self, config: PiSessionConfig) -> dict[str, object]:
-        overlay = config.environment_overlay
-        return read_input_token_count_audit(
-            config.input_token_count_audit_path,
-            life_id=config.run_id,
-            campaign_id=config.provider_transport_campaign_id,
-            request_cap=config.input_token_count_request_cap,
-            credential_file_sha256=config.credential.sha256,
-            tls_ca_bundle_sha256=str(
-                overlay["PMW_INPUT_COUNT_TLS_CA_BUNDLE_SHA256"]
-            ),
-            http_proxy=str(overlay["HTTP_PROXY"]),
-            https_proxy=str(overlay["HTTPS_PROXY"]),
-            no_proxy=str(overlay["NO_PROXY"]),
-        )
-
-    def test_input_token_count_parser_binds_exact_request_response(self) -> None:
-        fake = FakeRpc(self.config, [])
-        asyncio.run(fake.start())
-        fake._append_count_audit(
-            "PRE_HTTP_INPUT_TOKEN_COUNT_ATTEMPT", "S0", None, None
-        )
-        fake._append_count_audit("RESPONSE", "S0", 200, 921_999)
-
-        accounting = self._read_count_audit(self.config)
-
-        self.assertEqual(accounting["input_token_count_request_attempts"], 1)
-        self.assertEqual(accounting["input_token_count_responses"], 1)
-        self.assertEqual(accounting["successful_input_token_count_responses"], 1)
-        self.assertEqual(accounting["invalid_input_token_count_responses"], 0)
-        self.assertEqual(
-            accounting["phase_successful_input_token_count_responses"],
-            {"S0": 1, "S1": 0},
-        )
-
-    def test_input_token_count_parser_rejects_cross_phase_terminal_events(self) -> None:
-        cases = {
-            "request-error-phase": [
-                ("PRE_HTTP_INPUT_TOKEN_COUNT_ATTEMPT", "S0", None, None),
-                ("RESPONSE", "S0", 503, None),
-                ("REQUEST_ERROR", "S1", None, None),
-            ],
-            "mismatch-phase": [
-                ("PRE_HTTP_INPUT_TOKEN_COUNT_ATTEMPT", "S0", None, None),
-                ("RESPONSE", "S0", 200, 100),
-                ("GENERATION_USAGE_MISMATCH", "S1", None, 100),
-            ],
-            "error-after-success": [
-                ("PRE_HTTP_INPUT_TOKEN_COUNT_ATTEMPT", "S0", None, None),
-                ("RESPONSE", "S0", 200, 100),
-                ("REQUEST_ERROR", "S0", None, None),
-            ],
-        }
-        for name, events in cases.items():
-            with self.subTest(name=name):
-                self.config.input_token_count_audit_path.unlink(missing_ok=True)
-                fake = FakeRpc(self.config, [])
-                asyncio.run(fake.start())
-                for event, phase, status, reported in events:
-                    fake._append_count_audit(event, phase, status, reported)
-                with self.assertRaises(RpcFailure) as raised:
-                    self._read_count_audit(self.config)
-                self.assertEqual(
-                    raised.exception.code,
-                    "INPUT_TOKEN_COUNT_ACCOUNTING_AUDIT_FAILED",
-                )
 
     def test_environment_overlay_rejects_base_and_secret_variables(self) -> None:
         with self.assertRaisesRegex(ValueError, "base variable"):
@@ -1103,6 +957,31 @@ time.sleep(60)
         self.assertEqual(result["host_phase_prompt_count"], 2)
         self.assertEqual(result["provider_request_attempt_count"], 2)
         self.assertEqual(result["provider_response_count"], 2)
+        self.assertTrue(result["oauth_provider_usage_accounting_complete"])
+        self.assertEqual(
+            result["oauth_provider_usage_accounting"][
+                "provider_usage_observation_count"
+            ],
+            2,
+        )
+        self.assertEqual(
+            result["oauth_provider_usage_accounting"][
+                "phase_provider_usage_observations"
+            ],
+            {"S0": 1, "S1": 1},
+        )
+        self.assertEqual(
+            result["oauth_provider_usage_accounting"][
+                "maximum_provider_input_tokens"
+            ],
+            30,
+        )
+        self.assertEqual(
+            result["oauth_provider_usage_observations"][0][
+                "measurement_authority"
+            ],
+            "OPENAI_CODEX_PROVIDER_REPORTED_USAGE",
+        )
         self.assertEqual(sum(command == "prompt" for command, _ in fake.calls), 2)
         self.assertEqual(
             {row["session_id"] for row in result["phase_receipts"]},
@@ -1114,6 +993,46 @@ time.sleep(60)
             result["profile_probe"]["extension_probe_semantics"],
             "GET_COMMANDS_LOAD_PROBE_NOT_MODEL_TOOL_ENUMERATION",
         )
+
+    async def test_malformed_provider_usage_fails_closed(self) -> None:
+        malformed = assistant_message(tokens=20)
+        malformed["message"]["usage"]["totalTokens"] = 999
+        runner, holder = self._runner(
+            [[malformed, {"type": "agent_settled"}], []]
+        )
+
+        result = await runner.run("s0", "s1")
+
+        self.assertEqual(result["classification"], "PROVIDER_USAGE_EVIDENCE_INVALID")
+        self.assertEqual(result["failure"]["code"], "PROVIDER_USAGE_EVIDENCE_INVALID")
+        self.assertEqual(
+            result["oauth_provider_usage_accounting"][
+                "provider_usage_observation_count"
+            ],
+            0,
+        )
+        self.assertTrue(holder["rpc"].terminated)
+
+    async def test_provider_reported_input_at_operational_cap_fails_closed(self) -> None:
+        runner, holder = self._runner(
+            [[assistant_message(tokens=325_000), {"type": "agent_settled"}], []]
+        )
+
+        result = await runner.run("s0", "s1")
+
+        self.assertEqual(result["classification"], "CONTEXT_HARD_GATE")
+        self.assertEqual(result["failure"]["code"], "CONTEXT_HARD_GATE")
+        self.assertIn(
+            "PROVIDER_REPORTED_INPUT_LIMIT_REACHED",
+            result["failure"]["detail"],
+        )
+        self.assertEqual(
+            result["oauth_provider_usage_accounting"][
+                "provider_usage_observation_count"
+            ],
+            0,
+        )
+        self.assertTrue(holder["rpc"].terminated)
 
     async def test_life_wall_watchdog_expires_during_barrier_before_s1(self) -> None:
         config = replace(
@@ -1241,10 +1160,10 @@ time.sleep(60)
             1,
         )
         self.assertEqual(
-            result["profile_probe"]["input_token_count_accounting"][
-                "audit_record_count"
+            result["profile_probe"]["oauth_provider_usage_accounting"][
+                "provider_usage_observation_count"
             ],
-            1,
+            0,
         )
 
     async def test_provider_context_failure_is_classified_and_terminated(self) -> None:
@@ -1295,7 +1214,7 @@ time.sleep(60)
         self.assertEqual(result["cumulative"]["context_input_hard_gate_events"], 1)
         self.assertEqual(
             result["context_input_hard_gate"]["reason_code"],
-            "PROVIDER_EXACT_INPUT_LIMIT_REACHED",
+            "CONSERVATIVE_CONTEXT_ESTIMATE_LIMIT_REACHED",
         )
         self.assertTrue(result["provider_accounting_complete"])
         self.assertTrue(holder["rpc"].terminated)

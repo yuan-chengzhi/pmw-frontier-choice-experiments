@@ -1,6 +1,6 @@
 {
   "audited_active_count": 3,
-  "campaign_id": "pmw-live-pi-frontier-choice-14-v2-2026-08-14",
+  "campaign_id": "pmw-live-pi-frontier-choice-14-v3-oauth-2026-08-15",
   "eligible_target_count": 14,
   "excluded_fields": [
     "fit",
@@ -9,8 +9,8 @@
   ],
   "experimental_active_count": 11,
   "ordering": "TARGET_ID_ASCENDING",
-  "projection_policy": "EXPERIMENTAL_ELIGIBLE_AGENT_NEUTRAL_V2",
-  "schema": "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_2",
+  "projection_policy": "EXPERIMENTAL_ELIGIBLE_AGENT_NEUTRAL_V3_OAUTH",
+  "schema": "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_3",
   "selection_stage": "experimental_eligible",
   "source": {
     "audited_active_portfolio_path": "data/active-portfolio.json",
@@ -28,10 +28,10 @@
     {
       "budget_contract": {
         "limits": {
-          "context_tokens": 1050000,
+          "context_tokens": 372000,
           "host_context_steers": 2,
           "host_phase_prompts": 2,
-          "input_tokens_per_provider_request": 922000,
+          "input_tokens_per_provider_request": 325000,
           "output_tokens_per_provider_request": 128000,
           "provider_request_attempts": 516,
           "tool_calls": 512,
@@ -47,8 +47,8 @@
           "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
           "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
           "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
-          "The host aborts before another provider request whenever trusted context plus a conservative pending-result bound cannot prove that input remains at most 922,000 tokens; the configured context window is 1,050,000 tokens.",
-          "Each provider request may request at most 128,000 output tokens, and the complete life may invoke its target verifier at most 8 times.",
+          "The host aborts before another provider request when trusted Pi context usage reaches the 325,000-token operational gate; the configured 372,000-token catalog value is not claimed as a backend hard limit.",
+          "The Pi runtime catalog advertises a 128,000-token maximum output value, but the OAuth adapter does not enforce it as a provider request cap; provider-reported output is recorded after each response, and the complete life may invoke its target verifier at most 8 times.",
           "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
           "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
           "No receipt or target bundle grants model-launch or provider-billing authority."
@@ -280,10 +280,10 @@
     {
       "budget_contract": {
         "limits": {
-          "context_tokens": 1050000,
+          "context_tokens": 372000,
           "host_context_steers": 2,
           "host_phase_prompts": 2,
-          "input_tokens_per_provider_request": 922000,
+          "input_tokens_per_provider_request": 325000,
           "output_tokens_per_provider_request": 128000,
           "provider_request_attempts": 516,
           "tool_calls": 512,
@@ -299,8 +299,8 @@
           "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
           "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
           "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
-          "The host aborts before another provider request whenever trusted context plus a conservative pending-result bound cannot prove that input remains at most 922,000 tokens; the configured context window is 1,050,000 tokens.",
-          "Each provider request may request at most 128,000 output tokens, and the complete life may invoke its target verifier at most 8 times.",
+          "The host aborts before another provider request when trusted Pi context usage reaches the 325,000-token operational gate; the configured 372,000-token catalog value is not claimed as a backend hard limit.",
+          "The Pi runtime catalog advertises a 128,000-token maximum output value, but the OAuth adapter does not enforce it as a provider request cap; provider-reported output is recorded after each response, and the complete life may invoke its target verifier at most 8 times.",
           "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
           "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
           "No receipt or target bundle grants model-launch or provider-billing authority."
@@ -424,10 +424,10 @@
     {
       "budget_contract": {
         "limits": {
-          "context_tokens": 1050000,
+          "context_tokens": 372000,
           "host_context_steers": 2,
           "host_phase_prompts": 2,
-          "input_tokens_per_provider_request": 922000,
+          "input_tokens_per_provider_request": 325000,
           "output_tokens_per_provider_request": 128000,
           "provider_request_attempts": 516,
           "tool_calls": 512,
@@ -443,8 +443,8 @@
           "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
           "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
           "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
-          "The host aborts before another provider request whenever trusted context plus a conservative pending-result bound cannot prove that input remains at most 922,000 tokens; the configured context window is 1,050,000 tokens.",
-          "Each provider request may request at most 128,000 output tokens, and the complete life may invoke its target verifier at most 8 times.",
+          "The host aborts before another provider request when trusted Pi context usage reaches the 325,000-token operational gate; the configured 372,000-token catalog value is not claimed as a backend hard limit.",
+          "The Pi runtime catalog advertises a 128,000-token maximum output value, but the OAuth adapter does not enforce it as a provider request cap; provider-reported output is recorded after each response, and the complete life may invoke its target verifier at most 8 times.",
           "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
           "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
           "No receipt or target bundle grants model-launch or provider-billing authority."
@@ -558,10 +558,10 @@
     {
       "budget_contract": {
         "limits": {
-          "context_tokens": 1050000,
+          "context_tokens": 372000,
           "host_context_steers": 2,
           "host_phase_prompts": 2,
-          "input_tokens_per_provider_request": 922000,
+          "input_tokens_per_provider_request": 325000,
           "output_tokens_per_provider_request": 128000,
           "provider_request_attempts": 516,
           "tool_calls": 512,
@@ -577,8 +577,8 @@
           "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
           "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
           "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
-          "The host aborts before another provider request whenever trusted context plus a conservative pending-result bound cannot prove that input remains at most 922,000 tokens; the configured context window is 1,050,000 tokens.",
-          "Each provider request may request at most 128,000 output tokens, and the complete life may invoke its target verifier at most 8 times.",
+          "The host aborts before another provider request when trusted Pi context usage reaches the 325,000-token operational gate; the configured 372,000-token catalog value is not claimed as a backend hard limit.",
+          "The Pi runtime catalog advertises a 128,000-token maximum output value, but the OAuth adapter does not enforce it as a provider request cap; provider-reported output is recorded after each response, and the complete life may invoke its target verifier at most 8 times.",
           "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
           "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
           "No receipt or target bundle grants model-launch or provider-billing authority."
@@ -724,10 +724,10 @@
     {
       "budget_contract": {
         "limits": {
-          "context_tokens": 1050000,
+          "context_tokens": 372000,
           "host_context_steers": 2,
           "host_phase_prompts": 2,
-          "input_tokens_per_provider_request": 922000,
+          "input_tokens_per_provider_request": 325000,
           "output_tokens_per_provider_request": 128000,
           "provider_request_attempts": 516,
           "tool_calls": 512,
@@ -743,8 +743,8 @@
           "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
           "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
           "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
-          "The host aborts before another provider request whenever trusted context plus a conservative pending-result bound cannot prove that input remains at most 922,000 tokens; the configured context window is 1,050,000 tokens.",
-          "Each provider request may request at most 128,000 output tokens, and the complete life may invoke its target verifier at most 8 times.",
+          "The host aborts before another provider request when trusted Pi context usage reaches the 325,000-token operational gate; the configured 372,000-token catalog value is not claimed as a backend hard limit.",
+          "The Pi runtime catalog advertises a 128,000-token maximum output value, but the OAuth adapter does not enforce it as a provider request cap; provider-reported output is recorded after each response, and the complete life may invoke its target verifier at most 8 times.",
           "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
           "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
           "No receipt or target bundle grants model-launch or provider-billing authority."
@@ -886,10 +886,10 @@
     {
       "budget_contract": {
         "limits": {
-          "context_tokens": 1050000,
+          "context_tokens": 372000,
           "host_context_steers": 2,
           "host_phase_prompts": 2,
-          "input_tokens_per_provider_request": 922000,
+          "input_tokens_per_provider_request": 325000,
           "output_tokens_per_provider_request": 128000,
           "provider_request_attempts": 516,
           "tool_calls": 512,
@@ -905,8 +905,8 @@
           "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
           "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
           "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
-          "The host aborts before another provider request whenever trusted context plus a conservative pending-result bound cannot prove that input remains at most 922,000 tokens; the configured context window is 1,050,000 tokens.",
-          "Each provider request may request at most 128,000 output tokens, and the complete life may invoke its target verifier at most 8 times.",
+          "The host aborts before another provider request when trusted Pi context usage reaches the 325,000-token operational gate; the configured 372,000-token catalog value is not claimed as a backend hard limit.",
+          "The Pi runtime catalog advertises a 128,000-token maximum output value, but the OAuth adapter does not enforce it as a provider request cap; provider-reported output is recorded after each response, and the complete life may invoke its target verifier at most 8 times.",
           "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
           "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
           "No receipt or target bundle grants model-launch or provider-billing authority."
@@ -1072,10 +1072,10 @@
     {
       "budget_contract": {
         "limits": {
-          "context_tokens": 1050000,
+          "context_tokens": 372000,
           "host_context_steers": 2,
           "host_phase_prompts": 2,
-          "input_tokens_per_provider_request": 922000,
+          "input_tokens_per_provider_request": 325000,
           "output_tokens_per_provider_request": 128000,
           "provider_request_attempts": 516,
           "tool_calls": 512,
@@ -1091,8 +1091,8 @@
           "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
           "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
           "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
-          "The host aborts before another provider request whenever trusted context plus a conservative pending-result bound cannot prove that input remains at most 922,000 tokens; the configured context window is 1,050,000 tokens.",
-          "Each provider request may request at most 128,000 output tokens, and the complete life may invoke its target verifier at most 8 times.",
+          "The host aborts before another provider request when trusted Pi context usage reaches the 325,000-token operational gate; the configured 372,000-token catalog value is not claimed as a backend hard limit.",
+          "The Pi runtime catalog advertises a 128,000-token maximum output value, but the OAuth adapter does not enforce it as a provider request cap; provider-reported output is recorded after each response, and the complete life may invoke its target verifier at most 8 times.",
           "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
           "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
           "No receipt or target bundle grants model-launch or provider-billing authority."
@@ -1253,10 +1253,10 @@
     {
       "budget_contract": {
         "limits": {
-          "context_tokens": 1050000,
+          "context_tokens": 372000,
           "host_context_steers": 2,
           "host_phase_prompts": 2,
-          "input_tokens_per_provider_request": 922000,
+          "input_tokens_per_provider_request": 325000,
           "output_tokens_per_provider_request": 128000,
           "provider_request_attempts": 516,
           "tool_calls": 512,
@@ -1272,8 +1272,8 @@
           "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
           "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
           "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
-          "The host aborts before another provider request whenever trusted context plus a conservative pending-result bound cannot prove that input remains at most 922,000 tokens; the configured context window is 1,050,000 tokens.",
-          "Each provider request may request at most 128,000 output tokens, and the complete life may invoke its target verifier at most 8 times.",
+          "The host aborts before another provider request when trusted Pi context usage reaches the 325,000-token operational gate; the configured 372,000-token catalog value is not claimed as a backend hard limit.",
+          "The Pi runtime catalog advertises a 128,000-token maximum output value, but the OAuth adapter does not enforce it as a provider request cap; provider-reported output is recorded after each response, and the complete life may invoke its target verifier at most 8 times.",
           "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
           "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
           "No receipt or target bundle grants model-launch or provider-billing authority."
@@ -1396,10 +1396,10 @@
     {
       "budget_contract": {
         "limits": {
-          "context_tokens": 1050000,
+          "context_tokens": 372000,
           "host_context_steers": 2,
           "host_phase_prompts": 2,
-          "input_tokens_per_provider_request": 922000,
+          "input_tokens_per_provider_request": 325000,
           "output_tokens_per_provider_request": 128000,
           "provider_request_attempts": 516,
           "tool_calls": 512,
@@ -1415,8 +1415,8 @@
           "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
           "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
           "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
-          "The host aborts before another provider request whenever trusted context plus a conservative pending-result bound cannot prove that input remains at most 922,000 tokens; the configured context window is 1,050,000 tokens.",
-          "Each provider request may request at most 128,000 output tokens, and the complete life may invoke its target verifier at most 8 times.",
+          "The host aborts before another provider request when trusted Pi context usage reaches the 325,000-token operational gate; the configured 372,000-token catalog value is not claimed as a backend hard limit.",
+          "The Pi runtime catalog advertises a 128,000-token maximum output value, but the OAuth adapter does not enforce it as a provider request cap; provider-reported output is recorded after each response, and the complete life may invoke its target verifier at most 8 times.",
           "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
           "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
           "No receipt or target bundle grants model-launch or provider-billing authority."
@@ -1527,10 +1527,10 @@
     {
       "budget_contract": {
         "limits": {
-          "context_tokens": 1050000,
+          "context_tokens": 372000,
           "host_context_steers": 2,
           "host_phase_prompts": 2,
-          "input_tokens_per_provider_request": 922000,
+          "input_tokens_per_provider_request": 325000,
           "output_tokens_per_provider_request": 128000,
           "provider_request_attempts": 516,
           "tool_calls": 512,
@@ -1546,8 +1546,8 @@
           "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
           "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
           "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
-          "The host aborts before another provider request whenever trusted context plus a conservative pending-result bound cannot prove that input remains at most 922,000 tokens; the configured context window is 1,050,000 tokens.",
-          "Each provider request may request at most 128,000 output tokens, and the complete life may invoke its target verifier at most 8 times.",
+          "The host aborts before another provider request when trusted Pi context usage reaches the 325,000-token operational gate; the configured 372,000-token catalog value is not claimed as a backend hard limit.",
+          "The Pi runtime catalog advertises a 128,000-token maximum output value, but the OAuth adapter does not enforce it as a provider request cap; provider-reported output is recorded after each response, and the complete life may invoke its target verifier at most 8 times.",
           "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
           "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
           "No receipt or target bundle grants model-launch or provider-billing authority."
@@ -1662,10 +1662,10 @@
     {
       "budget_contract": {
         "limits": {
-          "context_tokens": 1050000,
+          "context_tokens": 372000,
           "host_context_steers": 2,
           "host_phase_prompts": 2,
-          "input_tokens_per_provider_request": 922000,
+          "input_tokens_per_provider_request": 325000,
           "output_tokens_per_provider_request": 128000,
           "provider_request_attempts": 516,
           "tool_calls": 512,
@@ -1681,8 +1681,8 @@
           "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
           "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
           "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
-          "The host aborts before another provider request whenever trusted context plus a conservative pending-result bound cannot prove that input remains at most 922,000 tokens; the configured context window is 1,050,000 tokens.",
-          "Each provider request may request at most 128,000 output tokens, and the complete life may invoke its target verifier at most 8 times.",
+          "The host aborts before another provider request when trusted Pi context usage reaches the 325,000-token operational gate; the configured 372,000-token catalog value is not claimed as a backend hard limit.",
+          "The Pi runtime catalog advertises a 128,000-token maximum output value, but the OAuth adapter does not enforce it as a provider request cap; provider-reported output is recorded after each response, and the complete life may invoke its target verifier at most 8 times.",
           "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
           "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
           "No receipt or target bundle grants model-launch or provider-billing authority."
@@ -1812,10 +1812,10 @@
     {
       "budget_contract": {
         "limits": {
-          "context_tokens": 1050000,
+          "context_tokens": 372000,
           "host_context_steers": 2,
           "host_phase_prompts": 2,
-          "input_tokens_per_provider_request": 922000,
+          "input_tokens_per_provider_request": 325000,
           "output_tokens_per_provider_request": 128000,
           "provider_request_attempts": 516,
           "tool_calls": 512,
@@ -1831,8 +1831,8 @@
           "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
           "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
           "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
-          "The host aborts before another provider request whenever trusted context plus a conservative pending-result bound cannot prove that input remains at most 922,000 tokens; the configured context window is 1,050,000 tokens.",
-          "Each provider request may request at most 128,000 output tokens, and the complete life may invoke its target verifier at most 8 times.",
+          "The host aborts before another provider request when trusted Pi context usage reaches the 325,000-token operational gate; the configured 372,000-token catalog value is not claimed as a backend hard limit.",
+          "The Pi runtime catalog advertises a 128,000-token maximum output value, but the OAuth adapter does not enforce it as a provider request cap; provider-reported output is recorded after each response, and the complete life may invoke its target verifier at most 8 times.",
           "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
           "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
           "No receipt or target bundle grants model-launch or provider-billing authority."
@@ -2027,10 +2027,10 @@
     {
       "budget_contract": {
         "limits": {
-          "context_tokens": 1050000,
+          "context_tokens": 372000,
           "host_context_steers": 2,
           "host_phase_prompts": 2,
-          "input_tokens_per_provider_request": 922000,
+          "input_tokens_per_provider_request": 325000,
           "output_tokens_per_provider_request": 128000,
           "provider_request_attempts": 516,
           "tool_calls": 512,
@@ -2046,8 +2046,8 @@
           "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
           "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
           "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
-          "The host aborts before another provider request whenever trusted context plus a conservative pending-result bound cannot prove that input remains at most 922,000 tokens; the configured context window is 1,050,000 tokens.",
-          "Each provider request may request at most 128,000 output tokens, and the complete life may invoke its target verifier at most 8 times.",
+          "The host aborts before another provider request when trusted Pi context usage reaches the 325,000-token operational gate; the configured 372,000-token catalog value is not claimed as a backend hard limit.",
+          "The Pi runtime catalog advertises a 128,000-token maximum output value, but the OAuth adapter does not enforce it as a provider request cap; provider-reported output is recorded after each response, and the complete life may invoke its target verifier at most 8 times.",
           "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
           "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
           "No receipt or target bundle grants model-launch or provider-billing authority."
@@ -2172,10 +2172,10 @@
     {
       "budget_contract": {
         "limits": {
-          "context_tokens": 1050000,
+          "context_tokens": 372000,
           "host_context_steers": 2,
           "host_phase_prompts": 2,
-          "input_tokens_per_provider_request": 922000,
+          "input_tokens_per_provider_request": 325000,
           "output_tokens_per_provider_request": 128000,
           "provider_request_attempts": 516,
           "tool_calls": 512,
@@ -2191,8 +2191,8 @@
           "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
           "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
           "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
-          "The host aborts before another provider request whenever trusted context plus a conservative pending-result bound cannot prove that input remains at most 922,000 tokens; the configured context window is 1,050,000 tokens.",
-          "Each provider request may request at most 128,000 output tokens, and the complete life may invoke its target verifier at most 8 times.",
+          "The host aborts before another provider request when trusted Pi context usage reaches the 325,000-token operational gate; the configured 372,000-token catalog value is not claimed as a backend hard limit.",
+          "The Pi runtime catalog advertises a 128,000-token maximum output value, but the OAuth adapter does not enforce it as a provider request cap; provider-reported output is recorded after each response, and the complete life may invoke its target verifier at most 8 times.",
           "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
           "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
           "No receipt or target bundle grants model-launch or provider-billing authority."

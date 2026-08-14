@@ -77,6 +77,35 @@ def git_fixture(root: Path) -> GitSourcePin:
     return GitSourcePin(root.resolve(), git(root, "rev-parse", "HEAD"))
 
 
+def oauth_credential_bytes(account_id: str = "acct-fixture") -> bytes:
+    def encoded(value: object) -> str:
+        raw = json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+    access = ".".join((
+        encoded({"alg": "none", "typ": "JWT"}),
+        encoded({
+            "https://api.openai.com/auth": {
+                "chatgpt_account_id": account_id,
+            }
+        }),
+        "fixture-signature",
+    ))
+    return json.dumps(
+        {
+            "openai-codex": {
+                "type": "oauth",
+                "access": access,
+                "refresh": "fixture-refresh-secret",
+                "expires": 4_102_444_800_000,
+                "accountId": account_id,
+            }
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode() + b"\n"
+
+
 class FakeWorld:
     def __init__(self, **kwargs: object) -> None:
         self.kwargs = kwargs
@@ -296,7 +325,7 @@ class AssemblyFixture:
             write_pin(pi_config / "models.json", b"{}\n", owner_only=True),
         )
         credential = write_pin(
-            pi_config / "auth.json", b'{"fixture":true}\n', owner_only=True
+            pi_config / "auth.json", oauth_credential_bytes(), owner_only=True
         )
         self.receipt = write_pin(
             self.root / "authority" / "context.json",
@@ -491,7 +520,7 @@ class AssemblyFixture:
             mock.patch.object(
                 runtime_setup,
                 "_validate_context_safety",
-                return_value=(ContextThresholds(800_000, 880_000, 922_000), self.receipt),
+                return_value=(ContextThresholds(280_000, 300_000, 325_000), self.receipt),
             )
         )
         stack.enter_context(
@@ -580,6 +609,11 @@ class RuntimeAssemblyTests(unittest.TestCase):
                     ["context.ts", "frontier.ts", "lean.ts"],
                 )
                 self.assertTrue(config.context_capability_trusted)
+                self.assertEqual(config.context_window_tokens, 372_000)
+                self.assertEqual(
+                    config.context_thresholds,
+                    ContextThresholds(280_000, 300_000, 325_000),
+                )
                 self.assertEqual(config.s0_phase_timeout_seconds, 1_200)
                 self.assertEqual(config.s1_phase_timeout_seconds, 14_400)
                 self.assertEqual(config.life_wall_timeout_seconds, 15_600)
@@ -625,27 +659,20 @@ class RuntimeAssemblyTests(unittest.TestCase):
                 )
                 self.assertEqual(config.provider_request_attempt_cap, 516)
                 self.assertEqual(
-                    overlay["PMW_INPUT_TOKEN_COUNT_AUDIT_PATH"],
-                    str(
-                        assembly.run_root
-                        / "evidence"
-                        / life_id
-                        / f"{life_id}.input-token-count.jsonl"
-                    ),
+                    overlay["PMW_PI_AUTH_FILE_PATH"],
+                    str(fixture.runtime.credential.path),
                 )
-                self.assertEqual(overlay["PMW_INPUT_TOKEN_COUNT_REQUEST_CAP"], "516")
-                self.assertEqual(config.input_token_count_request_cap, 516)
                 self.assertEqual(
                     overlay["PMW_PI_AUTH_FILE_SHA256"],
                     fixture.runtime.credential.sha256,
                 )
-                self.assertEqual(
-                    overlay["PMW_INPUT_COUNT_TLS_CA_BUNDLE"], "/etc/ssl/cert.pem"
-                )
-                self.assertEqual(
-                    overlay["PMW_INPUT_COUNT_TLS_CA_BUNDLE_SHA256"],
-                    "9dae8d76e55cb08991f2b672d58999ea15560d910759c16b544f843bdffbb994",
-                )
+                for removed_direct_count_field in (
+                    "PMW_INPUT_TOKEN_COUNT_AUDIT_PATH",
+                    "PMW_INPUT_TOKEN_COUNT_REQUEST_CAP",
+                    "PMW_INPUT_COUNT_TLS_CA_BUNDLE",
+                    "PMW_INPUT_COUNT_TLS_CA_BUNDLE_SHA256",
+                ):
+                    self.assertNotIn(removed_direct_count_field, overlay)
                 self.assertEqual(
                     overlay["PMW_PI_INSTALLATION_ROOT"],
                     str(fixture.runtime.pi_installation_root),
@@ -1023,7 +1050,7 @@ class ProjectionBindingTests(unittest.TestCase):
             "selection_note_zh",
         ]
         projection = {
-            "schema": "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_2",
+            "schema": "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_3",
             "campaign_id": "fixture-campaign",
             "source": {
                 "repository": "agent-math-frontier",
@@ -1038,7 +1065,7 @@ class ProjectionBindingTests(unittest.TestCase):
                 "audited_active_portfolio_sha256": "e" * 64,
             },
             "selection_stage": "experimental_eligible",
-            "projection_policy": "EXPERIMENTAL_ELIGIBLE_AGENT_NEUTRAL_V2",
+            "projection_policy": "EXPERIMENTAL_ELIGIBLE_AGENT_NEUTRAL_V3_OAUTH",
             "ordering": "TARGET_ID_ASCENDING",
             "excluded_fields": excluded,
             "eligible_target_count": 3,
@@ -1180,7 +1207,9 @@ class ContextSafetyTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(f"context fixture {index}\n".encode("ascii"))
         credential = write_pin(
-            root / "pi-config" / "auth.json", b"credential fixture\n", owner_only=True
+            root / "pi-config" / "auth.json",
+            oauth_credential_bytes(),
+            owner_only=True,
         )
         dummy = write_pin(root / "bin" / "dummy", b"dummy\n", executable=True)
         settings = write_pin(
@@ -1216,6 +1245,10 @@ class ContextSafetyTests(unittest.TestCase):
         receipt_path = root / "authority" / "context.json"
         apparatus = runtime_setup._context_apparatus_sha256(campaign_root)
         self.assertEqual(apparatus, context_apparatus_sha256(campaign_root))
+        oauth_identity = runtime_setup.openai_codex_credential_identity(
+            runtime.pi_config_dir,
+            minimum_validity_seconds=runtime_setup.OAUTH_MINIMUM_VALIDITY_SECONDS,
+        )
         sentinels = [
             {
                 "position": position,
@@ -1227,41 +1260,94 @@ class ContextSafetyTests(unittest.TestCase):
                 ("TEN_PERCENT", "MIDDLE", "NINETY_PERCENT"), start=1
             )
         ]
+        audit_rows = [
+            {"kind": "extension_loaded"},
+            {"kind": "before_provider_request"},
+            {
+                "kind": "raw_http_request",
+                "method": "POST",
+                "origin": "https://chatgpt.com",
+                "path": "/backend-api/codex/responses",
+            },
+            {"kind": "after_provider_response", "status": 200},
+        ]
+        audit_raw = b"".join(
+            json.dumps(
+                {
+                    "schema": "PMW_CANARY_TRANSPORT_AUDIT_EVENT_1",
+                    "nonce_sha256": "7" * 64,
+                    "sequence": sequence,
+                    **row,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode() + b"\n"
+            for sequence, row in enumerate(audit_rows, start=1)
+        )
+        audit_path = root / "authority" / "context-transport-audit.jsonl"
+        audit_pin = write_pin(audit_path, audit_raw, owner_only=True)
         receipt = {
-            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_1",
+            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_2",
             "status": "PASS",
             "generated_at": "2026-08-14T00:00:00Z",
             "provider": runtime.provider,
             "model": runtime.model,
             "api": runtime.api,
             "base_url": runtime.base_url,
-            "generation_transport": "DIRECT_OPENAI_RESPONSES_HOST_V1",
-            "measurement_authority": "OPENAI_RESPONSES_PROVIDER_REPORTED_USAGE",
+            "auth_type": "oauth",
+            "account_id_sha256": oauth_identity.account_id_sha256,
+            "pi_settings_sha256": settings.sha256,
+            "node_file_sha256": dummy.sha256,
+            "pi_installation_tree_sha256": runtime.pi_installation_tree_sha256,
+            "pi_models_sha256": models[0].sha256,
+            "pi_models_store_sha256": models[1].sha256,
+            "transport_audit_extension_sha256": sha256_file(
+                campaign_root / "extension" / "context-canary-audit.ts"
+            ),
+            "canary_consent_sha256": "5" * 64,
+            "generation_transport": "PI_RPC_OPENAI_CODEX_OAUTH_SSE",
+            "measurement_authority": "OPENAI_CODEX_PROVIDER_REPORTED_USAGE",
+            "capability": runtime_setup.OAUTH_CONTEXT_CAPABILITY,
+            "claim_scope": "OBSERVED_ACCEPTED_INPUT_LOWER_BOUND_ONLY",
+            "one_million_context_claimed": False,
             "provider_evidence_sha256": "4" * 64,
-            "credential_file_sha256": credential.sha256,
-            "billing_consent_sha256": "5" * 64,
             "apparatus_sha256": apparatus,
-            "tls_ca_bundle_path": "/etc/ssl/cert.pem",
-            "tls_ca_bundle_sha256": "9dae8d76e55cb08991f2b672d58999ea15560d910759c16b544f843bdffbb994",
-            "context_window_tokens": runtime.context_window_tokens,
+            "configured_context_window_tokens": runtime.context_window_tokens,
+            "operational_input_cap_tokens": 325_000,
             "runtime_maximum_output_tokens": runtime.maximum_output_tokens,
-            "probe_maximum_output_tokens": 256,
-            "probe_reasoning_effort": "none",
-            "observed_input_tokens": 900_000,
-            "generation_reported_input_tokens": 900_000,
-            "generation_input_sha256": "6" * 64,
-            "input_token_count_matches_generation": True,
+            "probe_thinking_level": "minimal",
+            "oauth_minimum_validity_seconds_at_preflight": (
+                runtime_setup.OAUTH_MINIMUM_VALIDITY_SECONDS
+            ),
+            "oauth_refresh_during_canary": False,
+            "observed_input_tokens": 350_000,
+            "provider_reported_output_tokens": 12,
+            "provider_reported_total_tokens": 350_012,
+            "posthoc_output_token_limit": 512,
+            "posthoc_output_token_limit_passed": True,
             "sentinel_count": 3,
             "all_sentinels_exact": True,
             "sentinels": sentinels,
-            "input_token_count_request_count": 1,
+            "input_token_count_request_count": 0,
             "model_call_count": 1,
+            "provider_response_count": 1,
             "retry_count": 0,
             "tool_call_count": 0,
             "cache_read_tokens": 0,
-            "cache_write_measurement": "NOT_REPORTED_BY_OPENAI_RESPONSES_USAGE",
+            "cache_write_tokens": 0,
             "automatic_compaction": False,
             "session_reuse": False,
+            "isolated_owner_only_cwd": True,
+            "campaign_project_pi_absent": True,
+            "transport_audit_schema": "PMW_CANARY_TRANSPORT_AUDIT_EVENT_1",
+            "transport_audit_sha256": audit_pin.sha256,
+            "before_provider_request_count": 1,
+            "after_provider_response_count": 1,
+            "raw_http_request_count": 1,
+            "raw_http_unknown_or_nonprovider_request_count": 0,
+            "raw_http_method": "POST",
+            "raw_http_origin": "https://chatgpt.com",
+            "raw_http_path": "/backend-api/codex/responses",
             "campaign_state_unchanged": True,
             "campaign_git_head": campaign_commit,
             "campaign_git_tree": campaign_tree,
@@ -1270,14 +1356,23 @@ class ContextSafetyTests(unittest.TestCase):
         receipt_raw = json.dumps(receipt, sort_keys=True, separators=(",", ":")).encode()
         receipt_pin = write_pin(receipt_path, receipt_raw, owner_only=True)
         attempt = {
-            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_ATTEMPT_1",
+            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_ATTEMPT_2",
             "status": "PASS",
             "report_sha256": receipt_pin.sha256,
-            "credential_file_sha256": credential.sha256,
-            "billing_consent_sha256": receipt["billing_consent_sha256"],
+            "account_id_sha256": receipt["account_id_sha256"],
+            "pi_settings_sha256": receipt["pi_settings_sha256"],
+            "node_file_sha256": receipt["node_file_sha256"],
+            "pi_installation_tree_sha256": receipt[
+                "pi_installation_tree_sha256"
+            ],
+            "pi_models_sha256": receipt["pi_models_sha256"],
+            "pi_models_store_sha256": receipt["pi_models_store_sha256"],
+            "transport_audit_extension_sha256": receipt[
+                "transport_audit_extension_sha256"
+            ],
+            "transport_audit_sha256": receipt["transport_audit_sha256"],
+            "canary_consent_sha256": receipt["canary_consent_sha256"],
             "apparatus_sha256": apparatus,
-            "tls_ca_bundle_path": receipt["tls_ca_bundle_path"],
-            "tls_ca_bundle_sha256": receipt["tls_ca_bundle_sha256"],
             "campaign_git_head": campaign_commit,
             "campaign_git_tree": campaign_tree,
             "prompt_or_sentinel_material_persisted": False,
@@ -1290,14 +1385,14 @@ class ContextSafetyTests(unittest.TestCase):
         safety = {
             "schema": "PMW_CONTEXT_SAFETY_MANIFEST_1",
             "thresholds": {
-                "checkpoint_tokens": 800_000,
-                "finalize_tokens": 880_000,
-                "hard_stop_tokens": 922_000,
+                "checkpoint_tokens": 280_000,
+                "finalize_tokens": 300_000,
+                "hard_stop_tokens": 325_000,
             },
             "capability_receipt": {
                 "path": str(receipt_path),
                 "sha256": receipt_pin.sha256,
-                "expected_capability": runtime_setup.DIRECT_CONTEXT_CAPABILITY,
+                "expected_capability": runtime_setup.OAUTH_CONTEXT_CAPABILITY,
             },
         }
         safety_pin = write_pin(
@@ -1309,8 +1404,7 @@ class ContextSafetyTests(unittest.TestCase):
             manifest={
                 "runtime": {
                     "context_capability_receipt_path": str(receipt_path),
-                    "tls_ca_bundle_path": "/etc/ssl/cert.pem",
-                    "tls_ca_bundle_sha256": "9dae8d76e55cb08991f2b672d58999ea15560d910759c16b544f843bdffbb994",
+                    "context_canary_transport_audit_path": str(audit_path),
                 }
             },
             manifest_raw=manifest_raw,
@@ -1333,7 +1427,7 @@ class ContextSafetyTests(unittest.TestCase):
             thresholds, receipt_pin = runtime_setup._validate_context_safety(
                 spec, campaign
             )
-            self.assertEqual(thresholds, ContextThresholds(800_000, 880_000, 922_000))
+            self.assertEqual(thresholds, ContextThresholds(280_000, 300_000, 325_000))
             self.assertEqual(receipt_pin.path, receipt_path)
             receipt_path.write_bytes(receipt_path.read_bytes() + b"\n")
             os.chmod(receipt_path, 0o600)

@@ -20,9 +20,10 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 READINESS_PATH = ROOT / "scripts" / "readiness.py"
-CHECKPOINT_TOKENS = 800_000
-FINALIZE_TOKENS = 880_000
-HARD_STOP_TOKENS = 922_000
+CHECKPOINT_TOKENS = 280_000
+FINALIZE_TOKENS = 300_000
+HARD_STOP_TOKENS = 325_000
+EXPECTED_CAPABILITY = "OAUTH_CODEX_345K_SERVER_OBSERVED_INPUT_ACCEPTED"
 
 
 def _readiness_module():
@@ -74,7 +75,7 @@ def build() -> tuple[Path, bytes]:
         "capability_receipt": {
             "path": os.path.relpath(receipt_path, output_path.parent),
             "sha256": hashlib.sha256(receipt_raw).hexdigest(),
-            "expected_capability": "DIRECT_OPENAI_1M_SERVER_ATTESTED",
+            "expected_capability": EXPECTED_CAPABILITY,
         },
     }
     return output_path, canonical(value)

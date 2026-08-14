@@ -27,24 +27,32 @@ import subprocess
 import tempfile
 from typing import Any, Callable, Mapping, NoReturn, Protocol
 
-from host.context_canary import PASS_ATTEMPT_FIELDS
-from host.context_probe import direct_openai_credential_sha256
+from host.context_canary import (
+    PASS_ATTEMPT_FIELDS,
+    PASS_REPORT_FIELDS,
+    context_apparatus_sha256,
+)
+from host.context_probe import (
+    OAUTH_MINIMUM_VALIDITY_SECONDS,
+    CanaryRuntimePins,
+    canary_runtime_pins,
+    openai_codex_credential_identity,
+    validate_persisted_transport_audit,
+    validate_oauth_sse_profile,
+)
 from host.coordinator import FixedTargetCoordinator, TwoPhaseCoordinator
 from host.pi_session import (
     FilePin,
-    INPUT_TOKEN_COUNT_CAP_ENFORCEMENT,
-    INPUT_TOKEN_COUNT_ENDPOINT,
-    INPUT_TOKEN_COUNT_MEASUREMENT_POINT,
     PROVIDER_REQUEST_CAP_ENFORCEMENT,
     PROVIDER_REQUEST_MEASUREMENT_POINT,
 )
 from host.tool_authority import REMOTE_ACTIONS
 
 
-AUTHORIZATION_SCHEMA = "PMW_FRONTIER_LAUNCH_AUTHORIZATION_2"
-CONSENT_SCHEMA = "PMW_FRONTIER_RESEARCH_BILLING_CONSENT_2"
-CONSUMPTION_SCHEMA = "PMW_FRONTIER_LAUNCH_CONSUMPTION_2"
-SETTLEMENT_SCHEMA = "PMW_FRONTIER_TREATMENT_SETTLEMENT_2"
+AUTHORIZATION_SCHEMA = "PMW_FRONTIER_LAUNCH_AUTHORIZATION_3"
+CONSENT_SCHEMA = "PMW_FRONTIER_RESEARCH_ACCOUNT_CONSENT_3"
+CONSUMPTION_SCHEMA = "PMW_FRONTIER_LAUNCH_CONSUMPTION_3"
+SETTLEMENT_SCHEMA = "PMW_FRONTIER_TREATMENT_SETTLEMENT_3"
 EMERGENCY_FINISH_TIMEOUT_SECONDS = 150.0
 
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -55,10 +63,10 @@ SNAPSHOT_RE = re.compile(r"^snapshot/sha256/[0-9a-f]{64}$")
 ADMISSION_RE = re.compile(r"^admission/sha256/[0-9a-f]{64}$")
 
 FROZEN_LIMITS = {
-    "context_tokens": 1_050_000,
+    "context_tokens": 372_000,
     "host_context_steers": 2,
     "host_phase_prompts": 2,
-    "input_tokens_per_provider_request": 922_000,
+    "input_tokens_per_provider_request": 325_000,
     "output_tokens_per_provider_request": 128_000,
     "provider_request_attempts": 516,
     "tool_calls": 512,
@@ -105,15 +113,30 @@ FROZEN_HOST_CONTEXT_STEERS_PER_LIFE = FROZEN_LIMITS["host_context_steers"]
 FROZEN_PROVIDER_REQUEST_ATTEMPTS_PER_LIFE = FROZEN_LIMITS[
     "provider_request_attempts"
 ]
-FROZEN_INPUT_TOKEN_COUNT_REQUESTS_PER_LIFE = 516
-INPUT_TOKEN_COUNT_EXCLUSIVE_UPPER_BOUND = 922_000
-MAXIMUM_ACCEPTED_INPUT_TOKEN_COUNT = 921_999
 FROZEN_PROVIDER_PROFILE = {
-    "provider": "openai",
+    "provider": "openai-codex",
     "model": "gpt-5.6-sol",
-    "api": "openai-responses",
-    "base_url": "https://api.openai.com/v1",
+    "api": "openai-codex-responses",
+    "base_url": "https://chatgpt.com/backend-api",
+    "auth_type": "oauth",
+    "transport": "sse",
     "thinking": "max",
+}
+CONTEXT_INPUT_GATE_METHOD = (
+    "TRUSTED_PI_ESTIMATE_PLUS_INITIAL_PROVIDER_STATIC_UTF8_UPPER_BOUND"
+)
+CONTEXT_INPUT_GATE_SEMANTICS = (
+    "CONSERVATIVE_INPUT_UPPER_BOUND_MUST_BE_STRICTLY_LESS_THAN_"
+    "OPERATIONAL_CAP_BEFORE_DISPATCH"
+)
+PROVIDER_USAGE_MEASUREMENT_AUTHORITY = "OPENAI_CODEX_PROVIDER_REPORTED_USAGE"
+OAUTH_PROVIDER_USAGE_OBSERVATION_FIELDS = {
+    "schema", "measurement_authority", "request_ordinal", "phase",
+    "provider", "api", "model", "stop_reason",
+    "provider_uncached_input_tokens", "provider_cache_read_tokens",
+    "provider_cache_write_tokens", "provider_input_tokens",
+    "provider_output_tokens", "provider_total_tokens",
+    "assistant_message_sha256",
 }
 VERIFIER_APPARATUS_SCOPE = "MANIFEST_INTEGRITY_AND_OFFLINE_EXECUTION"
 VERIFIER_APPARATUS_SUITE_LABEL = (
@@ -416,6 +439,7 @@ class LaunchSpec:
     credential_path: Path
     context_receipt_path: Path
     context_attempt_path: Path
+    context_transport_audit_path: Path
     context_safety_path: Path
     verifier_receipt_root: Path
     billing_consent_path: Path
@@ -468,6 +492,10 @@ class LaunchSpec:
             context_attempt_path=campaign_path(
                 runtime.get("context_capability_attempt_path"), "context attempt"
             ),
+            context_transport_audit_path=campaign_path(
+                runtime.get("context_canary_transport_audit_path"),
+                "context transport audit",
+            ),
             context_safety_path=campaign_path(
                 runtime.get("context_safety_manifest_path"), "context safety"
             ),
@@ -493,6 +521,7 @@ def _snapshot_launch_spec(value: LaunchSpec) -> LaunchSpec:
         credential_path=Path(value.credential_path),
         context_receipt_path=Path(value.context_receipt_path),
         context_attempt_path=Path(value.context_attempt_path),
+        context_transport_audit_path=Path(value.context_transport_audit_path),
         context_safety_path=Path(value.context_safety_path),
         verifier_receipt_root=Path(value.verifier_receipt_root),
         billing_consent_path=Path(value.billing_consent_path),
@@ -515,6 +544,8 @@ class AuthorizationBoundary:
     projection_sha256: str
     projection_source_sha256: str
     credential_sha256: str
+    account_id_sha256: str
+    oauth_expires_at_milliseconds: int
     context_receipt_binding: Mapping[str, object]
     context_attempt_binding: Mapping[str, object]
     context_safety_binding: Mapping[str, object]
@@ -613,6 +644,8 @@ def _snapshot_authorized_launch(value: AuthorizedLaunch) -> AuthorizedLaunch:
         projection_sha256=boundary.projection_sha256,
         projection_source_sha256=boundary.projection_source_sha256,
         credential_sha256=boundary.credential_sha256,
+        account_id_sha256=boundary.account_id_sha256,
+        oauth_expires_at_milliseconds=boundary.oauth_expires_at_milliseconds,
         context_receipt_binding=clone_mapping(boundary.context_receipt_binding),
         context_attempt_binding=clone_mapping(boundary.context_attempt_binding),
         context_safety_binding=clone_mapping(boundary.context_safety_binding),
@@ -711,7 +744,7 @@ def _validate_campaign_treatment(
     spec: LaunchSpec, manifest: Mapping[str, object]
 ) -> tuple[str, str, tuple[str, ...], str | None]:
     expected = TREATMENT_CONTRACTS[spec.treatment]
-    if manifest.get("schema") != "PMW_FRONTIER_CHOICE_CAMPAIGN_2":
+    if manifest.get("schema") != "PMW_FRONTIER_CHOICE_CAMPAIGN_3":
         _fail("CAMPAIGN_LAUNCH_CONTRACT_INVALID", "schema")
     campaign_id = manifest.get("experiment_id")
     runtime = manifest.get("runtime")
@@ -758,7 +791,10 @@ def _validate_campaign_treatment(
     if runtime.get("runner_implemented") is not True:
         _fail("RUNNER_NOT_ENABLED_AT_CAMPAIGN_COMMIT")
     observed_profile = {
-        key: runtime.get(key) for key in ("provider", "model", "api", "base_url")
+        key: runtime.get(key)
+        for key in (
+            "provider", "model", "api", "base_url", "auth_type", "transport"
+        )
     }
     observed_profile["thinking"] = runtime.get("thinking", "max")
     if observed_profile != FROZEN_PROVIDER_PROFILE:
@@ -767,12 +803,15 @@ def _validate_campaign_treatment(
         runtime.get("context_window_tokens") != FROZEN_LIMITS["context_tokens"]
         or runtime.get("maximum_input_tokens")
         != FROZEN_LIMITS["input_tokens_per_provider_request"]
-        or runtime.get("input_token_count_exclusive_upper_bound")
-        != INPUT_TOKEN_COUNT_EXCLUSIVE_UPPER_BOUND
-        or runtime.get("maximum_accepted_input_token_count")
-        != MAXIMUM_ACCEPTED_INPUT_TOKEN_COUNT
-        or runtime.get("input_token_count_request_cap_per_life")
-        != FROZEN_INPUT_TOKEN_COUNT_REQUESTS_PER_LIFE
+        or runtime.get("pre_generation_context_gate_method")
+        != CONTEXT_INPUT_GATE_METHOD
+        or runtime.get("provider_usage_post_response_required") is not True
+        or runtime.get("capability_lower_bound_only") is not True
+        or runtime.get("provider_request_output_cap_enforced") is not False
+        or runtime.get("context_window_semantics")
+        != "PI_CONFIGURED_CATALOG_VALUE_NOT_A_BACKEND_HARD_LIMIT"
+        or runtime.get("auth_type") != "oauth"
+        or runtime.get("transport") != "sse"
         or runtime.get("maximum_output_tokens")
         != FROZEN_LIMITS["output_tokens_per_provider_request"]
         or runtime.get("automatic_compaction") is not False
@@ -829,10 +868,11 @@ def _projection_boundary(
     if (
         type(portfolio) is not dict
         or type(authority) is not dict
-        or projection.get("schema") != "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_2"
+        or projection.get("schema") != "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_3"
         or projection.get("campaign_id") != manifest.get("experiment_id")
         or projection.get("selection_stage") != "experimental_eligible"
-        or projection.get("projection_policy") != "EXPERIMENTAL_ELIGIBLE_AGENT_NEUTRAL_V2"
+        or projection.get("projection_policy")
+        != "EXPERIMENTAL_ELIGIBLE_AGENT_NEUTRAL_V3_OAUTH"
         or projection.get("ordering") != "TARGET_ID_ASCENDING"
         or projection.get("excluded_fields") != portfolio.get("agent_visible_excluded_fields")
         or authority.get("all_target_candidate_paths_are_exact_executable") is not True
@@ -946,58 +986,155 @@ def _projection_boundary(
 def _validate_context(
     spec: LaunchSpec,
     *,
-    campaign_id: str,
     head: str,
     tree: str,
     manifest_sha256: str,
-    credential_sha256: str,
-    expected_tls_ca_bundle_path: str,
-    expected_tls_ca_bundle_sha256: str,
+    account_id_sha256: str,
+    pi_settings_sha256: str,
+    runtime_pins: CanaryRuntimePins,
 ) -> tuple[dict[str, object], dict[str, object], dict[str, object]]:
     receipt, receipt_raw = _read_owner_json(
         spec.context_receipt_path, label="context capability receipt"
     )
+    sentinels = receipt.get("sentinels")
+    positions = ("TEN_PERCENT", "MIDDLE", "NINETY_PERCENT")
+    valid_sentinels = (
+        type(sentinels) is list
+        and len(sentinels) == 3
+        and all(type(row) is dict for row in sentinels)
+        and all(
+            set(row) == {"position", "expected_sha256", "observed_sha256", "exact"}
+            and row.get("position") == position
+            and type(row.get("expected_sha256")) is str
+            and SHA256_RE.fullmatch(row["expected_sha256"]) is not None
+            and row.get("observed_sha256") == row.get("expected_sha256")
+            and row.get("exact") is True
+            for row, position in zip(sentinels, positions, strict=True)
+        )
+        and len({row["expected_sha256"] for row in sentinels}) == 3
+    )
+    observed_input = receipt.get("observed_input_tokens")
+    observed_output = receipt.get("provider_reported_output_tokens")
     if (
-        receipt.get("schema") != "PMW_PI_CONTEXT_CAPABILITY_PROBE_1"
+        set(receipt) != PASS_REPORT_FIELDS
+        or receipt.get("schema") != "PMW_PI_CONTEXT_CAPABILITY_PROBE_2"
         or receipt.get("status") != "PASS"
+        or _timestamp(receipt.get("generated_at"), label="context canary generated_at")
+        > datetime.now(timezone.utc)
         or receipt.get("campaign_git_head") != head
         or receipt.get("campaign_git_tree") != tree
         or receipt.get("manifest_sha256") != manifest_sha256
-        or receipt.get("credential_file_sha256") != credential_sha256
-        or receipt.get("tls_ca_bundle_path") != expected_tls_ca_bundle_path
-        or receipt.get("tls_ca_bundle_sha256")
-        != expected_tls_ca_bundle_sha256
+        or receipt.get("apparatus_sha256") != context_apparatus_sha256(
+            spec.campaign_root
+        )
+        or receipt.get("account_id_sha256") != account_id_sha256
+        or receipt.get("pi_settings_sha256") != pi_settings_sha256
+        or receipt.get("node_file_sha256") != runtime_pins.node_file_sha256
+        or receipt.get("pi_installation_tree_sha256")
+        != runtime_pins.pi_installation_tree_sha256
+        or receipt.get("pi_models_sha256") != runtime_pins.pi_models_sha256
+        or receipt.get("pi_models_store_sha256")
+        != runtime_pins.pi_models_store_sha256
+        or receipt.get("transport_audit_extension_sha256")
+        != runtime_pins.transport_audit_extension_sha256
         or receipt.get("provider") != FROZEN_PROVIDER_PROFILE["provider"]
         or receipt.get("model") != FROZEN_PROVIDER_PROFILE["model"]
         or receipt.get("api") != FROZEN_PROVIDER_PROFILE["api"]
         or str(receipt.get("base_url", "")).rstrip("/")
         != FROZEN_PROVIDER_PROFILE["base_url"]
-        or receipt.get("context_window_tokens") != FROZEN_LIMITS["context_tokens"]
+        or receipt.get("auth_type") != "oauth"
+        or receipt.get("capability")
+        != "OAUTH_CODEX_345K_SERVER_OBSERVED_INPUT_ACCEPTED"
+        or receipt.get("generation_transport")
+        != "PI_RPC_OPENAI_CODEX_OAUTH_SSE"
+        or receipt.get("measurement_authority")
+        != PROVIDER_USAGE_MEASUREMENT_AUTHORITY
+        or receipt.get("claim_scope")
+        != "OBSERVED_ACCEPTED_INPUT_LOWER_BOUND_ONLY"
+        or receipt.get("one_million_context_claimed") is not False
+        or receipt.get("configured_context_window_tokens")
+        != FROZEN_LIMITS["context_tokens"]
+        or receipt.get("operational_input_cap_tokens")
+        != FROZEN_LIMITS["input_tokens_per_provider_request"]
         or receipt.get("runtime_maximum_output_tokens")
         != FROZEN_LIMITS["output_tokens_per_provider_request"]
+        or receipt.get("probe_thinking_level") != "minimal"
+        or receipt.get("oauth_minimum_validity_seconds_at_preflight")
+        != OAUTH_MINIMUM_VALIDITY_SECONDS
+        or receipt.get("oauth_refresh_during_canary") is not False
+        or type(observed_input) is not int
+        or not 345_000 <= observed_input <= 355_000
+        or type(observed_output) is not int
+        or not 0 < observed_output <= 512
+        or receipt.get("provider_reported_total_tokens")
+        != observed_input + observed_output
+        or receipt.get("posthoc_output_token_limit") != 512
+        or receipt.get("posthoc_output_token_limit_passed") is not True
+        or receipt.get("input_token_count_request_count") != 0
         or receipt.get("model_call_count") != 1
+        or receipt.get("provider_response_count") != 1
         or receipt.get("retry_count") != 0
         or receipt.get("tool_call_count") != 0
+        or type(receipt.get("cache_read_tokens")) is not int
+        or receipt["cache_read_tokens"] < 0
+        or type(receipt.get("cache_write_tokens")) is not int
+        or receipt["cache_write_tokens"] < 0
         or receipt.get("automatic_compaction") is not False
+        or receipt.get("session_reuse") is not False
+        or receipt.get("isolated_owner_only_cwd") is not True
+        or receipt.get("campaign_project_pi_absent") is not True
+        or receipt.get("transport_audit_schema")
+        != "PMW_CANARY_TRANSPORT_AUDIT_EVENT_1"
+        or type(receipt.get("transport_audit_sha256")) is not str
+        or SHA256_RE.fullmatch(receipt["transport_audit_sha256"]) is None
+        or receipt.get("before_provider_request_count") != 1
+        or receipt.get("after_provider_response_count") != 1
+        or receipt.get("raw_http_request_count") != 1
+        or receipt.get("raw_http_unknown_or_nonprovider_request_count") != 0
+        or receipt.get("raw_http_method") != "POST"
+        or receipt.get("raw_http_origin") != "https://chatgpt.com"
+        or receipt.get("raw_http_path") != "/backend-api/codex/responses"
+        or receipt.get("sentinel_count") != 3
         or receipt.get("all_sentinels_exact") is not True
+        or not valid_sentinels
         or receipt.get("campaign_state_unchanged") is not True
     ):
         _fail("CONTEXT_CANARY_INVALID")
+    try:
+        audit_facts = validate_persisted_transport_audit(
+            spec.context_transport_audit_path,
+            expected_sha256=str(receipt["transport_audit_sha256"]),
+        )
+    except Exception as exc:
+        raise LaunchError("CONTEXT_CANARY_TRANSPORT_AUDIT_INVALID") from exc
+    if any(
+        receipt.get(name) != value
+        for name, value in audit_facts.items()
+    ):
+        _fail("CONTEXT_CANARY_TRANSPORT_AUDIT_INVALID", "receipt disagreement")
     attempt, attempt_raw = _read_owner_json(
         spec.context_attempt_path, label="context capability attempt"
     )
     if (
         set(attempt) != PASS_ATTEMPT_FIELDS
-        or attempt.get("schema") != "PMW_PI_CONTEXT_CAPABILITY_PROBE_ATTEMPT_1"
+        or attempt.get("schema") != "PMW_PI_CONTEXT_CAPABILITY_PROBE_ATTEMPT_2"
         or attempt.get("status") != "PASS"
         or attempt.get("report_sha256") != _sha256(receipt_raw)
-        or attempt.get("credential_file_sha256") != credential_sha256
-        or attempt.get("billing_consent_sha256")
-        != receipt.get("billing_consent_sha256")
+        or attempt.get("account_id_sha256") != account_id_sha256
+        or attempt.get("pi_settings_sha256") != pi_settings_sha256
+        or attempt.get("node_file_sha256") != runtime_pins.node_file_sha256
+        or attempt.get("pi_installation_tree_sha256")
+        != runtime_pins.pi_installation_tree_sha256
+        or attempt.get("pi_models_sha256") != runtime_pins.pi_models_sha256
+        or attempt.get("pi_models_store_sha256")
+        != runtime_pins.pi_models_store_sha256
+        or attempt.get("transport_audit_extension_sha256")
+        != runtime_pins.transport_audit_extension_sha256
+        or attempt.get("transport_audit_sha256")
+        != receipt.get("transport_audit_sha256")
+        or attempt.get("canary_consent_sha256")
+        != receipt.get("canary_consent_sha256")
         or attempt.get("apparatus_sha256") != receipt.get("apparatus_sha256")
-        or attempt.get("tls_ca_bundle_path") != receipt.get("tls_ca_bundle_path")
-        or attempt.get("tls_ca_bundle_sha256")
-        != receipt.get("tls_ca_bundle_sha256")
         or attempt.get("campaign_git_head") != head
         or attempt.get("campaign_git_tree") != tree
         or attempt.get("prompt_or_sentinel_material_persisted") is not False
@@ -1012,14 +1149,15 @@ def _validate_context(
         or safety.get("schema") != "PMW_CONTEXT_SAFETY_MANIFEST_1"
         or safety.get("thresholds")
         != {
-            "checkpoint_tokens": 800_000,
-            "finalize_tokens": 880_000,
-            "hard_stop_tokens": 922_000,
+            "checkpoint_tokens": 280_000,
+            "finalize_tokens": 300_000,
+            "hard_stop_tokens": 325_000,
         }
         or type(binding) is not dict
         or set(binding) != {"path", "sha256", "expected_capability"}
         or binding.get("sha256") != _sha256(receipt_raw)
-        or binding.get("expected_capability") != "DIRECT_OPENAI_1M_SERVER_ATTESTED"
+        or binding.get("expected_capability")
+        != "OAUTH_CODEX_345K_SERVER_OBSERVED_INPUT_ACCEPTED"
     ):
         _fail("CONTEXT_SAFETY_INVALID")
     bound_receipt = Path(str(binding["path"]))
@@ -1212,7 +1350,11 @@ def _derive_boundary(spec: LaunchSpec) -> AuthorizationBoundary:
             or credential_metadata.st_mode & 0o777 != 0o600
         ):
             _fail("PI_CREDENTIAL_INVALID")
-        credential_sha256 = direct_openai_credential_sha256(
+        credential_identity = openai_codex_credential_identity(
+            spec.credential_path.parent
+        )
+        credential_sha256 = credential_identity.credential_file_sha256
+        pi_settings_sha256 = validate_oauth_sse_profile(
             spec.credential_path.parent
         )
     except LaunchError:
@@ -1228,15 +1370,23 @@ def _derive_boundary(spec: LaunchSpec) -> AuthorizationBoundary:
         or SHA256_RE.fullmatch(runtime["tls_ca_bundle_sha256"]) is None
     ):
         _fail("CAMPAIGN_LAUNCH_CONTRACT_INVALID", "TLS CA bundle")
+    try:
+        runtime_pins = canary_runtime_pins(
+            Path(str(runtime["node_path"])),
+            Path(str(runtime["pi_resolved_cli_path"])),
+            spec.credential_path.parent,
+            spec.campaign_root / "extension" / "context-canary-audit.ts",
+        )
+    except Exception as exc:
+        raise LaunchError("CONTEXT_CANARY_RUNTIME_PIN_DRIFT") from exc
     context_receipt, context_attempt, context_safety = _validate_context(
         spec,
-        campaign_id=campaign_id,
         head=head,
         tree=tree,
         manifest_sha256=manifest_sha,
-        credential_sha256=credential_sha256,
-        expected_tls_ca_bundle_path=runtime["tls_ca_bundle_path"],
-        expected_tls_ca_bundle_sha256=runtime["tls_ca_bundle_sha256"],
+        account_id_sha256=credential_identity.account_id_sha256,
+        pi_settings_sha256=pi_settings_sha256,
+        runtime_pins=runtime_pins,
     )
     verifier_receipts = _validate_verifier_receipts(
         spec, manifest=manifest, targets=targets
@@ -1272,25 +1422,17 @@ def _derive_boundary(spec: LaunchSpec) -> AuthorizationBoundary:
         ),
         "provider_request_measurement_point": PROVIDER_REQUEST_MEASUREMENT_POINT,
         "provider_request_cap_enforcement": PROVIDER_REQUEST_CAP_ENFORCEMENT,
-        "input_token_count_exclusive_upper_bound": (
-            INPUT_TOKEN_COUNT_EXCLUSIVE_UPPER_BOUND
+        "context_input_operational_cap": limits[
+            "input_tokens_per_provider_request"
+        ],
+        "context_input_gate_method": CONTEXT_INPUT_GATE_METHOD,
+        "context_input_gate_semantics": CONTEXT_INPUT_GATE_SEMANTICS,
+        "provider_usage_measurement_authority": (
+            PROVIDER_USAGE_MEASUREMENT_AUTHORITY
         ),
-        "maximum_accepted_input_token_count": MAXIMUM_ACCEPTED_INPUT_TOKEN_COUNT,
-        "maximum_input_token_count_requests_per_life": (
-            FROZEN_INPUT_TOKEN_COUNT_REQUESTS_PER_LIFE
-        ),
-        "maximum_input_token_count_requests_total": (
-            len(life_ids) * FROZEN_INPUT_TOKEN_COUNT_REQUESTS_PER_LIFE
-        ),
-        "maximum_input_token_count_responses_total": (
-            len(life_ids) * FROZEN_INPUT_TOKEN_COUNT_REQUESTS_PER_LIFE
-        ),
-        "input_token_count_endpoint": INPUT_TOKEN_COUNT_ENDPOINT,
-        "input_token_count_measurement_point": INPUT_TOKEN_COUNT_MEASUREMENT_POINT,
-        "input_token_count_cap_enforcement": INPUT_TOKEN_COUNT_CAP_ENFORCEMENT,
-        "input_token_count_gate_semantics": (
-            "PROVIDER_EXACT_COUNT_MUST_BE_STRICTLY_LESS_THAN_EXCLUSIVE_UPPER_BOUND"
-        ),
+        "provider_usage_post_response_required": True,
+        "capability_receipt_is_lower_bound_only": True,
+        "provider_request_output_cap_enforced": False,
         "maximum_tool_calls_per_life": limits["tool_calls"],
         "maximum_verifier_calls_per_life": limits["verifier_calls"],
         "maximum_wall_ms_per_life": limits["wall_ms"],
@@ -1350,6 +1492,10 @@ def _derive_boundary(spec: LaunchSpec) -> AuthorizationBoundary:
         projection_sha256=_sha256(projection_raw),
         projection_source_sha256=str(source["sha256"]),
         credential_sha256=credential_sha256,
+        account_id_sha256=credential_identity.account_id_sha256,
+        oauth_expires_at_milliseconds=(
+            credential_identity.expires_at_milliseconds
+        ),
         context_receipt_binding=context_receipt,
         context_attempt_binding=context_attempt,
         context_safety_binding=context_safety,
@@ -1377,6 +1523,8 @@ def _consent_core(boundary: AuthorizationBoundary) -> dict[str, object]:
         "context_safety_sha256": boundary.context_safety_binding["sha256"],
         "context_canary_sha256": boundary.context_receipt_binding["sha256"],
         "credential_file_sha256": boundary.credential_sha256,
+        "account_id_sha256": boundary.account_id_sha256,
+        "oauth_expires_at_milliseconds": boundary.oauth_expires_at_milliseconds,
         "life_ids": list(boundary.life_ids),
         "fixed_target_id": boundary.fixed_target_id,
         "budget": dict(boundary.budget),
@@ -1386,7 +1534,7 @@ def _consent_core(boundary: AuthorizationBoundary) -> dict[str, object]:
 def consent_template(
     spec: LaunchSpec,
     *,
-    acknowledges_provider_usage_billing: bool = False,
+    acknowledges_openai_account_usage: bool = False,
     issued_at: datetime | None = None,
     expires_at: datetime | None = None,
 ) -> dict[str, object]:
@@ -1399,12 +1547,9 @@ def consent_template(
         _fail("INVALID_TIMESTAMP", "consent template")
     return {
         **_consent_core(boundary),
-        "acknowledges_provider_usage_billing": acknowledges_provider_usage_billing,
+        "acknowledges_openai_account_usage": acknowledges_openai_account_usage,
         "acknowledges_provider_request_attempt_budget": (
-            acknowledges_provider_usage_billing
-        ),
-        "acknowledges_input_token_count_request_budget": (
-            acknowledges_provider_usage_billing
+            acknowledges_openai_account_usage
         ),
         "issued_at": issued.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
         "expires_at": expires.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
@@ -1416,9 +1561,8 @@ def _validate_consent(
 ) -> tuple[dict[str, Any], bytes]:
     consent, raw = _read_owner_json(spec.billing_consent_path, label="billing consent")
     exact_fields = set(_consent_core(boundary)) | {
-        "acknowledges_provider_usage_billing",
+        "acknowledges_openai_account_usage",
         "acknowledges_provider_request_attempt_budget",
-        "acknowledges_input_token_count_request_budget",
         "issued_at",
         "expires_at",
     }
@@ -1431,9 +1575,8 @@ def _validate_consent(
     expires = _timestamp(consent.get("expires_at"), label="billing consent expires_at")
     now = datetime.now(timezone.utc)
     if (
-        consent.get("acknowledges_provider_usage_billing") is not True
+        consent.get("acknowledges_openai_account_usage") is not True
         or consent.get("acknowledges_provider_request_attempt_budget") is not True
-        or consent.get("acknowledges_input_token_count_request_budget") is not True
         or issued > now
         or expires <= now
         or expires <= issued
@@ -1468,8 +1611,10 @@ def _authorization_value(
         },
         "verifier_receipts": [dict(value) for value in boundary.verifier_receipts],
         "pi_credential": {
-            "identity_kind": "DIRECT_OPENAI_LITERAL_API_KEY_FILE_SHA256",
+            "identity_kind": "OPENAI_CODEX_OAUTH_ACCOUNT_AND_FILE_SHA256",
             "sha256": boundary.credential_sha256,
+            "account_id_sha256": boundary.account_id_sha256,
+            "expires_at_milliseconds": boundary.oauth_expires_at_milliseconds,
         },
         "provider_profile": dict(FROZEN_PROVIDER_PROFILE),
         "life_ids": list(boundary.life_ids),
@@ -1553,7 +1698,7 @@ def preflight_authorized_launch(spec: LaunchSpec) -> dict[str, object]:
     authorized = _inspect_authorization(spec, require_run_absent=True)
     boundary = authorized.boundary
     return {
-        "schema": "PMW_FRONTIER_AUTHORIZED_LAUNCH_PREFLIGHT_2",
+        "schema": "PMW_FRONTIER_AUTHORIZED_LAUNCH_PREFLIGHT_3",
         "status": "AUTHORIZED_UNCONSUMED",
         "zero_model_calls": True,
         "zero_network_calls": True,
@@ -1576,20 +1721,14 @@ def preflight_authorized_launch(spec: LaunchSpec) -> dict[str, object]:
         "provider_request_cap_enforcement": boundary.budget[
             "provider_request_cap_enforcement"
         ],
-        "maximum_input_token_count_requests_total": boundary.budget[
-            "maximum_input_token_count_requests_total"
+        "context_input_operational_cap": boundary.budget[
+            "context_input_operational_cap"
         ],
-        "input_token_count_exclusive_upper_bound": boundary.budget[
-            "input_token_count_exclusive_upper_bound"
+        "context_input_gate_method": boundary.budget[
+            "context_input_gate_method"
         ],
-        "maximum_accepted_input_token_count": boundary.budget[
-            "maximum_accepted_input_token_count"
-        ],
-        "input_token_count_measurement_point": boundary.budget[
-            "input_token_count_measurement_point"
-        ],
-        "input_token_count_cap_enforcement": boundary.budget[
-            "input_token_count_cap_enforcement"
+        "provider_usage_measurement_authority": boundary.budget[
+            "provider_usage_measurement_authority"
         ],
         "fixed_target_id": boundary.fixed_target_id,
     }
@@ -1676,6 +1815,7 @@ def _validate_assembly(
             config = configs[life_id]
             if (
                 config.credential.sha256 != boundary.credential_sha256
+                or getattr(config.credential, "path", None) != spec.credential_path
                 or config.provider != FROZEN_PROVIDER_PROFILE["provider"]
                 or config.model != FROZEN_PROVIDER_PROFILE["model"]
                 or config.api != FROZEN_PROVIDER_PROFILE["api"]
@@ -1691,10 +1831,6 @@ def _validate_assembly(
                 != boundary.budget["maximum_host_context_steers_per_life"]
                 or config.provider_request_attempt_cap
                 != boundary.budget["maximum_provider_request_attempts_per_life"]
-                or config.input_token_count_request_cap
-                != boundary.budget[
-                    "maximum_input_token_count_requests_per_life"
-                ]
                 or config.tool_call_cap
                 != boundary.budget["maximum_tool_calls_per_life"]
                 or getattr(config, "workspace_quota", None)
@@ -1708,6 +1844,10 @@ def _validate_assembly(
                 or config.environment_overlay.get("PMW_CAMPAIGN_ID")
                 != boundary.campaign_id
                 or config.environment_overlay.get("PMW_LIFE_ID") != life_id
+                or config.environment_overlay.get("PMW_PI_AUTH_FILE_PATH")
+                != str(spec.credential_path)
+                or config.environment_overlay.get("PMW_PI_AUTH_FILE_SHA256")
+                != boundary.credential_sha256
                 or config.environment_overlay.get(
                     "PMW_REMOTE_ACTION_DEADLINES_JSON"
                 )
@@ -1728,31 +1868,12 @@ def _validate_assembly(
                     "PMW_PROVIDER_REQUEST_ATTEMPT_CAP"
                 )
                 != str(boundary.budget["maximum_provider_request_attempts_per_life"])
-                or config.environment_overlay.get(
-                    "PMW_INPUT_TOKEN_COUNT_REQUEST_CAP"
-                )
-                != str(
-                    boundary.budget[
-                        "maximum_input_token_count_requests_per_life"
-                    ]
-                )
-                or config.environment_overlay.get(
-                    "PMW_INPUT_TOKEN_COUNT_AUDIT_PATH"
-                )
-                != str(config.input_token_count_audit_path)
                 or Path(config.provider_transport_audit_path).resolve()
                 != (
                     spec.run_root
                     / "evidence"
                     / life_id
                     / f"{life_id}.provider-transport.jsonl"
-                ).resolve()
-                or Path(config.input_token_count_audit_path).resolve()
-                != (
-                    spec.run_root
-                    / "evidence"
-                    / life_id
-                    / f"{life_id}.input-token-count.jsonl"
                 ).resolve()
             ):
                 _fail("RUNTIME_ASSEMBLY_AUTHORIZATION_MISMATCH", life_id)
@@ -1953,23 +2074,14 @@ def _consume_authorization(
         "provider_request_cap_enforcement": current.boundary.budget[
             "provider_request_cap_enforcement"
         ],
-        "maximum_input_token_count_requests_total": current.boundary.budget[
-            "maximum_input_token_count_requests_total"
+        "context_input_operational_cap": current.boundary.budget[
+            "context_input_operational_cap"
         ],
-        "maximum_input_token_count_responses_total": current.boundary.budget[
-            "maximum_input_token_count_responses_total"
+        "context_input_gate_method": current.boundary.budget[
+            "context_input_gate_method"
         ],
-        "input_token_count_exclusive_upper_bound": current.boundary.budget[
-            "input_token_count_exclusive_upper_bound"
-        ],
-        "maximum_accepted_input_token_count": current.boundary.budget[
-            "maximum_accepted_input_token_count"
-        ],
-        "input_token_count_measurement_point": current.boundary.budget[
-            "input_token_count_measurement_point"
-        ],
-        "input_token_count_cap_enforcement": current.boundary.budget[
-            "input_token_count_cap_enforcement"
+        "provider_usage_measurement_authority": current.boundary.budget[
+            "provider_usage_measurement_authority"
         ],
         "consumed_at": consumed_at,
     }
@@ -2067,31 +2179,76 @@ def _tree_sha256(root: Path) -> str:
     return digest.hexdigest()
 
 
-def _runtime_accounting(wave: Mapping[str, object] | None) -> dict[str, object]:
-    """Aggregate host, transport, and logical lifecycles without conflating them.
+def _oauth_usage_observation_summary(
+    value: object,
+) -> tuple[bool, int | None, dict[str, int]]:
+    """Recompute the cap and phase summary from raw provider observations."""
 
-    The extension-owned audit is authoritative for pre-HTTP provider-client
-    request attempts and hook-observed responses. Pi ``turn_start`` and assistant
-    ``message_end`` events remain a separate logical lifecycle. Missing per-life
-    evidence never defaults to a successful count.
+    phase_counts = {"S0": 0, "S1": 0}
+    if type(value) is not list:
+        return False, None, phase_counts
+    maximum: int | None = None
+    for ordinal, row in enumerate(value, start=1):
+        if type(row) is not dict or set(row) != OAUTH_PROVIDER_USAGE_OBSERVATION_FIELDS:
+            return False, None, phase_counts
+        numeric_fields = (
+            "provider_uncached_input_tokens", "provider_cache_read_tokens",
+            "provider_cache_write_tokens", "provider_input_tokens",
+            "provider_output_tokens", "provider_total_tokens",
+        )
+        if any(type(row.get(field)) is not int or row[field] < 0 for field in numeric_fields):
+            return False, None, phase_counts
+        provider_input = row["provider_input_tokens"]
+        provider_total = row["provider_total_tokens"]
+        phase = row.get("phase")
+        if (
+            row.get("schema") != "PMW_PI_OAUTH_PROVIDER_USAGE_OBSERVATION_1"
+            or row.get("measurement_authority")
+            != PROVIDER_USAGE_MEASUREMENT_AUTHORITY
+            or row.get("request_ordinal") != ordinal
+            or phase not in phase_counts
+            or row.get("provider") != FROZEN_PROVIDER_PROFILE["provider"]
+            or row.get("api") != FROZEN_PROVIDER_PROFILE["api"]
+            or row.get("model") != FROZEN_PROVIDER_PROFILE["model"]
+            or row.get("stop_reason")
+            not in {"stop", "length", "toolUse", "error", "aborted", "deferred"}
+            or provider_input
+            != row["provider_uncached_input_tokens"]
+            + row["provider_cache_read_tokens"]
+            + row["provider_cache_write_tokens"]
+            or provider_total != provider_input + row["provider_output_tokens"]
+            or provider_input >= FROZEN_LIMITS["input_tokens_per_provider_request"]
+            or type(row.get("assistant_message_sha256")) is not str
+            or SHA256_RE.fullmatch(row["assistant_message_sha256"]) is None
+        ):
+            return False, None, phase_counts
+        phase_counts[phase] += 1
+        maximum = provider_input if maximum is None else max(maximum, provider_input)
+    return True, maximum, phase_counts
+
+
+def _runtime_accounting(wave: Mapping[str, object] | None) -> dict[str, object]:
+    """Aggregate generation, OAuth usage, and Pi logical lifecycles.
+
+    The pre-HTTP transport audit counts generation attempts.  The OAuth usage
+    proof is a distinct post-response observation supplied by ``openai-codex``;
+    it is deliberately not described as an independent preflight count call.
+    Missing per-life evidence never defaults to successful accounting.
     """
 
     totals = {
         "provider_request_measurement_point": PROVIDER_REQUEST_MEASUREMENT_POINT,
-        "input_token_count_measurement_point": INPUT_TOKEN_COUNT_MEASUREMENT_POINT,
+        "oauth_provider_usage_measurement_authority": (
+            PROVIDER_USAGE_MEASUREMENT_AUTHORITY
+        ),
         "host_phase_prompts": 0,
         "host_context_steers": 0,
         "provider_request_attempts": 0,
         "provider_responses": 0,
         "provider_error_responses": 0,
         "unmatched_provider_request_attempts": 0,
-        "input_token_count_request_attempts": 0,
-        "input_token_count_responses": 0,
-        "successful_input_token_count_responses": 0,
-        "invalid_input_token_count_responses": 0,
-        "input_token_count_request_errors": 0,
-        "input_token_count_generation_usage_mismatches": 0,
-        "unmatched_input_token_count_request_attempts": 0,
+        "oauth_provider_usage_observations": 0,
+        "maximum_provider_input_tokens": 0,
         "logical_provider_turn_starts": 0,
         "logical_assistant_responses": 0,
         "logical_assistant_error_responses": 0,
@@ -2100,8 +2257,7 @@ def _runtime_accounting(wave: Mapping[str, object] | None) -> dict[str, object]:
         "maximum_observed_host_context_steers_per_life": 0,
         "maximum_observed_provider_request_attempts_per_life": 0,
         "maximum_observed_provider_responses_per_life": 0,
-        "maximum_observed_input_token_count_request_attempts_per_life": 0,
-        "maximum_observed_input_token_count_responses_per_life": 0,
+        "maximum_observed_oauth_provider_usage_observations_per_life": 0,
         "maximum_observed_logical_provider_turn_starts_per_life": 0,
         "maximum_observed_logical_assistant_responses_per_life": 0,
     }
@@ -2125,25 +2281,6 @@ def _runtime_accounting(wave: Mapping[str, object] | None) -> dict[str, object]:
         "unmatched_provider_request_attempt_count": (
             "unmatched_provider_request_attempts"
         ),
-        "input_token_count_request_attempt_count": (
-            "input_token_count_request_attempts"
-        ),
-        "input_token_count_response_count": "input_token_count_responses",
-        "successful_input_token_count_response_count": (
-            "successful_input_token_count_responses"
-        ),
-        "invalid_input_token_count_response_count": (
-            "invalid_input_token_count_responses"
-        ),
-        "input_token_count_request_error_count": (
-            "input_token_count_request_errors"
-        ),
-        "input_token_count_generation_usage_mismatch_count": (
-            "input_token_count_generation_usage_mismatches"
-        ),
-        "unmatched_input_token_count_request_attempt_count": (
-            "unmatched_input_token_count_request_attempts"
-        ),
         "logical_provider_turn_start_count": "logical_provider_turn_starts",
         "logical_assistant_response_count": "logical_assistant_responses",
         "logical_assistant_error_response_count": (
@@ -2164,12 +2301,6 @@ def _runtime_accounting(wave: Mapping[str, object] | None) -> dict[str, object]:
             "maximum_observed_provider_request_attempts_per_life"
         ),
         "provider_response_count": "maximum_observed_provider_responses_per_life",
-        "input_token_count_request_attempt_count": (
-            "maximum_observed_input_token_count_request_attempts_per_life"
-        ),
-        "input_token_count_response_count": (
-            "maximum_observed_input_token_count_responses_per_life"
-        ),
         "logical_provider_turn_start_count": (
             "maximum_observed_logical_provider_turn_starts_per_life"
         ),
@@ -2181,17 +2312,16 @@ def _runtime_accounting(wave: Mapping[str, object] | None) -> dict[str, object]:
         if type(row) is not dict:
             complete = False
             continue
-        if (
-            row.get("provider_request_measurement_point")
-            != PROVIDER_REQUEST_MEASUREMENT_POINT
-            or row.get("input_token_count_request_measurement_point")
-            != INPUT_TOKEN_COUNT_MEASUREMENT_POINT
-        ):
+        if row.get("provider_request_measurement_point") != PROVIDER_REQUEST_MEASUREMENT_POINT:
             complete = False
             continue
         if row.get("provider_accounting_complete") is not True:
             complete = False
-        if row.get("input_token_count_accounting_complete") is not True:
+        if (
+            row.get("oauth_provider_usage_measurement_authority")
+            != PROVIDER_USAGE_MEASUREMENT_AUTHORITY
+            or row.get("oauth_provider_usage_accounting_complete") is not True
+        ):
             complete = False
         for source, target in fields.items():
             value = row.get(source)
@@ -2202,6 +2332,46 @@ def _runtime_accounting(wave: Mapping[str, object] | None) -> dict[str, object]:
             maximum_target = maxima.get(source)
             if maximum_target is not None:
                 totals[maximum_target] = max(totals[maximum_target], value)
+        usage = row.get("oauth_provider_usage_accounting")
+        observations = row.get("oauth_provider_usage_observations")
+        if type(usage) is not dict or type(observations) is not list:
+            complete = False
+            continue
+        usage_count = usage.get("provider_usage_observation_count")
+        maximum_input = usage.get("maximum_provider_input_tokens")
+        observations_valid, observed_maximum, observed_phase_counts = (
+            _oauth_usage_observation_summary(observations)
+        )
+        if (
+            usage.get("schema") != "PMW_PI_OAUTH_PROVIDER_USAGE_ACCOUNTING_1"
+            or usage.get("measurement_authority")
+            != PROVIDER_USAGE_MEASUREMENT_AUTHORITY
+            or type(usage_count) is not int
+            or usage_count < 0
+            or len(observations) != usage_count
+            or not observations_valid
+            or maximum_input != observed_maximum
+            or usage.get("latest_provider_usage")
+            != (observations[-1] if observations else None)
+            or usage.get("phase_provider_usage_observations")
+            != observed_phase_counts
+            or usage.get("complete") is not True
+        ):
+            complete = False
+        else:
+            totals["oauth_provider_usage_observations"] += usage_count
+            totals[
+                "maximum_observed_oauth_provider_usage_observations_per_life"
+            ] = max(
+                totals[
+                    "maximum_observed_oauth_provider_usage_observations_per_life"
+                ],
+                usage_count,
+            )
+            if maximum_input is not None:
+                totals["maximum_provider_input_tokens"] = max(
+                    totals["maximum_provider_input_tokens"], maximum_input
+                )
     return {**totals, "complete": complete}
 
 
@@ -2222,14 +2392,15 @@ def _schema_safe_runtime_accounting(
     per_life_large = {
         "maximum_observed_provider_request_attempts_per_life",
         "maximum_observed_provider_responses_per_life",
-        "maximum_observed_input_token_count_request_attempts_per_life",
-        "maximum_observed_input_token_count_responses_per_life",
+        "maximum_observed_oauth_provider_usage_observations_per_life",
         "maximum_observed_logical_provider_turn_starts_per_life",
         "maximum_observed_logical_assistant_responses_per_life",
     }
     measurement_fields = {
         "provider_request_measurement_point": PROVIDER_REQUEST_MEASUREMENT_POINT,
-        "input_token_count_measurement_point": INPUT_TOKEN_COUNT_MEASUREMENT_POINT,
+        "oauth_provider_usage_measurement_authority": (
+            PROVIDER_USAGE_MEASUREMENT_AUTHORITY
+        ),
     }
     try:
         normalized = json.loads(_canonical(dict(value)).decode("utf-8"))
@@ -2276,13 +2447,6 @@ def _validate_clean_life_accounting(
         "provider_response_count",
         "provider_error_response_count",
         "unmatched_provider_request_attempt_count",
-        "input_token_count_request_attempt_count",
-        "input_token_count_response_count",
-        "successful_input_token_count_response_count",
-        "invalid_input_token_count_response_count",
-        "input_token_count_request_error_count",
-        "input_token_count_generation_usage_mismatch_count",
-        "unmatched_input_token_count_request_attempt_count",
         "logical_provider_turn_start_count",
         "logical_assistant_response_count",
         "logical_assistant_error_response_count",
@@ -2294,13 +2458,22 @@ def _validate_clean_life_accounting(
     phase_prompts = row["host_phase_prompt_count"]
     steers = row["host_context_steer_count"]
     provider_attempts = row["provider_request_attempt_count"]
-    count_attempts = row["input_token_count_request_attempt_count"]
+    usage_accounting = row.get("oauth_provider_usage_accounting")
+    raw_usage_observations = row.get("oauth_provider_usage_observations")
+    usage_observations = (
+        usage_accounting.get("provider_usage_observation_count")
+        if type(usage_accounting) is dict
+        else None
+    )
+    observations_valid, observed_maximum, observed_phase_counts = (
+        _oauth_usage_observation_summary(raw_usage_observations)
+    )
     logical_attempts = row["logical_provider_turn_start_count"]
     if (
         row.get("provider_request_measurement_point")
         != PROVIDER_REQUEST_MEASUREMENT_POINT
-        or row.get("input_token_count_request_measurement_point")
-        != INPUT_TOKEN_COUNT_MEASUREMENT_POINT
+        or row.get("oauth_provider_usage_measurement_authority")
+        != PROVIDER_USAGE_MEASUREMENT_AUTHORITY
         or row["prompt_count"] != phase_prompts
         or phase_prompts
         != boundary.budget["maximum_host_phase_prompts_per_life"]
@@ -2312,16 +2485,22 @@ def _validate_clean_life_accounting(
         or row["provider_error_response_count"] != 0
         or row["unmatched_provider_request_attempt_count"] != 0
         or row.get("provider_accounting_complete") is not True
-        or count_attempts != provider_attempts
-        or count_attempts
-        > boundary.budget["maximum_input_token_count_requests_per_life"]
-        or row["input_token_count_response_count"] != count_attempts
-        or row["successful_input_token_count_response_count"] != count_attempts
-        or row["invalid_input_token_count_response_count"] != 0
-        or row["input_token_count_request_error_count"] != 0
-        or row["input_token_count_generation_usage_mismatch_count"] != 0
-        or row["unmatched_input_token_count_request_attempt_count"] != 0
-        or row.get("input_token_count_accounting_complete") is not True
+        or type(usage_observations) is not int
+        or usage_observations != provider_attempts
+        or not observations_valid
+        or type(usage_accounting) is not dict
+        or usage_accounting.get("maximum_provider_input_tokens")
+        != observed_maximum
+        or (
+            observed_maximum is not None
+            and observed_maximum
+            >= boundary.budget["maximum_input_tokens_per_provider_request"]
+        )
+        or usage_accounting.get("phase_provider_usage_observations")
+        != observed_phase_counts
+        or row.get("oauth_provider_usage_accounting_complete") is not True
+        or type(row.get("oauth_provider_usage_observations")) is not list
+        or len(row["oauth_provider_usage_observations"]) != usage_observations
         or logical_attempts != provider_attempts
         or row["logical_assistant_response_count"] != logical_attempts
         or row["logical_assistant_error_response_count"] != 0
@@ -3309,18 +3488,12 @@ def _build_consumed_settlement(
         > boundary.budget["maximum_provider_responses_total"]
         or raw_accounting["maximum_observed_provider_responses_per_life"]
         > boundary.budget["maximum_provider_request_attempts_per_life"]
-        or raw_accounting["input_token_count_request_attempts"]
-        > boundary.budget["maximum_input_token_count_requests_total"]
+        or raw_accounting["oauth_provider_usage_observations"]
+        > boundary.budget["maximum_provider_responses_total"]
         or raw_accounting[
-            "maximum_observed_input_token_count_request_attempts_per_life"
+            "maximum_observed_oauth_provider_usage_observations_per_life"
         ]
-        > boundary.budget["maximum_input_token_count_requests_per_life"]
-        or raw_accounting["input_token_count_responses"]
-        > boundary.budget["maximum_input_token_count_responses_total"]
-        or raw_accounting[
-            "maximum_observed_input_token_count_responses_per_life"
-        ]
-        > boundary.budget["maximum_input_token_count_requests_per_life"]
+        > boundary.budget["maximum_provider_request_attempts_per_life"]
         or raw_accounting["logical_provider_turn_starts"]
         > boundary.budget["maximum_provider_request_attempts_total"]
         or raw_accounting[
@@ -3339,16 +3512,8 @@ def _build_consumed_settlement(
         != raw_accounting["provider_request_attempts"]
         or raw_accounting["provider_error_responses"] != 0
         or raw_accounting["unmatched_provider_request_attempts"] != 0
-        or raw_accounting["input_token_count_request_attempts"]
+        or raw_accounting["oauth_provider_usage_observations"]
         != raw_accounting["provider_request_attempts"]
-        or raw_accounting["input_token_count_responses"]
-        != raw_accounting["input_token_count_request_attempts"]
-        or raw_accounting["successful_input_token_count_responses"]
-        != raw_accounting["input_token_count_request_attempts"]
-        or raw_accounting["invalid_input_token_count_responses"] != 0
-        or raw_accounting["input_token_count_request_errors"] != 0
-        or raw_accounting["input_token_count_generation_usage_mismatches"] != 0
-        or raw_accounting["unmatched_input_token_count_request_attempts"] != 0
         or raw_accounting["logical_provider_turn_starts"]
         != raw_accounting["provider_request_attempts"]
         or raw_accounting["logical_assistant_responses"]

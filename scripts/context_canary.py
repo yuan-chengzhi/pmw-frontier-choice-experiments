@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Explicit command boundary for the one direct-provider context canary."""
+"""Explicit command boundary for the one Pi/OpenAI-Codex OAuth canary."""
 
 from __future__ import annotations
 
@@ -15,20 +15,21 @@ sys.path.insert(0, str(ROOT))
 from host.context_canary import (  # noqa: E402
     ContextCanaryError,
     ContextCanarySpec,
+    context_canary_consent_template,
     preflight_context_canary,
     run_context_canary,
 )
 from host.context_probe import ContextProbeError  # noqa: E402
 
 
-EXECUTION_CONFIRMATION = "EXECUTE_EXACTLY_ONE_CHARGED_CONTEXT_CANARY"
+EXECUTION_CONFIRMATION = "EXECUTE_EXACTLY_ONE_OAUTH_CONTEXT_CANARY"
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
         description=(
-            "Preflight or consume the separately consented one-count/one-generation "
-            "direct-OpenAI context canary."
+            "Preflight or consume the separately consented one-generation "
+            "Pi RPC OpenAI-Codex OAuth context canary."
         )
     )
     subcommands = parser.add_subparsers(dest="command", required=True)
@@ -36,9 +37,18 @@ def main() -> int:
         "preflight",
         help="perform local checks only; makes zero network and model calls",
     )
+    consent = subcommands.add_parser(
+        "consent-template",
+        help="print an exact local template; makes zero network and model calls",
+    )
+    consent.add_argument(
+        "--acknowledge-chatgpt-account-usage",
+        action="store_true",
+        help="set the explicit account-usage acknowledgement in printed JSON",
+    )
     execute = subcommands.add_parser(
         "execute",
-        help="consume the one authorized charged attempt with no retry",
+        help="consume the one authorized OAuth-account attempt with no retry",
     )
     execute.add_argument(
         "--confirm",
@@ -48,11 +58,18 @@ def main() -> int:
     arguments = parser.parse_args()
     try:
         spec = ContextCanarySpec.from_manifest(ROOT)
-        if arguments.command == "preflight":
+        if arguments.command == "consent-template":
+            result = context_canary_consent_template(
+                spec,
+                acknowledges_chatgpt_account_usage=(
+                    arguments.acknowledge_chatgpt_account_usage
+                ),
+            )
+        elif arguments.command == "preflight":
             result = preflight_context_canary(spec)
         else:
             if arguments.confirm != EXECUTION_CONFIRMATION:
-                raise ContextCanaryError("charged-canary confirmation string mismatch")
+                raise ContextCanaryError("OAuth-canary confirmation string mismatch")
             result = run_context_canary(spec)
     except (ContextCanaryError, ContextProbeError, OSError, ValueError) as exc:
         print(

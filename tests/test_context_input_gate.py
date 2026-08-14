@@ -4,7 +4,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import stat
 import subprocess
 import tempfile
 import unittest
@@ -15,8 +14,6 @@ EXTENSION = ROOT / "extension" / "context-status.ts"
 PI_PACKAGE = Path(
     "/Users/ycz/.local/lib/node_modules/@earendil-works/pi-coding-agent"
 )
-CA_BUNDLE = Path("/etc/ssl/cert.pem")
-AUDIT_DOMAIN = b"PMW_PI_INPUT_TOKEN_COUNT_AUDIT_1\0"
 
 
 def compact_json(value: object) -> bytes:
@@ -38,12 +35,12 @@ const loader = await import(pathToFileURL(join(
   piPackage, "dist", "core", "extensions", "loader.js",
 )).href);
 const model = {
-  provider: "openai",
+  provider: "openai-codex",
   id: "gpt-5.6-sol",
-  api: "openai-responses",
-  baseUrl: "https://api.openai.com/v1",
+  api: "openai-codex-responses",
+  baseUrl: "https://chatgpt.com/backend-api",
 };
-const toolNames = ["context_status", ...Array.from({length: 32}, (_, i) => `tool_${i}`)];
+const toolNames = ["context_status", "bash", "pmw_get"];
 const toolDefinitions = toolNames.map((name) => ({
   name,
   description: `fixed ${name}`,
@@ -51,152 +48,190 @@ const toolDefinitions = toolNames.map((name) => ({
   promptGuidelines: [],
   sourceInfo: {source: "extension", path: extensionPath},
 }));
-const providerTools = toolNames.map((name) => ({
-  type: "function", name, description: `工具 ${name}`,
-  parameters: {type: "object", properties: {}, additionalProperties: false},
-  strict: true,
-}));
-
-const isBlocked = (value) => value?.model === "PMW_CONTEXT_INPUT_HARD_GATE_BLOCKED"
-  && Array.isArray(value?.input) && value.input.length === 0;
-
-async function loadCase(name, requestCap = 8) {
-  process.env.PMW_INPUT_TOKEN_COUNT_AUDIT_PATH = join(workspace, `${name}.audit.jsonl`);
-  process.env.PMW_INPUT_TOKEN_COUNT_REQUEST_CAP = String(requestCap);
-  const loaded = await loader.loadExtensions([extensionPath], workspace);
-  if (loaded.errors.length !== 0 || loaded.extensions.length !== 1) {
-    throw new Error(JSON.stringify(loaded.errors));
-  }
-  const extension = loaded.extensions[0];
-  const entries = [];
-  loaded.runtime.appendEntry = (customType, data) => entries.push({customType, data});
-  loaded.runtime.getActiveTools = () => toolNames;
-  loaded.runtime.getAllTools = () => toolDefinitions;
-  const one = (event) => {
-    const handlers = extension.handlers.get(event) ?? [];
-    if (handlers.length !== 1) throw new Error(`handler mismatch ${event}`);
-    return handlers[0];
-  };
-  let abortCalls = 0;
-  const ctx = {
-    cwd: workspace,
-    model,
-    modelRegistry: {
-      getApiKeyAndHeaders: async () => ({ok: true, apiKey: "offline-secret-fixture"}),
-    },
-    getContextUsage: () => ({tokens: 10, contextWindow: 1_050_000, percent: 0.001}),
-    getSystemPrompt: () => "fixed system prompt",
-    abort: () => { abortCalls += 1; },
-  };
-  await one("agent_start")({type: "agent_start"}, ctx);
-  return {
-    entries,
-    ctx,
-    onContext: one("context"),
-    onPayload: one("before_provider_request"),
-    onMessageEnd: one("message_end"),
-    shutdown: async () => await one("session_shutdown")({type: "session_shutdown"}, ctx),
-    abortCalls: () => abortCalls,
-  };
+const loaded = await loader.loadExtensions([extensionPath], workspace);
+if (loaded.errors.length !== 0 || loaded.extensions.length !== 1) {
+  throw new Error(JSON.stringify(loaded.errors));
 }
-
+const extension = loaded.extensions[0];
+const entries = [];
+loaded.runtime.appendEntry = (customType, data) => entries.push({customType, data});
+loaded.runtime.getActiveTools = () => toolNames;
+loaded.runtime.getAllTools = () => toolDefinitions;
+const one = (event) => {
+  const handlers = extension.handlers.get(event) ?? [];
+  if (handlers.length !== 1) throw new Error(`handler mismatch ${event}`);
+  return handlers[0];
+};
+let abortCalls = 0;
+let usedTokens = 10;
+let contextWindow = 372000;
+let fetchCalls = 0;
+globalThis.fetch = async () => {
+  fetchCalls += 1;
+  throw new Error("network forbidden in offline context-gate tests");
+};
+const ctx = {
+  cwd: workspace,
+  model,
+  getContextUsage: () => ({
+    tokens: usedTokens,
+    contextWindow,
+    percent: usedTokens / contextWindow * 100,
+  }),
+  getSystemPrompt: () => "fixed system prompt",
+  abort: () => { abortCalls += 1; },
+};
+const setUsage = (tokens, window = 372000) => {
+  usedTokens = tokens;
+  contextWindow = window;
+};
 const user = {
   role: "user",
-  content: [{type: "text", text: "证明 λ，中文 🧮 and JSON {}[],:\\\""}],
+  content: [{type: "text", text: "证明 λ，中文 🧮"}],
   timestamp: 1,
 };
-const basePayload = () => ({
+const payload = {
   model: "gpt-5.6-sol",
-  input: [
-    {role: "developer", content: "system"},
-    {role: "user", content: "证明 λ，中文 🧮"},
-    {type: "function_call", call_id: "call-1", name: "tool_0", arguments: "{}"},
-    {type: "function_call_output", call_id: "call-1", output: "结果 ✓"},
-  ],
+  instructions: "fixed system prompt",
+  input: [{role: "user", content: "证明 λ，中文 🧮"}],
+  tools: toolDefinitions.map((tool) => ({
+    type: "function",
+    name: tool.name,
+    description: tool.description,
+    parameters: tool.parameters,
+    strict: null,
+  })),
   stream: true,
-  store: false,
-  max_output_tokens: 128_000,
-  reasoning: {effort: "max", summary: "auto"},
-  include: ["reasoning.encrypted_content"],
-  tools: providerTools,
+};
+const providerStaticBytes = Buffer.byteLength(JSON.stringify({
+  instructions: payload.instructions,
+  tools: payload.tools,
+}), "utf8");
+const assistant = (overrides = {}) => ({
+  role: "assistant",
+  provider: "openai-codex",
+  api: "openai-codex-responses",
+  model: "gpt-5.6-sol",
+  content: [{type: "text", text: "result"}],
+  stopReason: "stop",
+  usage: {
+    input: 100,
+    cacheRead: 324800,
+    cacheWrite: 0,
+    output: 100,
+    totalTokens: 325000,
+    cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0},
+  },
+  timestamp: 2,
+  ...overrides,
 });
 """
 
 
-class ContextInputExactCountGateTests(unittest.TestCase):
-    def _run(self, body: str, *, timeout: int = 30) -> tuple[dict, Path, list[dict]]:
+class ContextInputOAuthGateTests(unittest.TestCase):
+    def _run(
+        self,
+        body: str,
+        *,
+        receipt_overrides: dict[str, object] | None = None,
+        expected_returncode: int = 0,
+    ) -> dict[str, object]:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            receipt = {
-                "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_1",
+            receipt: dict[str, object] = {
+                "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_2",
                 "status": "PASS",
-                "provider": "openai",
+                "capability": "OAUTH_CODEX_345K_SERVER_OBSERVED_INPUT_ACCEPTED",
+                "provider": "openai-codex",
                 "model": "gpt-5.6-sol",
-                "api": "openai-responses",
-                "base_url": "https://api.openai.com/v1",
-                "context_window_tokens": 1_050_000,
-                "generation_transport": "DIRECT_OPENAI_RESPONSES_HOST_V1",
-                "measurement_authority": "OPENAI_RESPONSES_PROVIDER_REPORTED_USAGE",
-                "input_token_count_matches_generation": True,
+                "api": "openai-codex-responses",
+                "base_url": "https://chatgpt.com/backend-api",
+                "auth_type": "oauth",
+                "configured_context_window_tokens": 372_000,
+                "operational_input_cap_tokens": 325_000,
+                "observed_input_tokens": 350_000,
+                "provider_reported_output_tokens": 3,
+                "provider_reported_total_tokens": 350_003,
+                "posthoc_output_token_limit": 512,
+                "posthoc_output_token_limit_passed": True,
+                "generation_transport": "PI_RPC_OPENAI_CODEX_OAUTH_SSE",
+                "measurement_authority": "OPENAI_CODEX_PROVIDER_REPORTED_USAGE",
+                "claim_scope": "OBSERVED_ACCEPTED_INPUT_LOWER_BOUND_ONLY",
+                "one_million_context_claimed": False,
                 "all_sentinels_exact": True,
                 "sentinel_count": 3,
+                "input_token_count_request_count": 0,
                 "model_call_count": 1,
+                "provider_response_count": 1,
                 "retry_count": 0,
                 "tool_call_count": 0,
+                "oauth_refresh_during_canary": False,
                 "automatic_compaction": False,
                 "session_reuse": False,
+                "isolated_owner_only_cwd": True,
+                "campaign_project_pi_absent": True,
+                "transport_audit_schema": "PMW_CANARY_TRANSPORT_AUDIT_EVENT_1",
+                "node_file_sha256": "a" * 64,
+                "pi_installation_tree_sha256": "b" * 64,
+                "pi_models_sha256": "c" * 64,
+                "pi_models_store_sha256": "d" * 64,
+                "transport_audit_extension_sha256": "e" * 64,
+                "transport_audit_sha256": "f" * 64,
+                "before_provider_request_count": 1,
+                "after_provider_response_count": 1,
+                "raw_http_request_count": 1,
+                "raw_http_unknown_or_nonprovider_request_count": 0,
+                "raw_http_method": "POST",
+                "raw_http_origin": "https://chatgpt.com",
+                "raw_http_path": "/backend-api/codex/responses",
                 "campaign_state_unchanged": True,
             }
+            receipt.update(receipt_overrides or {})
             receipt_raw = compact_json(receipt)
             receipt_path = root / "context-receipt.json"
             receipt_path.write_bytes(receipt_raw)
+            receipt_path.chmod(0o600)
             safety = {
                 "schema": "PMW_CONTEXT_SAFETY_MANIFEST_1",
                 "thresholds": {
-                    "checkpoint_tokens": 800_000,
-                    "finalize_tokens": 880_000,
-                    "hard_stop_tokens": 922_000,
+                    "checkpoint_tokens": 280_000,
+                    "finalize_tokens": 300_000,
+                    "hard_stop_tokens": 325_000,
                 },
                 "capability_receipt": {
                     "path": receipt_path.name,
                     "sha256": hashlib.sha256(receipt_raw).hexdigest(),
-                    "expected_capability": "DIRECT_OPENAI_1M_SERVER_ATTESTED",
+                    "expected_capability": (
+                        "OAUTH_CODEX_345K_SERVER_OBSERVED_INPUT_ACCEPTED"
+                    ),
                 },
             }
             safety_raw = compact_json(safety)
             safety_path = root / "context-safety.json"
             safety_path.write_bytes(safety_raw)
-            profile = root / "pi-profile"
-            profile.mkdir()
-            credential = profile / "auth.json"
-            credential.write_bytes(
-                b'{"openai":{"type":"api_key","key":"offline-secret-fixture"}}'
-            )
-            credential.chmod(stat.S_IRUSR | stat.S_IWUSR)
-            ca_raw = CA_BUNDLE.read_bytes()
+            safety_path.chmod(0o600)
+            auth_raw = compact_json({
+                "openai-codex": {
+                    "type": "oauth",
+                    "access": "fixture-access",
+                    "refresh": "fixture-refresh",
+                    "expires": 4_102_444_800_000,
+                    "accountId": "fixture-account",
+                }
+            })
+            auth_path = root / "auth.json"
+            auth_path.write_bytes(auth_raw)
+            auth_path.chmod(0o600)
             env = {
                 **os.environ,
                 "NODE_NO_WARNINGS": "1",
-                "PI_CODING_AGENT_DIR": str(profile),
                 "PMW_CONTEXT_SAFETY_MANIFEST": str(safety_path),
                 "PMW_CONTEXT_SAFETY_MANIFEST_SHA256": hashlib.sha256(
                     safety_raw
                 ).hexdigest(),
-                "PMW_PI_AUTH_FILE_SHA256": hashlib.sha256(
-                    credential.read_bytes()
-                ).hexdigest(),
-                "PMW_INPUT_COUNT_TLS_CA_BUNDLE": str(CA_BUNDLE),
-                "PMW_INPUT_COUNT_TLS_CA_BUNDLE_SHA256": hashlib.sha256(
-                    ca_raw
-                ).hexdigest(),
-                "PMW_PI_INSTALLATION_ROOT": str(PI_PACKAGE),
-                "PMW_LIFE_ID": "offline-life",
-                "PMW_CAMPAIGN_ID": "offline-campaign",
-                "PMW_INPUT_TOKEN_COUNT_AUDIT_PATH": str(root / "initial.audit.jsonl"),
-                "PMW_INPUT_TOKEN_COUNT_REQUEST_CAP": "8",
-                "HTTP_PROXY": "http://127.0.0.1:7890",
-                "HTTPS_PROXY": "http://127.0.0.1:7890",
-                "NO_PROXY": "127.0.0.1,localhost",
+                "PI_CODING_AGENT_DIR": str(root),
+                "PMW_PI_AUTH_FILE_PATH": str(auth_path),
+                "PMW_PI_AUTH_FILE_SHA256": hashlib.sha256(auth_raw).hexdigest(),
             }
             probe = subprocess.run(
                 [
@@ -213,331 +248,367 @@ class ContextInputExactCountGateTests(unittest.TestCase):
                 text=True,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
-                timeout=timeout,
+                timeout=30,
                 check=False,
             )
-            if probe.returncode != 0:
-                self.fail(f"exact-count probe failed: {probe.stderr}")
-            result = json.loads(probe.stdout)
-            audit_name = result.get("auditName")
-            audit = []
-            if isinstance(audit_name, str):
-                audit = [
-                    json.loads(line)
-                    for line in (root / audit_name).read_text().splitlines()
-                ]
-            # Return a stable dummy path; callers consume the copied audit rows.
-            return result, ROOT, audit
+            if probe.returncode != expected_returncode:
+                self.fail(f"OAuth context-gate probe failed: {probe.stderr}")
+            if expected_returncode != 0:
+                return {
+                    "returncode": probe.returncode,
+                    "stdout": probe.stdout,
+                    "stderr": probe.stderr,
+                }
+            return json.loads(probe.stdout)
 
-    def _assert_audit_chain(self, rows: list[dict]) -> None:
-        previous = "0" * 64
-        for sequence, row in enumerate(rows):
-            self.assertEqual(row["sequence"], sequence)
-            self.assertEqual(row["previous_record_sha256"], previous)
-            claimed = row["record_sha256"]
-            core = {key: value for key, value in row.items() if key != "record_sha256"}
-            actual = hashlib.sha256(AUDIT_DOMAIN + compact_json(core)).hexdigest()
-            self.assertEqual(claimed, actual)
-            previous = claimed
-
-    def test_exact_921999_passes_and_922000_blocks_before_generation(self) -> None:
-        result, _, audit = self._run(r"""
-const counts = [921_999, 922_000];
-const countBodies = [];
-const countRequests = [];
-globalThis.fetch = async (url, options) => {
-  countRequests.push({url: String(url), redirect: options.redirect, method: options.method});
-  countBodies.push(JSON.parse(options.body));
-  return new Response(JSON.stringify({
-    object: "response.input_tokens", input_tokens: counts.shift(),
-  }), {status: 200, headers: {"content-type": "application/json"}});
-};
-const run = await loadCase("threshold");
-await run.onContext({type: "context", messages: [user]}, run.ctx);
-const payload1 = basePayload();
-const effective1 = await run.onPayload(
-  {type: "before_provider_request", payload: payload1}, run.ctx,
+    def test_initial_request_adds_static_upper_bound_and_persists_usage(self) -> None:
+        result = self._run(
+            r"""
+setUsage(100);
+const contextResult = await one("context")({type: "context", messages: [user]}, ctx);
+const payloadResult = await one("before_provider_request")(
+  {type: "before_provider_request", payload}, ctx,
 );
-let generationHookCalls = 0;
-if (!isBlocked(effective1)) generationHookCalls += 1;
-if (!Object.isFrozen(effective1) || !Object.isFrozen(effective1.input)) {
-  throw new Error("counted generation payload was not frozen");
-}
-if (effective1.truncation !== "disabled") {
-  throw new Error("generation truncation was not explicitly disabled");
-}
-const assistant = {
-  role: "assistant", content: [{type: "text", text: "first"}],
-  api: "openai-responses", provider: "openai", model: "gpt-5.6-sol",
-  usage: {input: 921_999, output: 1, cacheRead: 0, cacheWrite: 0,
-    totalTokens: 922_000, cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0}},
-  stopReason: "stop", timestamp: 2,
-};
-await run.onMessageEnd({type: "message_end", message: assistant}, run.ctx);
-const user2 = {role: "user", content: [{type: "text", text: "continue"}], timestamp: 3};
-await run.onContext({type: "context", messages: [user, assistant, user2]}, run.ctx);
-const payload2 = basePayload();
-payload2.input.push({role: "user", content: "continue"});
-const effective2 = await run.onPayload(
-  {type: "before_provider_request", payload: payload2}, run.ctx,
-);
-if (!isBlocked(effective2)) generationHookCalls += 1;
-await run.shutdown();
-process.stdout.write(JSON.stringify({
-  auditName: "threshold.audit.jsonl", countBodies, countRequests,
-  generationHookCalls, secondBlocked: isBlocked(effective2),
-  abortCalls: run.abortCalls(), entries: run.entries,
+await one("message_end")({type: "message_end", message: assistant()}, ctx);
+console.log(JSON.stringify({
+  contextResult: contextResult ?? null,
+  payloadResult: payloadResult ?? null,
+  entries,
+  abortCalls,
+  fetchCalls,
+  providerStaticBytes,
 }));
-""")
-        self.assertEqual(result["generationHookCalls"], 1)
-        self.assertTrue(result["secondBlocked"])
-        self.assertGreaterEqual(result["abortCalls"], 1)
-        self.assertEqual(len(result["countRequests"]), 2)
+"""
+        )
+        self.assertIsNone(result["contextResult"])
+        self.assertIsNone(result["payloadResult"])
+        self.assertEqual(result["abortCalls"], 0)
+        self.assertEqual(result["fetchCalls"], 0)
+        self.assertEqual(
+            [row["customType"] for row in result["entries"]],
+            ["pmw-context-input-proof", "pmw-context-provider-usage-proof"],
+        )
+        estimate = result["entries"][0]["data"]
+        self.assertEqual(estimate["pi_context_usage_tokens"], 100)
+        self.assertEqual(
+            estimate["provider_static_surface_utf8_bytes"],
+            result["providerStaticBytes"],
+        )
+        self.assertEqual(
+            estimate["provider_static_surface_token_upper_bound"],
+            result["providerStaticBytes"],
+        )
+        self.assertEqual(
+            estimate["provider_static_surface_upper_bound_applied_tokens"],
+            result["providerStaticBytes"],
+        )
+        self.assertFalse(
+            estimate["authoritative_provider_prefix_observed_before_request"]
+        )
+        self.assertEqual(
+            estimate["conservative_input_upper_bound_tokens"],
+            100 + result["providerStaticBytes"],
+        )
+        self.assertEqual(
+            estimate["method"],
+            "PI_ESTIMATE_PLUS_INITIAL_PROVIDER_STATIC_UTF8_UPPER_BOUND",
+        )
+        usage = result["entries"][1]["data"]
+        self.assertEqual(usage["provider_input_tokens"], 324_900)
+        self.assertEqual(
+            usage["measurement_authority"],
+            "OPENAI_CODEX_PROVIDER_REPORTED_USAGE",
+        )
+
+    def test_later_request_does_not_double_count_static_provider_prefix(self) -> None:
+        result = self._run(
+            r"""
+setUsage(100);
+await one("context")({type: "context", messages: [user]}, ctx);
+await one("before_provider_request")(
+  {type: "before_provider_request", payload}, ctx,
+);
+await one("message_end")({type: "message_end", message: assistant()}, ctx);
+setUsage(324999);
+await one("context")({type: "context", messages: [user]}, ctx);
+const payloadResult = await one("before_provider_request")(
+  {type: "before_provider_request", payload}, ctx,
+);
+console.log(JSON.stringify({payloadResult: payloadResult ?? null, entries, abortCalls}));
+"""
+        )
+        self.assertIsNone(result["payloadResult"])
+        self.assertEqual(result["abortCalls"], 0)
+        estimate = result["entries"][-1]["data"]
+        self.assertEqual(estimate["pi_context_usage_tokens"], 324_999)
+        self.assertEqual(
+            estimate["provider_static_surface_upper_bound_applied_tokens"], 0
+        )
         self.assertTrue(
-            all(row["redirect"] == "manual" for row in result["countRequests"])
+            estimate["authoritative_provider_prefix_observed_before_request"]
         )
-        first_body = result["countBodies"][0]
-        self.assertEqual(first_body["truncation"], "disabled")
-        self.assertEqual(len(first_body["tools"]), 33)
-        self.assertNotIn("stream", first_body)
-        self.assertNotIn("max_output_tokens", first_body)
-        proofs = [
-            row["data"]
-            for row in result["entries"]
-            if row["customType"] == "pmw-context-input-proof"
-        ]
-        self.assertEqual(len(proofs), 1)
-        self.assertEqual(proofs[0]["exact_input_tokens"], 921_999)
-        gates = [
-            row["data"]
-            for row in result["entries"]
-            if row["customType"] == "pmw-context-input-hard-gate"
-        ]
-        self.assertEqual(gates[-1]["reason_code"], "PROVIDER_EXACT_INPUT_LIMIT_REACHED")
-        self.assertEqual(gates[-1]["conservative_token_upper_bound"], 922_000)
         self.assertEqual(
-            [row["event"] for row in audit],
-            [
-                "AUDIT_OPEN",
-                "PRE_HTTP_INPUT_TOKEN_COUNT_ATTEMPT",
-                "RESPONSE",
-                "PRE_HTTP_INPUT_TOKEN_COUNT_ATTEMPT",
-                "RESPONSE",
-            ],
+            estimate["conservative_input_upper_bound_tokens"], 324_999
         )
-        self._assert_audit_chain(audit)
 
-    def test_usage_mismatch_latches_untrusted_before_next_count(self) -> None:
-        result, _, audit = self._run(r"""
-let fetchCalls = 0;
-globalThis.fetch = async () => {
-  fetchCalls += 1;
-  return new Response(JSON.stringify({object: "response.input_tokens", input_tokens: 100}),
-    {status: 200});
-};
-const run = await loadCase("mismatch");
-await run.onContext({type: "context", messages: [user]}, run.ctx);
-const effective = await run.onPayload(
-  {type: "before_provider_request", payload: basePayload()}, run.ctx,
+    def test_initial_static_upper_bound_can_block_below_pi_limit(self) -> None:
+        result = self._run(
+            r"""
+setUsage(325000 - providerStaticBytes);
+await one("context")({type: "context", messages: [user]}, ctx);
+const payloadResult = await one("before_provider_request")(
+  {type: "before_provider_request", payload}, ctx,
 );
-if (isBlocked(effective)) throw new Error("initial request blocked");
-const assistant = {
-  role: "assistant", content: [{type: "text", text: "mismatch"}],
-  api: "openai-responses", provider: "openai", model: "gpt-5.6-sol",
-  usage: {input: 101, output: 1, cacheRead: 0, cacheWrite: 0,
-    totalTokens: 102, cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0}},
-  stopReason: "stop", timestamp: 2,
-};
-await run.onMessageEnd({type: "message_end", message: assistant}, run.ctx);
-const blockedContext = await run.onContext(
-  {type: "context", messages: [user, assistant]}, run.ctx,
-);
-const blockedPayload = await run.onPayload(
-  {type: "before_provider_request", payload: basePayload()}, run.ctx,
-);
-await run.shutdown();
-process.stdout.write(JSON.stringify({
-  auditName: "mismatch.audit.jsonl", fetchCalls,
-  blockedContext: Array.isArray(blockedContext?.messages),
-  blockedPayload: isBlocked(blockedPayload), entries: run.entries,
-}));
-""")
-        self.assertEqual(result["fetchCalls"], 1)
-        self.assertTrue(result["blockedContext"])
-        self.assertTrue(result["blockedPayload"])
-        mismatch = [row for row in audit if row["event"] == "GENERATION_USAGE_MISMATCH"]
-        self.assertEqual(len(mismatch), 1)
-        self.assertEqual(mismatch[0]["reported_input_tokens"], 100)
-        self.assertEqual(mismatch[0]["provider_reported_generation_input_tokens"], 101)
-        gates = [
-            row["data"]
-            for row in result["entries"]
-            if row["customType"] == "pmw-context-input-hard-gate"
-        ]
-        self.assertEqual(gates[-1]["reason_code"], "COUNT_GENERATION_USAGE_MISMATCH")
-        self._assert_audit_chain(audit)
-
-    def test_adversarial_fail_closed_and_payload_mutation_isolated(self) -> None:
-        result, _, _ = self._run(r"""
-const kinds = ["unknown", "accessor", "credential_mismatch", "redirect", "bad_json", "extra_response", "duplicate_response",
-  "fetch_error", "over", "mutation"];
-const results = [];
-for (const kind of kinds) {
-  let fetchCalls = 0;
-  let originalPayload;
-  globalThis.fetch = async () => {
-    fetchCalls += 1;
-    if (kind === "fetch_error") throw new Error("offline transport failure");
-    if (kind === "redirect") return new Response("redirect", {status: 307});
-    if (kind === "bad_json") return new Response("{", {status: 200});
-    if (kind === "extra_response") return new Response(JSON.stringify({
-      object: "response.input_tokens", input_tokens: 100, extra: true,
-    }), {status: 200});
-    if (kind === "duplicate_response") return new Response(
-      '{"object":"response.input_tokens","input_tokens":100,"input_tokens":101}',
-      {status: 200},
-    );
-    if (kind === "mutation") originalPayload.input[0].content = "MUTATED";
-    const count = kind === "over" ? 922_001 : 100;
-    return new Response(JSON.stringify({object: "response.input_tokens", input_tokens: count}),
-      {status: 200});
-  };
-  const run = await loadCase(kind);
-  await run.onContext({type: "context", messages: [user]}, run.ctx);
-  originalPayload = basePayload();
-  if (kind === "unknown") originalPayload.unknown_future_input_field = "unsafe";
-  if (kind === "accessor") {
-    Object.defineProperty(originalPayload, "model", {
-      enumerable: true, get: () => "gpt-5.6-sol",
-    });
-  }
-  if (kind === "credential_mismatch") {
-    run.ctx.modelRegistry.getApiKeyAndHeaders = async () => ({
-      ok: true, apiKey: "different-offline-secret",
-    });
-  }
-  const effective = await run.onPayload(
-    {type: "before_provider_request", payload: originalPayload}, run.ctx,
-  );
-  const gate = run.entries.filter(
-    (entry) => entry.customType === "pmw-context-input-hard-gate",
-  ).at(-1)?.data ?? null;
-  results.push({
-    kind, fetchCalls, blocked: isBlocked(effective), gate,
-    isolated: kind !== "mutation" || effective.input[0].content === "system",
-  });
-  await run.shutdown();
-}
-process.stdout.write(JSON.stringify({results}));
-""")
-        by_kind = {row["kind"]: row for row in result["results"]}
-        for kind in (
-            "unknown",
-            "accessor",
-            "credential_mismatch",
-            "redirect",
-            "bad_json",
-            "extra_response",
-            "duplicate_response",
-            "fetch_error",
-            "over",
-        ):
-            self.assertTrue(by_kind[kind]["blocked"], by_kind[kind])
-        self.assertEqual(by_kind["unknown"]["fetchCalls"], 0)
-        self.assertEqual(by_kind["accessor"]["fetchCalls"], 0)
-        self.assertEqual(by_kind["credential_mismatch"]["fetchCalls"], 0)
-        self.assertEqual(by_kind["unknown"]["gate"]["reason_code"], "PROVIDER_PAYLOAD_UNKNOWN_FIELD")
-        self.assertEqual(by_kind["accessor"]["gate"]["reason_code"], "PROVIDER_PAYLOAD_ACCESSOR_INVALID")
-        self.assertEqual(by_kind["over"]["gate"]["status"], "HARD_STOP")
-        self.assertFalse(by_kind["mutation"]["blocked"])
-        self.assertTrue(by_kind["mutation"]["isolated"])
-
-    def test_count_budget_is_independent_and_blocks_second_generation(self) -> None:
-        result, _, audit = self._run(r"""
-let fetchCalls = 0;
-globalThis.fetch = async () => {
-  fetchCalls += 1;
-  return new Response(JSON.stringify({object: "response.input_tokens", input_tokens: 100}),
-    {status: 200});
-};
-const run = await loadCase("cap", 1);
-await run.onContext({type: "context", messages: [user]}, run.ctx);
-const first = await run.onPayload({type: "before_provider_request", payload: basePayload()}, run.ctx);
-const assistant = {
-  role: "assistant", content: [{type: "text", text: "ok"}],
-  api: "openai-responses", provider: "openai", model: "gpt-5.6-sol",
-  usage: {input: 100, output: 1, cacheRead: 0, cacheWrite: 0,
-    totalTokens: 101, cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0}},
-  stopReason: "stop", timestamp: 2,
-};
-await run.onMessageEnd({type: "message_end", message: assistant}, run.ctx);
-await run.onContext({type: "context", messages: [user, assistant]}, run.ctx);
-const second = await run.onPayload({type: "before_provider_request", payload: basePayload()}, run.ctx);
-await run.shutdown();
-process.stdout.write(JSON.stringify({
-  auditName: "cap.audit.jsonl", fetchCalls,
-  firstBlocked: isBlocked(first), secondBlocked: isBlocked(second),
-}));
-""")
-        self.assertFalse(result["firstBlocked"])
-        self.assertTrue(result["secondBlocked"])
-        self.assertEqual(result["fetchCalls"], 1)
-        self.assertEqual([row["event"] for row in audit][-1], "BUDGET_BLOCKED")
-        self.assertEqual(audit[-1]["request_ordinal"], 2)
-        self._assert_audit_chain(audit)
-
-    def test_real_pinned_payload_builder_orders_count_before_generation_fetch(self) -> None:
-        result, _, audit = self._run(r"""
-const PiAI = await import(pathToFileURL(join(
-  piPackage, "node_modules", "@earendil-works", "pi-ai", "dist", "compat.js",
-)).href);
-const Messages = await import(pathToFileURL(join(
-  piPackage, "dist", "core", "messages.js",
-)).href);
-const order = [];
-globalThis.fetch = async (_url, options) => {
-  order.push("count");
-  const body = JSON.parse(options.body);
-  if (body.truncation !== "disabled" || body.model !== "gpt-5.6-sol") {
-    throw new Error("count projection mismatch");
-  }
-  return new Response(JSON.stringify({object: "response.input_tokens", input_tokens: 100}),
-    {status: 200});
-};
-const run = await loadCase("real_builder");
-await run.onContext({type: "context", messages: [user]}, run.ctx);
-const runtimeModel = {
-  ...model, name: "offline", reasoning: true, input: ["text"],
-  cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0},
-  contextWindow: 1_050_000, maxTokens: 128_000,
-};
-const controller = new AbortController();
-const stream = PiAI.streamSimpleOpenAIResponses(
-  runtimeModel,
-  {systemPrompt: "fixed system prompt", messages: Messages.convertToLlm([user]), tools: []},
-  {
-    apiKey: "offline-fixture", maxRetries: 0, maxTokens: 128_000,
-    reasoningEffort: "max", reasoningSummary: "auto",
-    signal: controller.signal,
-    onPayload: async (payload) => {
-      return await run.onPayload({type: "before_provider_request", payload}, run.ctx);
-    },
-    fetch: async () => {
-      order.push("generation");
-      throw new Error("OFFLINE_GENERATION_FETCH_STOP");
-    },
-  },
-);
-for await (const _event of stream) { /* consume deterministic error */ }
-await run.shutdown();
-process.stdout.write(JSON.stringify({auditName: "real_builder.audit.jsonl", order}));
-""")
-        self.assertEqual(result["order"], ["count", "generation"])
+console.log(JSON.stringify({payloadResult, entries, abortCalls, fetchCalls}));
+"""
+        )
         self.assertEqual(
-            [row["event"] for row in audit],
-            ["AUDIT_OPEN", "PRE_HTTP_INPUT_TOKEN_COUNT_ATTEMPT", "RESPONSE"],
+            result["payloadResult"]["model"],
+            "PMW_CONTEXT_INPUT_HARD_GATE_BLOCKED",
         )
-        self._assert_audit_chain(audit)
+        self.assertGreaterEqual(result["abortCalls"], 1)
+        self.assertEqual(result["fetchCalls"], 0)
+        gate = result["entries"][-1]["data"]
+        self.assertEqual(gate["stage"], "CONSERVATIVE_CONTEXT_ESTIMATE")
+        self.assertEqual(
+            gate["reason_code"],
+            "CONSERVATIVE_CONTEXT_ESTIMATE_LIMIT_REACHED",
+        )
+        self.assertEqual(gate["maximum_input_tokens"], 325_000)
+        self.assertEqual(gate["conservative_token_upper_bound"], 325_000)
+
+    def test_provider_instruction_drift_fails_closed(self) -> None:
+        result = self._run(
+            r"""
+setUsage(10);
+await one("context")({type: "context", messages: [user]}, ctx);
+const drifted = {...payload, instructions: "different system prompt"};
+const payloadResult = await one("before_provider_request")(
+  {type: "before_provider_request", payload: drifted}, ctx,
+);
+console.log(JSON.stringify({payloadResult, entries, abortCalls, fetchCalls}));
+"""
+        )
+        self.assertEqual(
+            result["payloadResult"]["model"],
+            "PMW_CONTEXT_INPUT_HARD_GATE_BLOCKED",
+        )
+        self.assertGreaterEqual(result["abortCalls"], 1)
+        self.assertEqual(result["fetchCalls"], 0)
+        gate = result["entries"][-1]["data"]
+        self.assertEqual(gate["status"], "UNTRUSTED")
+        self.assertEqual(gate["stage"], "PROVIDER_PAYLOAD")
+        self.assertEqual(gate["reason_code"], "CONTEXT_INPUT_PROVIDER_PREFIX_DRIFT")
+
+    def test_provider_tool_surface_drift_after_usage_fails_closed(self) -> None:
+        result = self._run(
+            r"""
+setUsage(100);
+await one("context")({type: "context", messages: [user]}, ctx);
+await one("before_provider_request")(
+  {type: "before_provider_request", payload}, ctx,
+);
+await one("message_end")({type: "message_end", message: assistant()}, ctx);
+await one("context")({type: "context", messages: [user]}, ctx);
+const drifted = {
+  ...payload,
+  tools: payload.tools.map((tool, index) => index === 0
+    ? {...tool, description: "changed provider tool"}
+    : tool),
+};
+const payloadResult = await one("before_provider_request")(
+  {type: "before_provider_request", payload: drifted}, ctx,
+);
+console.log(JSON.stringify({payloadResult, entries, abortCalls, fetchCalls}));
+"""
+        )
+        self.assertEqual(
+            result["payloadResult"]["model"],
+            "PMW_CONTEXT_INPUT_HARD_GATE_BLOCKED",
+        )
+        self.assertGreaterEqual(result["abortCalls"], 1)
+        self.assertEqual(result["fetchCalls"], 0)
+        gate = result["entries"][-1]["data"]
+        self.assertEqual(gate["status"], "UNTRUSTED")
+        self.assertEqual(
+            gate["reason_code"], "CONTEXT_INPUT_PROVIDER_STATIC_SURFACE_DRIFT"
+        )
+
+    def test_runtime_window_or_receipt_route_drift_fails_closed(self) -> None:
+        wrong_window = self._run(
+            r"""
+setUsage(10, 371999);
+const result = await one("context")({type: "context", messages: [user]}, ctx);
+console.log(JSON.stringify({result, entries, abortCalls}));
+"""
+        )
+        self.assertGreaterEqual(wrong_window["abortCalls"], 1)
+        self.assertEqual(wrong_window["entries"][-1]["data"]["status"], "UNTRUSTED")
+
+        wrong_receipt = self._run(
+            r"""
+const result = await one("context")({type: "context", messages: [user]}, ctx);
+console.log(JSON.stringify({result, entries, abortCalls}));
+""",
+            receipt_overrides={"provider": "openai"},
+        )
+        self.assertGreaterEqual(wrong_receipt["abortCalls"], 1)
+        self.assertEqual(wrong_receipt["entries"][-1]["data"]["status"], "UNTRUSTED")
+
+        retried_receipt = self._run(
+            r"""
+const result = await one("context")({type: "context", messages: [user]}, ctx);
+console.log(JSON.stringify({result, entries, abortCalls}));
+""",
+            receipt_overrides={"raw_http_request_count": 2},
+        )
+        self.assertGreaterEqual(retried_receipt["abortCalls"], 1)
+        self.assertEqual(
+            retried_receipt["entries"][-1]["data"]["status"], "UNTRUSTED"
+        )
+
+    def test_malformed_provider_usage_is_untrusted(self) -> None:
+        result = self._run(
+            r"""
+setUsage(100);
+await one("context")({type: "context", messages: [user]}, ctx);
+await one("before_provider_request")(
+  {type: "before_provider_request", payload}, ctx,
+);
+const malformed = assistant({usage: {
+  input: 1, cacheRead: 2, cacheWrite: 3, output: 4, totalTokens: 999,
+  cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0},
+}});
+await one("message_end")({type: "message_end", message: malformed}, ctx);
+console.log(JSON.stringify({entries, abortCalls, fetchCalls}));
+"""
+        )
+        self.assertGreaterEqual(result["abortCalls"], 1)
+        self.assertEqual(result["fetchCalls"], 0)
+        gate = result["entries"][-1]["data"]
+        self.assertEqual(gate["stage"], "PROVIDER_USAGE")
+        self.assertEqual(gate["reason_code"], "PROVIDER_USAGE_TOTAL_INVALID")
+
+    def test_oauth_credential_drift_is_checked_at_all_three_hooks(self) -> None:
+        context = self._run(
+            r"""
+const {writeFileSync} = await import("node:fs");
+writeFileSync(process.env.PMW_PI_AUTH_FILE_PATH, "{\"drift\":1}");
+const result = await one("context")({type: "context", messages: [user]}, ctx);
+console.log(JSON.stringify({result, entries, abortCalls}));
+"""
+        )
+        self.assertGreaterEqual(context["abortCalls"], 1)
+        self.assertEqual(
+            context["entries"][-1]["data"]["reason_code"],
+            "OAUTH_CREDENTIAL_SHA256_MISMATCH",
+        )
+
+        before_provider = self._run(
+            r"""
+const {writeFileSync} = await import("node:fs");
+await one("context")({type: "context", messages: [user]}, ctx);
+writeFileSync(process.env.PMW_PI_AUTH_FILE_PATH, "{\"drift\":2}");
+const result = await one("before_provider_request")(
+  {type: "before_provider_request", payload}, ctx,
+);
+console.log(JSON.stringify({result, entries, abortCalls}));
+"""
+        )
+        self.assertEqual(
+            before_provider["result"]["model"],
+            "PMW_CONTEXT_INPUT_HARD_GATE_BLOCKED",
+        )
+        self.assertEqual(
+            before_provider["entries"][-1]["data"]["reason_code"],
+            "OAUTH_CREDENTIAL_SHA256_MISMATCH",
+        )
+
+        message_end = self._run(
+            r"""
+const {writeFileSync} = await import("node:fs");
+await one("context")({type: "context", messages: [user]}, ctx);
+await one("before_provider_request")(
+  {type: "before_provider_request", payload}, ctx,
+);
+writeFileSync(process.env.PMW_PI_AUTH_FILE_PATH, "{\"drift\":3}");
+await one("message_end")({type: "message_end", message: assistant()}, ctx);
+console.log(JSON.stringify({entries, abortCalls}));
+"""
+        )
+        self.assertEqual(
+            [row["customType"] for row in message_end["entries"]],
+            ["pmw-context-input-proof", "pmw-context-input-hard-gate"],
+        )
+        self.assertEqual(
+            message_end["entries"][-1]["data"]["reason_code"],
+            "OAUTH_CREDENTIAL_SHA256_MISMATCH",
+        )
+
+        unsafe_mode = self._run(
+            r"""
+const {chmodSync} = await import("node:fs");
+chmodSync(process.env.PMW_PI_AUTH_FILE_PATH, 0o644);
+const result = await one("context")({type: "context", messages: [user]}, ctx);
+console.log(JSON.stringify({result, entries, abortCalls}));
+"""
+        )
+        self.assertEqual(
+            unsafe_mode["entries"][-1]["data"]["reason_code"],
+            "OAUTH_CREDENTIAL_FILE_UNSAFE",
+        )
+
+    def test_each_critical_entry_persistence_failure_exits_process(self) -> None:
+        cases = {
+            "pmw-context-input-proof": r"""
+loaded.runtime.appendEntry = (customType, data) => {
+  if (customType === "pmw-context-input-proof") throw new Error("disk failure");
+  entries.push({customType, data});
+};
+await one("context")({type: "context", messages: [user]}, ctx);
+await one("before_provider_request")(
+  {type: "before_provider_request", payload}, ctx,
+);
+""",
+            "pmw-context-provider-usage-proof": r"""
+loaded.runtime.appendEntry = (customType, data) => {
+  if (customType === "pmw-context-provider-usage-proof") {
+    throw new Error("disk failure");
+  }
+  entries.push({customType, data});
+};
+await one("context")({type: "context", messages: [user]}, ctx);
+await one("before_provider_request")(
+  {type: "before_provider_request", payload}, ctx,
+);
+await one("message_end")({type: "message_end", message: assistant()}, ctx);
+""",
+            "pmw-context-input-hard-gate": r"""
+loaded.runtime.appendEntry = (customType, data) => {
+  if (customType === "pmw-context-input-hard-gate") {
+    throw new Error("disk failure");
+  }
+  entries.push({customType, data});
+};
+setUsage(325000 - providerStaticBytes);
+await one("context")({type: "context", messages: [user]}, ctx);
+await one("before_provider_request")(
+  {type: "before_provider_request", payload}, ctx,
+);
+""",
+        }
+        for custom_type, body in cases.items():
+            with self.subTest(custom_type=custom_type):
+                result = self._run(body, expected_returncode=86)
+                self.assertEqual(result["returncode"], 86)
+                self.assertIn("PMW_CONTEXT_PERSISTENCE_FATAL:", result["stderr"])
+
+    def test_extension_contains_no_direct_count_or_api_key_dependency(self) -> None:
+        source = EXTENSION.read_text(encoding="utf-8")
+        self.assertNotIn("/responses/input_tokens", source)
+        self.assertNotIn("OPENAI_API_KEY", source)
+        self.assertNotIn("PMW_INPUT_TOKEN_COUNT", source)
+        self.assertNotIn("modelRegistry.getApiKeyAndHeaders", source)
 
 
 if __name__ == "__main__":

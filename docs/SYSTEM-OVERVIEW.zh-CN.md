@@ -83,21 +83,37 @@ agent 进程拿不到 provider 或 campaign 凭证。
 发进同一 session 的两段 prompt；工具返回后会继续请求模型，所以“两段
 prompt”绝不等于“两次模型调用”。
 
-每次 generation 之前，第一个 awaited provider hook 会冻结一份 immutable
-generation request，把其中精确影响 tokenization 的字段投影后发送给 OpenAI
-的 `/v1/responses/input_tokens`。它同时绑定 count payload 与 generation
-payload 的 hash；只有 provider 返回的 exact count 严格满足
-`input_tokens < 922000` 才放行原先冻结的 generation request。因此 921,999
-可通过，922,000 必须阻断。Generation 完成后，provider 报告的 input usage
-还必须与预先 count 一致；count 畸形、payload 不确定或 usage mismatch 都会
-fail closed，且不重试。
+Provider 路径是现有账号的 `openai-codex` OAuth adapter，通过 SSE 传输；
+系统不索取 API key，life 也拿不到账号凭证。每次 generation 前，awaited
+context hooks 会绑定精确的 context-message projection 与 provider-payload
+hash，读取 Pi 当前的启发式 context 估计；第一次请求还会加上出站
+instructions/tools 的 UTF-8 字节数上界，在合成上界达到 325,000 tokens 时阻断
+dispatch。得到首个有效 provider usage 后，Pi 的基准已包含静态前缀，后续不再
+重复加该上界。
+280,000 时进入 checkpoint soft landing，300,000 时进入 finalize soft landing。
+账号 OAuth 路径没有独立的 exact preflight token-count endpoint，因此这里是
+保守的运行估计闸门，不是 provider 硬边界测量。
 
-Count call 与 generation call 是两类独立 provider 操作，各有自己的
-hash-chain audit 和每 life 516 次上限。C0 对每本账分别授权 516 次，M01 对
-每本账分别授权 2,064 次。每次操作都先把 attempt record 持久化并 `fsync`，
-再进行该次 HTTP dispatch。Response、逻辑 assistant error 与 unmatched
-attempt 分账保存；例如 count 失败可以消耗一次 count attempt，但不会被伪装
-成 generation attempt。
+每次响应后，extension 会把 `openai-codex` 报告的 input/cache/output usage
+绑定到同一请求。Provider 操作只有一本 generation-attempt 账：每个 life 最多
+516 次，C0 合计 516 次，M01 合计 2,064 次。每个 attempt 都在 HTTP dispatch
+前持久化；transport response、逻辑 assistant error、provider usage observation
+与 unmatched attempt 仍分别记录。自动 retry、compaction、replacement 均
+禁用。预检要求 OAuth 剩余有效期长于运行边界，因此预期无需 refresh，但不
+声称 adapter 的 refresh 机制在物理上被禁用。每次 context、provider dispatch
+前及 assistant message 结束时都会重查 owner-held `auth.json` 路径与摘要，漂移
+即 fail closed；文件未变也不是“原始网络上绝无 refresh 请求”的绝对证明。
+
+真实 launch 前还必须由单独同意的新 session canary 观测到一次
+345,000--355,000-token input 被接受。这只建立 observed lower bound，不是
+稳定阈值。Pi 配置的 372,000 context window 也只是 catalog metadata。配置中
+的 128,000 maximum-output 同样不被声称为 provider request cap，因为 OAuth
+adapter 不保证执行这个请求上限；系统只在响应后记录 output usage。
+canary 在新建的 owner-only 空 cwd 中启动，拒绝 campaign-local `.pi`，并绑定
+实际 Node 文件、完整 Pi installation tree 与两个 model catalog。它唯一加载的
+扩展只记录 provider 逻辑 hooks 与每次原始 Undici request（不读 header/body）；
+PASS 及后续 M01 复核都要求恰好一个匹配 POST、零额外请求，并重读保留的
+owner-only 脱敏审计文件。
 
 15,600,000 ms 的研究 wall limit 同样是一个跨阶段的累计上限，不会在 S1
 重新开始计时。monotonic watchdog 在 S0 前启动，跨过 barrier 等待继续运行；
@@ -114,7 +130,7 @@ closed，不能显示为完成。
 
 Workspace quota 本身也进入授权边界：每个 life 是 4 GiB 逻辑文件字节、
 100,000 个 entry、单文件 64 MiB、最大深度 256、活跃期每 500 ms 审计。
-Billing consent、不可变 launch authorization、装配后的 runtime、audit chain
+Account-use consent、不可变 launch authorization、装配后的 runtime、audit chain
 和 terminal receipt 必须一致。Pi、前台 bash、long job 与 verifier 都使用
 受 host 管理的 detached process group；host 发现可见的 descendant group，
 按时限发送 TERM/KILL 并验证其消失。仍存活的 group、检测到的逃逸或不完整
@@ -130,7 +146,7 @@ Billing consent、不可变 launch authorization、装配后的 runtime、audit 
 | 安全 Web | 3 | 查最新文献、读取网页、下载公开证据；不给 shell 凭证或直接联网能力 |
 | 长任务 | 3 | 启动、查看、取消跨越一次模型回合的 SAT、图搜索、CAS 或编译任务 |
 | `bash` | 1 | 在私有 workspace 使用 Git、Lean、编译器、脚本和冻结 Python 工具包 |
-| `context_status` | 1 | 查看 context 使用量；独立 awaited 闸门会对同一 immutable projected request 调用 exact `/v1/responses/input_tokens`，只有 count 严格小于 922,000 才允许 generation |
+| `context_status` | 1 | 查看 Pi 估计的 context occupancy 与受信 OAuth receipt；280k/300k 触发 soft action，另一个 awaited hook 会绑定请求并在其受信估计达到 325k 时于 generation 前阻断，provider usage 在响应后记录 |
 | `pi-lean-tools` | 7 | 查 Mathlib 声明/前提、检查名字和片段、试 tactic、查 Loogle、解释 Lean 错误 |
 | **总计** | **33** | |
 
@@ -199,11 +215,12 @@ experimental 投影，分页读完全部题卡后独立选择，屏障释放后�
 真实模型调用前必须同时满足：所有源码与工具 pin 干净；14 题冻结 verifier
 路径全部通过离线预检，且三题 audited 目标的独立 red-team 证据也通过；这些
 分层 apparatus attestations 已进入干净的 campaign Git tree；经单独同意的
-direct-provider canary 证明真实
-1M 路由；由其生成并固定 context-safety manifest；隔离 Pi profile 有有效
-凭证；该 treatment 的 billing consent 与 launch authorization 明确绑定两本
-provider 操作账、exact input boundary、retained-evidence budgets 与 workspace
-quota；操作
-者最后输入一次性精确确认语句。
+新 `openai-codex` OAuth/SSE canary 观测到一次 345k--355k input 被接受，并且
+只按 lower bound 使用；由其生成并固定 context-safety manifest；隔离 Pi
+profile 的账号 OAuth identity、SSE policy、剩余有效期与 owner-held 凭证摘要通过；
+该 treatment 的 account-use consent 与 launch authorization 明确绑定每 life
+516 次 generation-attempt 上限、325k 运行估计闸门、retained-evidence budgets
+与 workspace quota；操作者最后输入一次性精确确认语句。
 
-C0 和 M01 分别授权、分别结算。C0 通过不会自动授权 M01。
+C0 和 M01 分别授权、分别结算。C0 是可选 apparatus treatment，不是 M01 的
+前置条件；C0 通过也不会自动授权 M01。

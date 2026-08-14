@@ -69,11 +69,16 @@ class ReadinessTests(unittest.TestCase):
         forged = {
             "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_1",
             "status": "PASS",
-            "provider": "openai",
-            "api": "openai-responses",
-            "context_window_tokens": 1_050_000,
-            "observed_input_tokens": 900_000,
+            "capability": "OAUTH_CODEX_345K_SERVER_OBSERVED_INPUT_ACCEPTED",
+            "provider": "openai-codex",
+            "api": "openai-codex-responses",
+            "configured_context_window_tokens": 372_000,
+            "operational_input_cap_tokens": 325_000,
+            "observed_input_tokens": 350_000,
+            "claim_scope": "OBSERVED_ACCEPTED_INPUT_LOWER_BOUND_ONLY",
+            "one_million_context_claimed": False,
             "all_sentinels_exact": True,
+            "input_token_count_request_count": 0,
             "retry_count": 0,
             "tool_call_count": 0,
             "automatic_compaction": False,
@@ -91,6 +96,10 @@ class ReadinessTests(unittest.TestCase):
     def test_projection_is_complete_neutral_and_candidate_executable(self) -> None:
         manifest = readiness.load_json(ROOT / "campaign.json")
         projection = readiness.load_json(ROOT / manifest["portfolio"]["projection_path"])
+        self.assertEqual(
+            projection["schema"],
+            "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_3",
+        )
         self.assertEqual(projection["selection_stage"], "experimental_eligible")
         self.assertEqual(projection["eligible_target_count"], 14)
         self.assertEqual(len(projection["targets"]), 14)

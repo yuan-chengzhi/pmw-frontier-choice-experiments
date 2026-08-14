@@ -37,6 +37,7 @@ from host.workspace_quota import WorkspaceQuotaError, WorkspaceQuotaManager
 
 
 EXPECTED_RUNTIME_POLICY_SETTINGS = {
+    "transport": "sse",
     "compaction": {"enabled": False},
     "retry": {
         "enabled": False,
@@ -130,44 +131,6 @@ PROVIDER_TRANSPORT_AUDIT_FIELDS = {
     "record_sha256",
 }
 
-INPUT_TOKEN_COUNT_AUDIT_SCHEMA = "PMW_PI_INPUT_TOKEN_COUNT_AUDIT_1"
-INPUT_TOKEN_COUNT_AUDIT_DOMAIN = b"PMW_PI_INPUT_TOKEN_COUNT_AUDIT_1\0"
-INPUT_TOKEN_COUNT_MEASUREMENT_POINT = (
-    "AWAITED_PROVIDER_INPUT_TOKEN_COUNT_BEFORE_GENERATION_PRE_HTTP_HOOK"
-)
-INPUT_TOKEN_COUNT_ENDPOINT = "https://api.openai.com/v1/responses/input_tokens"
-INPUT_TOKEN_COUNT_CAP_ENFORCEMENT = (
-    "COUNT_HOOK_APPENDS_BUDGET_BLOCKED_ABORTS_AND_RETURNS_BLOCKED_PAYLOAD"
-)
-INPUT_TOKEN_COUNT_AUDIT_FIELDS = {
-    "schema",
-    "sequence",
-    "event",
-    "life_id",
-    "campaign_id",
-    "measurement_point",
-    "phase",
-    "endpoint",
-    "request_ordinal",
-    "response_ordinal",
-    "error_ordinal",
-    "mismatch_ordinal",
-    "http_status",
-    "reported_input_tokens",
-    "provider_reported_generation_input_tokens",
-    "count_payload_sha256",
-    "generation_payload_sha256",
-    "error_code",
-    "credential_file_sha256",
-    "tls_ca_bundle_sha256",
-    "http_proxy",
-    "https_proxy",
-    "no_proxy",
-    "recorded_at_unix_ms",
-    "request_cap",
-    "previous_record_sha256",
-    "record_sha256",
-}
 
 CONTEXT_INPUT_HARD_GATE_SCHEMA = "PMW_CONTEXT_INPUT_HARD_GATE_1"
 CONTEXT_INPUT_HARD_GATE_ENTRY_TYPE = "pmw-context-input-hard-gate"
@@ -181,8 +144,12 @@ CONTEXT_INPUT_HARD_GATE_FIELDS = {
     "structural_margin_bytes",
     "conservative_token_upper_bound",
 }
-CONTEXT_INPUT_MAXIMUM_TOKENS = 922_000
+CONTEXT_INPUT_MAXIMUM_TOKENS = 325_000
 CONTEXT_INPUT_REASON_RE = re.compile(r"[A-Z][A-Z0-9_]{0,159}\Z")
+OAUTH_PROVIDER_USAGE_SCHEMA = "PMW_PI_OAUTH_PROVIDER_USAGE_ACCOUNTING_1"
+OAUTH_PROVIDER_USAGE_AUTHORITY = "OPENAI_CODEX_PROVIDER_REPORTED_USAGE"
+OAUTH_PROVIDER_USAGE_PROOF_SCHEMA = "PMW_CONTEXT_PROVIDER_USAGE_PROOF_1"
+OAUTH_PROVIDER_USAGE_PROOF_ENTRY_TYPE = "pmw-context-provider-usage-proof"
 
 
 def canonical_json(value: object) -> bytes:
@@ -467,344 +434,6 @@ def read_provider_transport_audit(
     }
 
 
-def input_token_count_record_sha256(value: Mapping[str, object]) -> str:
-    core = dict(value)
-    core.pop("record_sha256", None)
-    return sha256_bytes(INPUT_TOKEN_COUNT_AUDIT_DOMAIN + canonical_json(core))
-
-
-def read_input_token_count_audit(
-    path: Path,
-    *,
-    life_id: str,
-    campaign_id: str,
-    request_cap: int,
-    credential_file_sha256: str,
-    tls_ca_bundle_sha256: str,
-    http_proxy: str,
-    https_proxy: str,
-    no_proxy: str,
-) -> dict[str, object]:
-    """Validate the independent pre-generation provider count-request log."""
-
-    try:
-        metadata = path.lstat()
-        if (
-            stat.S_ISLNK(metadata.st_mode)
-            or not stat.S_ISREG(metadata.st_mode)
-            or metadata.st_uid != os.getuid()
-            or metadata.st_nlink != 1
-            or metadata.st_mode & 0o777 != 0o600
-            or metadata.st_size <= 0
-            or metadata.st_size > 67_108_864
-        ):
-            raise ValueError("unsafe input-token-count audit")
-        descriptor = os.open(
-            path,
-            os.O_RDONLY
-            | getattr(os, "O_NOFOLLOW", 0)
-            | getattr(os, "O_CLOEXEC", 0),
-        )
-        with os.fdopen(descriptor, "rb", closefd=True) as stream:
-            opened = os.fstat(stream.fileno())
-            if (
-                not stat.S_ISREG(opened.st_mode)
-                or opened.st_uid != os.getuid()
-                or opened.st_nlink != 1
-                or opened.st_mode & 0o777 != 0o600
-                or opened.st_dev != metadata.st_dev
-                or opened.st_ino != metadata.st_ino
-                or opened.st_size != metadata.st_size
-            ):
-                raise ValueError("input-token-count audit changed before open")
-            raw = stream.read(67_108_865)
-            after = os.fstat(stream.fileno())
-        if (
-            after.st_dev != opened.st_dev
-            or after.st_ino != opened.st_ino
-            or after.st_size != opened.st_size
-            or len(raw) != opened.st_size
-            or not raw.endswith(b"\n")
-        ):
-            raise ValueError("input-token-count audit changed or is partial")
-    except (OSError, ValueError) as exc:
-        raise RpcFailure(
-            "INPUT_TOKEN_COUNT_ACCOUNTING_AUDIT_FAILED", type(exc).__name__
-        ) from exc
-
-    requests = 0
-    responses = 0
-    successful_responses = 0
-    invalid_responses = 0
-    errors = 0
-    mismatches = 0
-    blocked = 0
-    previous = "0" * 64
-    pending_phase: str | None = None
-    pending_count_sha: str | None = None
-    pending_generation_sha: str | None = None
-    last_request_phase: str | None = None
-    last_response_was_invalid: bool | None = None
-    latest_success: tuple[str, str, str, int] | None = None
-    latest_phase_rank = 0
-    phase_requests: Counter[str] = Counter()
-    phase_responses: Counter[str] = Counter()
-    phase_successes: Counter[str] = Counter()
-    try:
-        lines = raw.splitlines()
-        if not lines:
-            raise ValueError("empty input-token-count audit")
-        for sequence, line in enumerate(lines):
-            value = json.loads(line)
-            if type(value) is not dict or set(value) != INPUT_TOKEN_COUNT_AUDIT_FIELDS:
-                raise ValueError("input-token-count audit fields")
-            if canonical_json(value) != line:
-                raise ValueError("input-token-count audit is not canonical")
-            if (
-                value["schema"] != INPUT_TOKEN_COUNT_AUDIT_SCHEMA
-                or type(value["sequence"]) is not int
-                or value["sequence"] != sequence
-                or value["life_id"] != life_id
-                or value["campaign_id"] != campaign_id
-                or value["measurement_point"]
-                != INPUT_TOKEN_COUNT_MEASUREMENT_POINT
-                or value["endpoint"] != INPUT_TOKEN_COUNT_ENDPOINT
-                or value["credential_file_sha256"] != credential_file_sha256
-                or value["tls_ca_bundle_sha256"] != tls_ca_bundle_sha256
-                or value["http_proxy"] != http_proxy
-                or value["https_proxy"] != https_proxy
-                or value["no_proxy"] != no_proxy
-                or type(value["request_cap"]) is not int
-                or value["request_cap"] != request_cap
-                or type(value["request_ordinal"]) is not int
-                or type(value["response_ordinal"]) is not int
-                or type(value["error_ordinal"]) is not int
-                or type(value["mismatch_ordinal"]) is not int
-                or value["previous_record_sha256"] != previous
-                or value["record_sha256"] != input_token_count_record_sha256(value)
-                or type(value["recorded_at_unix_ms"]) is not int
-                or value["recorded_at_unix_ms"] < 0
-            ):
-                raise ValueError("input-token-count audit binding")
-            event = value["event"]
-            phase = value["phase"]
-            status = value["http_status"]
-            reported = value["reported_input_tokens"]
-            provider_reported = value["provider_reported_generation_input_tokens"]
-            count_sha = value["count_payload_sha256"]
-            generation_sha = value["generation_payload_sha256"]
-            error_code = value["error_code"]
-            if sequence == 0:
-                if (
-                    event != "AUDIT_OPEN"
-                    or phase is not None
-                    or value["request_ordinal"] != 0
-                    or value["response_ordinal"] != 0
-                    or value["error_ordinal"] != 0
-                    or value["mismatch_ordinal"] != 0
-                    or any(
-                        item is not None
-                        for item in (
-                            status, reported, provider_reported, count_sha,
-                            generation_sha, error_code,
-                        )
-                    )
-                ):
-                    raise ValueError("input-token-count audit genesis")
-            elif event == "PRE_HTTP_INPUT_TOKEN_COUNT_ATTEMPT":
-                phase_rank = {"S0": 1, "S1": 2}.get(phase)
-                if (
-                    phase_rank is None
-                    or phase_rank < latest_phase_rank
-                    or value["request_ordinal"] != requests + 1
-                    or value["response_ordinal"] != responses
-                    or value["error_ordinal"] != errors
-                    or value["mismatch_ordinal"] != mismatches
-                    or status is not None
-                    or reported is not None
-                    or provider_reported is not None
-                    or error_code is not None
-                    or type(count_sha) is not str
-                    or not _valid_digest(count_sha)
-                    or type(generation_sha) is not str
-                    or not _valid_digest(generation_sha)
-                    or pending_phase is not None
-                    or requests != responses
-                    or requests >= request_cap
-                    or errors != 0
-                    or mismatches != 0
-                    or blocked != 0
-                ):
-                    raise ValueError("input-token-count request sequence")
-                requests += 1
-                pending_phase = str(phase)
-                last_request_phase = str(phase)
-                pending_count_sha = count_sha
-                pending_generation_sha = generation_sha
-                last_response_was_invalid = None
-                latest_success = None
-                latest_phase_rank = phase_rank
-                phase_requests[str(phase)] += 1
-            elif event == "RESPONSE":
-                if (
-                    phase not in {"S0", "S1"}
-                    or phase != pending_phase
-                    or value["request_ordinal"] != requests
-                    or value["response_ordinal"] != responses + 1
-                    or value["error_ordinal"] != errors
-                    or value["mismatch_ordinal"] != mismatches
-                    or type(status) is not int
-                    or status < 100
-                    or status > 599
-                    or provider_reported is not None
-                    or error_code is not None
-                    or count_sha != pending_count_sha
-                    or generation_sha != pending_generation_sha
-                    or requests != responses + 1
-                    or blocked != 0
-                    or (
-                        reported is not None
-                        and (
-                            type(reported) is not int
-                            or reported < 0
-                            or status != 200
-                        )
-                    )
-                ):
-                    raise ValueError("input-token-count response sequence")
-                responses += 1
-                pending_phase = None
-                phase_responses[str(phase)] += 1
-                if reported is None:
-                    invalid_responses += 1
-                    last_response_was_invalid = True
-                else:
-                    successful_responses += 1
-                    phase_successes[str(phase)] += 1
-                    last_response_was_invalid = False
-                    latest_success = (
-                        str(phase), str(count_sha), str(generation_sha), reported
-                    )
-            elif event == "REQUEST_ERROR":
-                if (
-                    phase not in {"S0", "S1"}
-                    or phase != last_request_phase
-                    or value["request_ordinal"] != requests
-                    or value["response_ordinal"] != responses
-                    or value["error_ordinal"] != errors + 1
-                    or value["mismatch_ordinal"] != mismatches
-                    or status is not None
-                    or reported is not None
-                    or provider_reported is not None
-                    or type(error_code) is not str
-                    or CONTEXT_INPUT_REASON_RE.fullmatch(error_code) is None
-                    or count_sha != pending_count_sha
-                    or generation_sha != pending_generation_sha
-                    or errors != 0
-                    or mismatches != 0
-                    or blocked != 0
-                    or (
-                        pending_phase is None
-                        and not (
-                            requests == responses
-                            and last_response_was_invalid is True
-                        )
-                    )
-                    or (
-                        pending_phase is not None
-                        and requests != responses + 1
-                    )
-                ):
-                    raise ValueError("input-token-count error sequence")
-                errors += 1
-                pending_phase = None
-            elif event == "GENERATION_USAGE_MISMATCH":
-                if (
-                    latest_success is None
-                    or phase not in {"S0", "S1"}
-                    or value["request_ordinal"] != requests
-                    or value["response_ordinal"] != responses
-                    or value["error_ordinal"] != errors
-                    or value["mismatch_ordinal"] != mismatches + 1
-                    or status is not None
-                    or type(reported) is not int
-                    or type(provider_reported) is not int
-                    or reported < 0
-                    or provider_reported < 0
-                    or reported == provider_reported
-                    or (phase, count_sha, generation_sha, reported)
-                    != latest_success
-                    or error_code != "COUNT_GENERATION_USAGE_MISMATCH"
-                    or pending_phase is not None
-                    or requests != responses
-                    or errors != 0
-                    or mismatches != 0
-                    or blocked != 0
-                ):
-                    raise ValueError("input-token-count mismatch sequence")
-                mismatches += 1
-            elif event == "BUDGET_BLOCKED":
-                phase_rank = {"S0": 1, "S1": 2}.get(phase)
-                if (
-                    phase_rank is None
-                    or phase_rank < latest_phase_rank
-                    or value["request_ordinal"] != requests + 1
-                    or value["response_ordinal"] != responses
-                    or value["error_ordinal"] != errors
-                    or value["mismatch_ordinal"] != mismatches
-                    or status is not None
-                    or reported is not None
-                    or provider_reported is not None
-                    or type(count_sha) is not str
-                    or not _valid_digest(count_sha)
-                    or type(generation_sha) is not str
-                    or not _valid_digest(generation_sha)
-                    or error_code != "COUNT_REQUEST_CAP_REACHED"
-                    or pending_phase is not None
-                    or requests != request_cap
-                    or requests != responses
-                    or errors != 0
-                    or mismatches != 0
-                    or blocked != 0
-                ):
-                    raise ValueError("input-token-count budget block sequence")
-                blocked = 1
-            else:
-                raise ValueError("input-token-count audit event")
-            previous = str(value["record_sha256"])
-    except (UnicodeError, json.JSONDecodeError, TypeError, ValueError) as exc:
-        raise RpcFailure(
-            "INPUT_TOKEN_COUNT_ACCOUNTING_AUDIT_FAILED", type(exc).__name__
-        ) from exc
-    return {
-        "schema": "PMW_PI_INPUT_TOKEN_COUNT_ACCOUNTING_1",
-        "input_token_count_measurement_point": INPUT_TOKEN_COUNT_MEASUREMENT_POINT,
-        "count_endpoint": INPUT_TOKEN_COUNT_ENDPOINT,
-        "audit_path": str(path),
-        "audit_sha256": sha256_bytes(raw),
-        "audit_record_count": len(lines),
-        "audit_chain_head": previous,
-        "input_token_count_request_attempts": requests,
-        "input_token_count_responses": responses,
-        "successful_input_token_count_responses": successful_responses,
-        "invalid_input_token_count_responses": invalid_responses,
-        "input_token_count_request_errors": errors,
-        "generation_usage_mismatches": mismatches,
-        "unmatched_input_token_count_request_attempts": requests - responses,
-        "budget_blocked_count": blocked,
-        "phase_input_token_count_request_attempts": {
-            phase: phase_requests[phase] for phase in ("S0", "S1")
-        },
-        "phase_input_token_count_responses": {
-            phase: phase_responses[phase] for phase in ("S0", "S1")
-        },
-        "phase_successful_input_token_count_responses": {
-            phase: phase_successes[phase] for phase in ("S0", "S1")
-        },
-        "complete": True,
-    }
-
-
 def _environment_overlay_sha256(overlay: Mapping[str, str]) -> str:
     return sha256_bytes(canonical_json({
         "schema": "PMW_PI_ENVIRONMENT_OVERLAY_1",
@@ -813,11 +442,6 @@ def _environment_overlay_sha256(overlay: Mapping[str, str]) -> str:
 
 
 def _is_secret_environment_key(key: str) -> bool:
-    if key in {
-        "PMW_INPUT_TOKEN_COUNT_AUDIT_PATH",
-        "PMW_INPUT_TOKEN_COUNT_REQUEST_CAP",
-    }:
-        return False
     if key.startswith(PROVIDER_ENVIRONMENT_PREFIXES) and any(
         marker in key for marker in SECRET_ENVIRONMENT_MARKERS
     ):
@@ -957,7 +581,6 @@ class PiSessionConfig:
     host_phase_prompt_cap: int = 2
     host_context_steer_cap: int = 2
     provider_request_attempt_cap: int = 516
-    input_token_count_request_cap: int = 516
     single_tool_result_cap_bytes: int = 4_194_304
     cumulative_tool_result_cap_bytes: int = 67_108_864
     prompt_cap_bytes: int = 1_048_576
@@ -1081,7 +704,6 @@ class PiSessionConfig:
             self.host_phase_prompt_cap,
             self.host_context_steer_cap,
             self.provider_request_attempt_cap,
-            self.input_token_count_request_cap,
             self.single_tool_result_cap_bytes,
             self.cumulative_tool_result_cap_bytes,
             self.prompt_cap_bytes,
@@ -1103,12 +725,6 @@ class PiSessionConfig:
             + self.host_context_steer_cap
         ):
             raise ValueError("provider request cap is below the structural upper bound")
-        if self.input_token_count_request_cap < (
-            self.host_phase_prompt_cap
-            + self.tool_call_cap
-            + self.host_context_steer_cap
-        ):
-            raise ValueError("input-token-count request cap is below the structural upper bound")
         if self.context_thresholds.hard_stop_tokens > self.context_window_tokens:
             raise ValueError("context thresholds exceed configured window")
         if self.context_capability_trusted and self.context_capability_receipt is None:
@@ -1157,10 +773,6 @@ class PiSessionConfig:
     @property
     def provider_transport_audit_path(self) -> Path:
         return self.evidence_dir / f"{self.run_id}.provider-transport.jsonl"
-
-    @property
-    def input_token_count_audit_path(self) -> Path:
-        return self.evidence_dir / f"{self.run_id}.input-token-count.jsonl"
 
     @property
     def provider_transport_campaign_id(self) -> str:
@@ -1795,7 +1407,12 @@ def _context_input_hard_gate(
         or type(status) is not str
         or status not in {"HARD_STOP", "UNTRUSTED"}
         or type(stage) is not str
-        or stage not in {"CONTEXT_ENVELOPE", "PROVIDER_PAYLOAD", "INPUT_TOKEN_COUNT"}
+        or stage not in {
+            "CONTEXT_ENVELOPE",
+            "PROVIDER_PAYLOAD",
+            "CONSERVATIVE_CONTEXT_ESTIMATE",
+            "PROVIDER_USAGE",
+        }
         or type(reason) is not str
         or CONTEXT_INPUT_REASON_RE.fullmatch(reason) is None
         or data.get("maximum_input_tokens") != CONTEXT_INPUT_MAXIMUM_TOKENS
@@ -1809,20 +1426,21 @@ def _context_input_hard_gate(
         raise RpcFailure("CONTEXT_UNTRUSTED", "hard gate data semantics")
 
     if status == "HARD_STOP":
-        exact_limit = (
-            stage == "INPUT_TOKEN_COUNT"
-            and reason == "PROVIDER_EXACT_INPUT_LIMIT_REACHED"
+        estimated_limit = (
+            stage == "CONSERVATIVE_CONTEXT_ESTIMATE"
+            and reason == "CONSERVATIVE_CONTEXT_ESTIMATE_LIMIT_REACHED"
             and observed is None
             and type(upper_bound) is int
             and upper_bound >= CONTEXT_INPUT_MAXIMUM_TOKENS
         )
-        count_cap = (
-            stage == "INPUT_TOKEN_COUNT"
-            and reason == "INPUT_TOKEN_COUNT_REQUEST_CAP_REACHED"
+        provider_limit = (
+            stage == "PROVIDER_USAGE"
+            and reason == "PROVIDER_REPORTED_INPUT_LIMIT_REACHED"
             and observed is None
-            and upper_bound is None
+            and type(upper_bound) is int
+            and upper_bound >= CONTEXT_INPUT_MAXIMUM_TOKENS
         )
-        if not exact_limit and not count_cap:
+        if not estimated_limit and not provider_limit:
             raise RpcFailure("CONTEXT_UNTRUSTED", "hard gate stop semantics")
     elif observed is not None or upper_bound is not None:
         raise RpcFailure("CONTEXT_UNTRUSTED", "untrusted gate bounds")
@@ -1856,14 +1474,72 @@ def _failure_classification(code: str) -> str:
         "PROVIDER_REQUEST_BUDGET_EXCEEDED",
         "PROVIDER_EVENT_SEQUENCE_INVALID",
         "PROVIDER_ACCOUNTING_AUDIT_FAILED",
-        "INPUT_TOKEN_COUNT_REQUEST_BUDGET_EXCEEDED",
-        "INPUT_TOKEN_COUNT_ACCOUNTING_AUDIT_FAILED",
-        "INPUT_TOKEN_COUNT_ACCOUNTING_MISMATCH",
+        "PROVIDER_USAGE_EVIDENCE_INVALID",
     }:
         return code
     if code == "RUNTIME_POLICY_VIOLATION" or code == "RUNTIME_ARTIFACT_DRIFT":
         return code
     return "RUNTIME_FAILURE"
+
+
+def _oauth_provider_usage_observation(
+    message: Mapping[str, object],
+    *,
+    config: PiSessionConfig,
+    phase: str,
+    request_ordinal: int,
+) -> dict[str, object]:
+    """Strictly validate one Pi assistant message's provider-reported usage."""
+
+    usage = message.get("usage")
+    stop_reason = message.get("stopReason")
+    if (
+        message.get("role") != "assistant"
+        or message.get("provider") != config.provider
+        or message.get("api") != config.api
+        or message.get("model") != config.model
+        or stop_reason
+        not in {"stop", "length", "toolUse", "error", "aborted", "deferred"}
+        or type(usage) is not dict
+    ):
+        raise RpcFailure("PROVIDER_USAGE_EVIDENCE_INVALID", "message binding")
+    values: dict[str, int] = {}
+    for field in ("input", "output", "cacheRead", "cacheWrite", "totalTokens"):
+        value = usage.get(field)
+        if type(value) is not int or value < 0:
+            raise RpcFailure("PROVIDER_USAGE_EVIDENCE_INVALID", f"usage.{field}")
+        values[field] = value
+    computed_total = (
+        values["input"]
+        + values["output"]
+        + values["cacheRead"]
+        + values["cacheWrite"]
+    )
+    if values["totalTokens"] != computed_total:
+        raise RpcFailure("PROVIDER_USAGE_EVIDENCE_INVALID", "usage.totalTokens")
+    provider_input = values["input"] + values["cacheRead"] + values["cacheWrite"]
+    if provider_input >= config.context_thresholds.hard_stop_tokens:
+        raise RpcFailure(
+            "CONTEXT_HARD_GATE",
+            "PROVIDER_REPORTED_INPUT_LIMIT_REACHED",
+        )
+    return {
+        "schema": "PMW_PI_OAUTH_PROVIDER_USAGE_OBSERVATION_1",
+        "measurement_authority": OAUTH_PROVIDER_USAGE_AUTHORITY,
+        "request_ordinal": request_ordinal,
+        "phase": phase,
+        "provider": config.provider,
+        "api": config.api,
+        "model": config.model,
+        "stop_reason": stop_reason,
+        "provider_uncached_input_tokens": values["input"],
+        "provider_cache_read_tokens": values["cacheRead"],
+        "provider_cache_write_tokens": values["cacheWrite"],
+        "provider_input_tokens": provider_input,
+        "provider_output_tokens": values["output"],
+        "provider_total_tokens": values["totalTokens"],
+        "assistant_message_sha256": sha256_bytes(canonical_json(message)),
+    }
 
 
 class PersistentPiSession:
@@ -1909,30 +1585,16 @@ class PersistentPiSession:
             "complete": False,
         }
         self._provider_transport_audit_error: dict[str, str] | None = None
-        self._input_token_count_accounting: dict[str, object] = {
-            "schema": "PMW_PI_INPUT_TOKEN_COUNT_ACCOUNTING_1",
-            "input_token_count_measurement_point": (
-                INPUT_TOKEN_COUNT_MEASUREMENT_POINT
-            ),
-            "count_endpoint": INPUT_TOKEN_COUNT_ENDPOINT,
-            "audit_path": str(config.input_token_count_audit_path),
-            "audit_sha256": None,
-            "audit_record_count": 0,
-            "audit_chain_head": None,
-            "input_token_count_request_attempts": 0,
-            "input_token_count_responses": 0,
-            "successful_input_token_count_responses": 0,
-            "invalid_input_token_count_responses": 0,
-            "input_token_count_request_errors": 0,
-            "generation_usage_mismatches": 0,
-            "unmatched_input_token_count_request_attempts": 0,
-            "budget_blocked_count": 0,
-            "phase_input_token_count_request_attempts": {"S0": 0, "S1": 0},
-            "phase_input_token_count_responses": {"S0": 0, "S1": 0},
-            "phase_successful_input_token_count_responses": {"S0": 0, "S1": 0},
-            "complete": False,
+        self._oauth_provider_usage_observations: list[dict[str, object]] = []
+        self._oauth_provider_usage_accounting: dict[str, object] = {
+            "schema": OAUTH_PROVIDER_USAGE_SCHEMA,
+            "measurement_authority": OAUTH_PROVIDER_USAGE_AUTHORITY,
+            "provider_usage_observation_count": 0,
+            "maximum_provider_input_tokens": None,
+            "latest_provider_usage": None,
+            "phase_provider_usage_observations": {"S0": 0, "S1": 0},
+            "complete": True,
         }
-        self._input_token_count_audit_error: dict[str, str] | None = None
         self._phase_receipts: list[dict[str, object]] = []
         self._phase_wall_timings: list[dict[str, object]] = []
         self._life_wall_started_monotonic: float | None = None
@@ -2226,8 +1888,8 @@ class PersistentPiSession:
             "provider_transport_accounting": dict(
                 self._provider_transport_accounting
             ),
-            "input_token_count_accounting": dict(
-                self._input_token_count_accounting
+            "oauth_provider_usage_accounting": dict(
+                self._oauth_provider_usage_accounting
             ),
         }
         atomic_json(
@@ -2453,13 +2115,6 @@ class PersistentPiSession:
             >= self.config.provider_request_attempt_cap
         ):
             raise RpcFailure("PROVIDER_REQUEST_BUDGET_EXCEEDED", phase)
-        if (
-            self._input_token_count_accounting["budget_blocked_count"] != 0
-            or self._input_token_count_accounting[
-                "input_token_count_request_attempts"
-            ] >= self.config.input_token_count_request_cap
-        ):
-            raise RpcFailure("INPUT_TOKEN_COUNT_REQUEST_BUDGET_EXCEEDED", phase)
         phase_started_at = utc_now()
         counters_before = self._counter_snapshot()
         phase_digest = hashlib.sha256(b"PMW_PI_PHASE_EVENTS_1\0")
@@ -2589,37 +2244,18 @@ class PersistentPiSession:
                         "PROVIDER_REQUEST_BUDGET_EXCEEDED",
                         "pre-HTTP hook blocked the next request",
                     )
-                if self._input_token_count_accounting["budget_blocked_count"] != 0:
-                    await self._emergency_stop()
-                    raise RpcFailure(
-                        "INPUT_TOKEN_COUNT_REQUEST_BUDGET_EXCEEDED",
-                        "pre-generation count hook blocked the next request",
-                    )
-                count_attempts = self._input_token_count_accounting[
-                    "input_token_count_request_attempts"
-                ]
-                generation_attempts = self._provider_transport_accounting[
-                    "provider_request_attempts"
-                ]
                 if (
-                    self._input_token_count_accounting[
-                        "successful_input_token_count_responses"
-                    ] != count_attempts
-                    or self._input_token_count_accounting[
-                        "input_token_count_request_errors"
-                    ] != 0
-                    or self._input_token_count_accounting[
-                        "generation_usage_mismatches"
-                    ] != 0
-                    or self._input_token_count_accounting[
-                        "unmatched_input_token_count_request_attempts"
-                    ] != 0
-                    or count_attempts != generation_attempts
+                    self._oauth_provider_usage_accounting["complete"] is not True
+                    or self._oauth_provider_usage_accounting[
+                        "provider_usage_observation_count"
+                    ] != self._provider_transport_accounting[
+                        "provider_responses"
+                    ]
                 ):
                     await self._emergency_stop()
                     raise RpcFailure(
-                        "INPUT_TOKEN_COUNT_ACCOUNTING_MISMATCH",
-                        "settled phase count/generation alignment failed",
+                        "PROVIDER_USAGE_EVIDENCE_INVALID",
+                        "settled phase lacks provider-reported usage",
                     )
                 break
 
@@ -2678,8 +2314,8 @@ class PersistentPiSession:
             "provider_transport_accounting": dict(
                 self._provider_transport_accounting
             ),
-            "input_token_count_accounting": dict(
-                self._input_token_count_accounting
+            "oauth_provider_usage_accounting": dict(
+                self._oauth_provider_usage_accounting
             ),
         }
         path = self.config.evidence_dir / f"{self.config.run_id}.{phase.lower()}.json"
@@ -2687,6 +2323,41 @@ class PersistentPiSession:
         receipt["receipt_sha256"] = sha256_file(path)
         self._phase_receipts.append(receipt)
         return receipt
+
+    def _refresh_oauth_provider_usage_accounting(self) -> None:
+        phase_counts = Counter(
+            str(row["phase"]) for row in self._oauth_provider_usage_observations
+        )
+        maximum = max(
+            (
+                int(row["provider_input_tokens"])
+                for row in self._oauth_provider_usage_observations
+            ),
+            default=None,
+        )
+        self._oauth_provider_usage_accounting = {
+            "schema": OAUTH_PROVIDER_USAGE_SCHEMA,
+            "measurement_authority": OAUTH_PROVIDER_USAGE_AUTHORITY,
+            "provider_usage_observation_count": len(
+                self._oauth_provider_usage_observations
+            ),
+            "maximum_provider_input_tokens": maximum,
+            "latest_provider_usage": (
+                dict(self._oauth_provider_usage_observations[-1])
+                if self._oauth_provider_usage_observations
+                else None
+            ),
+            "phase_provider_usage_observations": {
+                phase: phase_counts[phase] for phase in ("S0", "S1")
+            },
+            "complete": (
+                len(self._oauth_provider_usage_observations)
+                == max(
+                    self._provider_response_count,
+                    int(self._provider_transport_accounting["provider_responses"]),
+                )
+            ),
+        }
 
     def _record_event(self, frame: Mapping[str, object], *, phase: str) -> None:
         event_type = frame.get("type")
@@ -2717,6 +2388,20 @@ class PersistentPiSession:
                         "PROVIDER_EVENT_SEQUENCE_INVALID",
                         "assistant response without turn_start",
                     )
+                try:
+                    observation = _oauth_provider_usage_observation(
+                        message,
+                        config=self.config,
+                        phase=phase,
+                        request_ordinal=self._provider_response_count + 1,
+                    )
+                except RpcFailure:
+                    self._oauth_provider_usage_accounting = {
+                        **self._oauth_provider_usage_accounting,
+                        "complete": False,
+                    }
+                    raise
+                self._oauth_provider_usage_observations.append(observation)
                 self._provider_response_count += 1
                 self._phase_provider_responses[phase] += 1
                 self._provider_request_open = False
@@ -2725,6 +2410,7 @@ class PersistentPiSession:
                     and bool(message.get("errorMessage"))
                 ):
                     self._provider_error_response_count += 1
+                self._refresh_oauth_provider_usage_accounting()
         elif event_type in {"turn_end", "agent_settled"} and self._provider_request_open:
             raise RpcFailure(
                 "PROVIDER_EVENT_SEQUENCE_INVALID",
@@ -2792,15 +2478,6 @@ class PersistentPiSession:
 
     async def _send_frozen_steer(self, kind: str, message: str) -> None:
         self._refresh_provider_transport_audit()
-        if (
-            self._input_token_count_accounting["budget_blocked_count"] != 0
-            or self._input_token_count_accounting[
-                "input_token_count_request_attempts"
-            ] >= self.config.input_token_count_request_cap
-        ):
-            raise RpcFailure(
-                "INPUT_TOKEN_COUNT_REQUEST_BUDGET_EXCEEDED", "context steer cap"
-            )
         if sum(self._steer_counts.values()) >= self.config.host_context_steer_cap:
             raise RpcFailure("PROVIDER_REQUEST_BUDGET_EXCEEDED", "context steer cap")
         response = await self.rpc.call("steer", {"message": message})
@@ -2817,38 +2494,13 @@ class PersistentPiSession:
                 request_cap=self.config.provider_request_attempt_cap,
             )
             self._provider_transport_audit_error = None
+            self._refresh_oauth_provider_usage_accounting()
         except RpcFailure as exc:
             self._provider_transport_accounting = {
                 **self._provider_transport_accounting,
                 "complete": False,
             }
             self._provider_transport_audit_error = {
-                "code": exc.code,
-                "detail": exc.detail,
-            }
-            raise
-        try:
-            overlay = self.config.environment_overlay
-            self._input_token_count_accounting = read_input_token_count_audit(
-                self.config.input_token_count_audit_path,
-                life_id=self.config.run_id,
-                campaign_id=self.config.provider_transport_campaign_id,
-                request_cap=self.config.input_token_count_request_cap,
-                credential_file_sha256=self.config.credential.sha256,
-                tls_ca_bundle_sha256=str(
-                    overlay.get("PMW_INPUT_COUNT_TLS_CA_BUNDLE_SHA256", "")
-                ),
-                http_proxy=str(overlay.get("HTTP_PROXY", "")),
-                https_proxy=str(overlay.get("HTTPS_PROXY", "")),
-                no_proxy=str(overlay.get("NO_PROXY", "")),
-            )
-            self._input_token_count_audit_error = None
-        except RpcFailure as exc:
-            self._input_token_count_accounting = {
-                **self._input_token_count_accounting,
-                "complete": False,
-            }
-            self._input_token_count_audit_error = {
                 "code": exc.code,
                 "detail": exc.detail,
             }
@@ -2900,8 +2552,8 @@ class PersistentPiSession:
                 for phase in ("S0", "S1")
             },
             "provider_transport": dict(self._provider_transport_accounting),
-            "input_token_count_transport": dict(
-                self._input_token_count_accounting
+            "oauth_provider_usage": dict(
+                self._oauth_provider_usage_accounting
             ),
             "tool_calls": self._tool_calls,
             "phase_tool_calls": {
@@ -2968,21 +2620,15 @@ class PersistentPiSession:
                 "logical_attempt_event": "turn_start",
                 "logical_completion_event": "assistant_message_end",
             },
-            "input_token_count_request_accounting_caps": {
-                "input_token_count_request_attempts": (
-                    self.config.input_token_count_request_cap
-                ),
-                "measurement_point": INPUT_TOKEN_COUNT_MEASUREMENT_POINT,
-                "count_endpoint": INPUT_TOKEN_COUNT_ENDPOINT,
-                "cap_enforcement": INPUT_TOKEN_COUNT_CAP_ENFORCEMENT,
-                "pre_generation_hook": "before_provider_request",
-                "independent_from_generation_attempt_cap": True,
+            "oauth_context_usage_evidence": {
+                "pre_generation_estimate_hook": "before_provider_request",
+                "post_response_usage_hook": "message_end",
+                "measurement_authority": OAUTH_PROVIDER_USAGE_AUTHORITY,
+                "operational_maximum_input_tokens": CONTEXT_INPUT_MAXIMUM_TOKENS,
+                "independent_input_count_request": False,
             },
             "provider_transport_audit_path": str(
                 self.config.provider_transport_audit_path
-            ),
-            "input_token_count_audit_path": str(
-                self.config.input_token_count_audit_path
             ),
             "phase_timeout_seconds": {
                 "S0": self.config.s0_phase_timeout_seconds,
@@ -3090,14 +2736,6 @@ class PersistentPiSession:
                     "detail": "transport hook blocked the next request",
                 }
                 effective_classification = "PROVIDER_REQUEST_BUDGET_EXCEEDED"
-            if self._input_token_count_accounting["budget_blocked_count"] != 0:
-                effective_failure = {
-                    "code": "INPUT_TOKEN_COUNT_REQUEST_BUDGET_EXCEEDED",
-                    "detail": "count hook blocked the next request",
-                }
-                effective_classification = (
-                    "INPUT_TOKEN_COUNT_REQUEST_BUDGET_EXCEEDED"
-                )
         except RpcFailure as exc:
             if effective_failure is None:
                 effective_failure = {"code": exc.code, "detail": exc.detail}
@@ -3166,47 +2804,18 @@ class PersistentPiSession:
                 self._provider_transport_accounting
             ),
             "provider_transport_audit_error": self._provider_transport_audit_error,
-            "input_token_count_request_measurement_point": (
-                INPUT_TOKEN_COUNT_MEASUREMENT_POINT
+            "oauth_provider_usage_measurement_authority": (
+                OAUTH_PROVIDER_USAGE_AUTHORITY
             ),
-            "input_token_count_request_attempt_count": (
-                self._input_token_count_accounting[
-                    "input_token_count_request_attempts"
-                ]
+            "oauth_provider_usage_accounting_complete": (
+                self._oauth_provider_usage_accounting["complete"] is True
             ),
-            "input_token_count_response_count": self._input_token_count_accounting[
-                "input_token_count_responses"
-            ],
-            "successful_input_token_count_response_count": (
-                self._input_token_count_accounting[
-                    "successful_input_token_count_responses"
-                ]
+            "oauth_provider_usage_accounting": dict(
+                self._oauth_provider_usage_accounting
             ),
-            "invalid_input_token_count_response_count": (
-                self._input_token_count_accounting[
-                    "invalid_input_token_count_responses"
-                ]
+            "oauth_provider_usage_observations": list(
+                self._oauth_provider_usage_observations
             ),
-            "input_token_count_request_error_count": (
-                self._input_token_count_accounting[
-                    "input_token_count_request_errors"
-                ]
-            ),
-            "input_token_count_generation_usage_mismatch_count": (
-                self._input_token_count_accounting["generation_usage_mismatches"]
-            ),
-            "unmatched_input_token_count_request_attempt_count": (
-                self._input_token_count_accounting[
-                    "unmatched_input_token_count_request_attempts"
-                ]
-            ),
-            "input_token_count_accounting_complete": (
-                self._input_token_count_accounting["complete"] is True
-            ),
-            "input_token_count_accounting": dict(
-                self._input_token_count_accounting
-            ),
-            "input_token_count_audit_error": self._input_token_count_audit_error,
             "phase_order": [row["phase"] for row in self._phase_receipts],
             "profile_probe": self._profile_receipt,
             "phase_receipts": self._phase_receipts,

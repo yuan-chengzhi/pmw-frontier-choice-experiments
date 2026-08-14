@@ -112,21 +112,41 @@ S0 prompt and, after the barrier, an S1 prompt into that same session. Tool
 results can cause many provider requests, so two host prompts never mean two
 model calls.
 
-Before every generation, the first awaited provider hook freezes one immutable
-generation request, projects precisely the fields that affect tokenization, and
-sends that projection to OpenAI's `/v1/responses/input_tokens` endpoint. It
-records both payload hashes and dispatches the frozen generation request only
-when the exact count is strictly below 922,000 tokens. Thus 921,999 passes and
-922,000 is blocked. The completed generation's provider-reported input usage
-must equal the count; a malformed count, payload ambiguity, or usage mismatch
-fails closed without retry.
+The provider route is the existing account-based `openai-codex` OAuth adapter
+over SSE; no API key is requested or exposed to a life. Before every generation,
+the awaited context hooks bind the exact context-message projection and
+provider-payload hashes, sample Pi's heuristic current-context estimate, and
+on the first request add the outgoing instructions/tools UTF-8-byte upper
+bound. Dispatch is blocked when the combined bound reaches 325,000 tokens.
+After valid provider usage establishes a prefix-inclusive base, the static
+surface is not added again. Soft landing begins at 280,000 with a
+checkpoint steer and 300,000 with a finalize steer. The account route has no
+independent exact preflight token-count endpoint, so this is a conservative
+operational estimate gate rather than a provider hard-limit measurement.
 
-Count calls and generation calls are independent provider operations with
-separate hash-chained audit files and separate 516-per-life caps. C0 authorizes
-516 of each; M01 authorizes 2,064 of each. Each attempt record is durably written
-before its own HTTP dispatch. Hook-observed responses, logical assistant errors,
-and unmatched attempts are reported separately for the relevant ledger; a
-failed count can consume a count attempt while producing no generation attempt.
+After each response, the extension binds `openai-codex` provider-reported
+input/cache/output usage to the same request. There is one provider-operation
+ledger: generation attempts, capped at 516 per life (516 for C0 and 2,064 total
+for M01). Each attempt is durably written before HTTP dispatch; transport
+responses, logical assistant errors, provider-usage observations and unmatched
+attempts remain distinguishable. Retry, compaction and replacement are disabled.
+OAuth refresh is made unnecessary in the expected run by the required validity
+window, but is not claimed to be physically disabled. The owner-held OAuth file
+path and digest are checked at every context, pre-provider and assistant-end
+hook, so credential drift fails closed; unchanged bytes are not an absolute
+wire-level proof that no refresh request occurred.
+
+A separately consented fresh-session canary must observe one accepted
+345,000--355,000-token input before launch. That is a lower-bound observation,
+not a stable limit. Pi's configured 372,000 window is catalog metadata with the
+same caveat. The configured 128,000 maximum-output value is also not claimed as
+a provider request cap: the OAuth adapter does not guarantee that enforcement,
+so output usage is recorded post-response.
+The canary starts in a fresh owner-only empty cwd, rejects campaign-local `.pi`,
+and binds the Node file, Pi installation tree, and both model catalogs. Its only
+extension records logical provider hooks plus every raw Undici request without
+headers or bodies; PASS and later M01 validation require one matching POST and
+zero auxiliary requests, backed by a retained owner-only sanitized audit.
 
 The 15,600,000-ms research wall limit is likewise one cumulative limit, not a
 fresh timer for each phase. Its monotonic watchdog starts immediately before
@@ -166,7 +186,7 @@ control calls still pass through the same sequential authority.
 | Safe web search/fetch/download | 3 | audit current literature and retrieve public evidence without exposing credentials or giving the shell direct network access |
 | Long-job start/status/cancel | 3 | run bounded SAT, graph search, CAS, compilation, or certificate generation beyond one model tool turn |
 | `bash` | 1 | use Git, Lean, compilers, scripts, and the pinned offline Python kit inside the private workspace |
-| `context_status` | 1 | inspect measured context occupancy and decide when to checkpoint or finish; an awaited exact `/v1/responses/input_tokens` gate independently requires the same immutable projected request to count below 922,000 before generation |
+| `context_status` | 1 | inspect Pi-estimated occupancy and the trusted OAuth receipt; soft actions occur at 280k/300k, while a separate awaited hook adds a first-request provider-static UTF-8 upper bound and blocks the combined bound at 325k before generation; provider usage is recorded afterward |
 | `pi-lean-tools` scouts | 7 | search Mathlib declarations/premises, check names and snippets, try tactics, query Loogle, and explain Lean errors |
 | **Total** | **33** | |
 
@@ -259,13 +279,15 @@ campaign commit and frozen projection:
    three audited targets' independent red-team evidence also passes, and the
    resulting tier-preserving apparatus attestations are committed in the clean
    campaign tree;
-3. a separately consented direct-provider canary attests the intended 1M route;
+3. a separately consented fresh `openai-codex` OAuth/SSE canary attests one
+   accepted 345k--355k input as a lower bound only;
 4. a pinned context-safety manifest is derived from that receipt;
-5. valid provider credentials are available in the isolated Pi profile;
-6. treatment-specific billing consent and launch authorization bind both
-   provider-operation ledgers, the exact input boundary, retained-evidence
-   budgets, and the workspace quota;
+5. the isolated Pi profile's account OAuth identity, SSE policy, remaining
+   validity window and owner-held credential digest pass;
+6. treatment-specific account-use consent and launch authorization bind the
+   516-per-life generation-attempt cap, the 325k operational estimate gate,
+   retained-evidence budgets, and the workspace quota;
 7. the operator supplies the exact one-shot consumption confirmation.
 
-C0 and M01 require separate authorization and settlement. Passing C0 does not
-automatically authorize M01.
+C0 and M01 require separate authorization and settlement. C0 is optional and
+is not an M01 prerequisite; passing it does not automatically authorize M01.

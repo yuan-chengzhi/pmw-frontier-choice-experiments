@@ -38,11 +38,15 @@ measurements are usable, and `hard_stop_tokens <= context_window_tokens`.
 Otherwise the status is `UNTRUSTED`. In particular, a catalog window without a
 capability receipt is never promoted to trusted capacity.
 
-## Soft-landing configuration; no fallback
+## OAuth soft landing and operational boundary; no fallback
 
 The agent-visible occupancy thresholds come only from one of the following
-configuration modes. They are distinct from the independently frozen
-922,000-token provider-input hard gate described below.
+configuration modes. For this treatment they are frozen at 280,000 tokens for
+checkpointing, 300,000 for finalization, and 325,000 for the pre-dispatch hard
+operational stop. The first two are soft-landing actions. The last is a
+fail-closed request boundary. It uses Pi's heuristic current-context estimate
+plus a conservative first-request static-prefix upper bound rather than an
+exact provider-side token count.
 
 Manifest mode sets `PMW_CONTEXT_SAFETY_MANIFEST` to either a dedicated manifest
 and sets `PMW_CONTEXT_SAFETY_MANIFEST_SHA256` to the exact lowercase SHA-256 of
@@ -66,10 +70,11 @@ that file:
 
 or the campaign manifest with the same object nested at
 `runtime.context_safety`. The zeros above are placeholders and are invalid;
-launch preparation must replace them with strictly increasing positive values
-derived from the accepted canary. Relative receipt paths resolve from the
-manifest directory. A manifest without the external hash pin is untrusted; a
-receipt cannot establish trust by editing the manifest that pins it. A dedicated
+launch preparation replaces them with the frozen `280000`, `300000`, and
+`325000` values after binding the accepted canary. Relative receipt paths
+resolve from the manifest directory. A manifest without the external hash pin
+is untrusted; a receipt cannot establish trust by editing the manifest that
+pins it. A dedicated
 frozen safety manifest is preferred when the provider probe itself binds the
 campaign manifest, avoiding a circular campaign-hash/receipt-hash dependency.
 
@@ -95,25 +100,46 @@ required by readiness and may be present):
 
 ```json
 {
-  "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_1",
+  "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_2",
   "status": "PASS",
   "provider": "<active Pi provider>",
   "model": "<active Pi model id>",
   "api": "<active Pi API adapter>",
   "base_url": "<active Pi base URL>",
-  "context_window_tokens": "<attested exact integer>",
-  "generation_transport": "DIRECT_OPENAI_RESPONSES_HOST_V1",
-  "measurement_authority": "OPENAI_RESPONSES_PROVIDER_REPORTED_USAGE"
+  "auth_type": "oauth",
+  "capability": "OAUTH_CODEX_345K_SERVER_OBSERVED_INPUT_ACCEPTED",
+  "observed_input_tokens": "<integer from 345000 through 355000>",
+  "configured_context_window_tokens": 372000,
+  "operational_input_cap_tokens": 325000,
+  "generation_transport": "PI_RPC_OPENAI_CODEX_OAUTH_SSE",
+  "measurement_authority": "OPENAI_CODEX_PROVIDER_REPORTED_USAGE"
 }
 ```
 
 Trust requires a non-symlink bounded regular file, exact SHA-256 equality,
-`PASS`, the frozen direct-OpenAI capability name, exact provider/model/API/base
-URL equality with Pi's active model, exact window equality with
-`getContextUsage().contextWindow`, and the probe's no-retry/no-tool/no-compaction
-sentinel semantics. This code verifies a frozen receipt; it does not establish
-the external authority that created it. That authority, the receipt hash, and
-the externally pinned safety-manifest hash belong to prelaunch review.
+`PASS`, the frozen OAuth capability name, exact `openai-codex` provider,
+`openai-codex-responses` API, model and ChatGPT backend URL, exact configured
+window equality with `getContextUsage().contextWindow`, and the probe's
+single-call/no-retry/no-tool/no-compaction/no-session-reuse sentinel semantics.
+The canary runs in a newly created owner-only empty directory rather than the
+campaign checkout and rejects any campaign-local `.pi` override. Consent,
+attempt, and PASS receipt all bind the actual Node file, complete Pi
+installation tree, `models.json`, `models-store.json`, and the dedicated audit
+extension. That no-tool extension records both the logical
+`before_provider_request`/`after_provider_response` hooks and every Node Undici
+request creation without reading headers or bodies. PASS requires exactly one
+logical request, one successful response, and one raw `POST` to
+`https://chatgpt.com/backend-api/codex/responses`, with no other raw HTTP
+request. Its sanitized owner-only JSONL remains at
+`.launch/context-canary-transport-audit.jsonl`; the receipt binds its hash and
+launch/readiness/runtime setup reparse it independently.
+The receipt binds an account-ID hash, not an API key. It attests only that one
+fresh OAuth/SSE Pi session returned all three sentinels with provider-reported
+input usage in the 345,000--355,000 range. It neither locates a degradation
+point nor establishes a 372,000-token backend limit. This code verifies a
+frozen receipt; it does not establish the external authority that created it.
+That authority, the receipt hash, and the externally pinned safety-manifest
+hash belong to prelaunch review.
 
 ## Host-side decision boundary
 
@@ -143,49 +169,76 @@ does not contain steering prose and does not enact any action. Runner wiring,
 poll cadence, message wording, process termination, and receipt persistence are
 separate treatment and runtime decisions.
 
-## Provider-input hard gate
+## OAuth pre-dispatch operational gate
 
-Pi's `getContextUsage()` may use a `chars / 4` estimate for trailing messages,
-so it is useful for early checkpoint/finalize notices but is not the authority
-for sending the next provider request. Before every generation, the first
-pinned awaited `before_provider_request` handler therefore derives one plain,
-immutable generation payload and the provider-defined count projection of that
-same payload. It sends the projection to the exact OpenAI endpoint:
+The account-OAuth backend does not expose the direct API's
+`/responses/input_tokens` preflight endpoint. This treatment therefore makes no
+exact pre-dispatch provider-count claim and performs zero count requests.
+Pi's heuristic `getContextUsage()` may estimate trailing messages, but it is the only
+available synchronous input signal on this route. A local audit of the pinned
+Pi 0.84.1 implementation found an important first-request distinction:
+`AgentSession.getContextUsage()` calls `estimateContextTokens(this.messages)`,
+and the no-assistant-usage branch sums messages only. The system prompt and
+active tool schemas are added later by the pinned `openai-codex-responses`
+adapter as the provider payload's `instructions` and `tools`. Therefore raw Pi
+usage alone is not a sound first-request upper bound.
+
+The awaited provider hook closes that gap without a network count request. It
+validates the outgoing `instructions` against Pi's effective system prompt,
+requires a nonempty outgoing tool surface, serializes exactly
+`{instructions, tools}`, and uses its UTF-8 byte length as a conservative token
+upper bound. Since every encoded token consumes at least one byte, this may
+over-count but does not under-count that serialized static surface. After one
+assistant response has supplied valid provider usage, Pi's next estimate is
+rooted in that usage and already contains the prefix, so the static upper bound
+is no longer added. The campaign also requires the pinned receipt, the 372,000
+configured catalog window, and all context inputs to remain trusted.
+
+Before every generation, the awaited request hooks reject unsupported
+modalities, hash the exact context-message projection and provider payload,
+and sample Pi's current context usage. The dispatch predicate is:
 
 ```text
-POST https://api.openai.com/v1/responses/input_tokens
+pi_context_estimate
+  + (provider_static_surface_utf8_bytes if no authoritative provider prefix
+     has yet been observed, else 0)
+  < 325,000
 ```
 
-The count request retains exactly the fields that can affect input tokenization.
-The generation request retains those fields plus frozen generation-only fields,
-including `stream=true`, `store=false`, `max_output_tokens=128000`, and explicit
-`truncation=disabled`. Unknown fields, accessors, mutable/non-JSON data,
-unsupported modalities, credential or TLS-pin drift, a malformed count
-response, and any payload-construction ambiguity all fail closed. The count and
-generation SHA-256 values are recorded together, and the handler returns the
-exact immutable generation clone that it hashed; it does not re-read the
-original mutable object after the count.
+The combined conservative upper bound may be 324,999 and pass; 325,000 is
+blocked. On the first request, raw Pi usage below 325,000 can therefore still be
+blocked once the static surface is included. Missing trust, an unusable
+estimate, missing or drifted provider instructions/tools, a
+message/payload-chain ambiguity, static-context drift, or a pending request
+without its prior usage proof also blocks before generation. A passing check
+appends a `pmw-context-input-proof` custom session entry binding the raw Pi
+usage, exact provider-static-surface hash and UTF-8 byte count, whether that
+upper bound was applied, combined conservative upper bound, request ordinal,
+message/payload hashes, configured window, operational cap and
+capability-receipt hash. A stop appends the reserved hard-gate evidence and
+latches the life closed. Failure to persist an estimate, usage proof, or hard-
+gate entry terminates the Pi process with apparatus-reserved exit code 86, so
+it cannot later settle clean. Pi custom entries do not participate in model context.
 
-The dispatch predicate is strictly:
+After the assistant message, the extension validates the `openai-codex`
+provider-reported input, cache-read, cache-write, output and total usage and
+appends a `pmw-context-provider-usage-proof` entry bound to the same request
+ordinal and hashes. It also records the pre-dispatch conservative upper bound
+and the provider-input difference from it; the difference may be negative
+because UTF-8 bytes deliberately over-bound static tokens. This is
+authoritative post-response observation, not an exact pre-dispatch oracle.
+Invalid or missing usage, a broken request/response chain, or
+provider-reported input at or above 325,000 latches the gate and prevents
+another generation. None of these failures is repaired by a retry.
 
-```text
-provider_exact_input_tokens < 922,000
-```
-
-Thus 921,999 is accepted and 922,000 is blocked. Equality is not a passing
-boundary, and there is no UTF-8 byte estimate or structural-margin substitute
-for this decision. The extension calls Pi's official abort and returns the
-frozen blocked payload before any generation attempt when the exact count is at
-or over the boundary, unavailable, malformed, or otherwise untrusted.
-
-Every successful count appends a `pmw-context-input-proof` custom session entry
-before generation is authorized. Every stop appends one
-`pmw-context-input-hard-gate` entry. Pi custom entries do not participate in
-model context. After the assistant response, provider-reported generation input
-usage (uncached plus cache-read plus cache-write tokens) must equal the count
-endpoint's result. A mismatch appends `GENERATION_USAGE_MISMATCH`, latches the
-gate `UNTRUSTED`, and prevents another generation; it is never repaired by a
-retry.
+The Pi model catalog is configured with a 372,000-token context window and a
+128,000-token maximum-output value. The former is catalog metadata, not a
+backend hard-limit claim. The `openai-codex` adapter does not guarantee that
+the latter is sent as a provider request cap, so the campaign records it as
+runtime configuration and observes output usage after the response; it does
+not claim provider-side 128,000-token enforcement. The canary separately
+requires its deliberately short response to be at most 512 tokens as a
+post-hoc check, not as a request-cap guarantee.
 
 Extension load order is frozen as:
 
@@ -193,39 +246,44 @@ Extension load order is frozen as:
 context-status.ts -> frontier-tools.ts -> lean-tools.ts
 ```
 
-The context handler completes the exact count and durable input proof before the
-transport-attempt handler records a generation attempt. On gate failure it
-returns an exact blocked sentinel; the transport handler recognizes that
-sentinel and records no generation attempt.
+The context handler completes the estimate proof before the transport-attempt
+handler records a generation attempt. On gate failure it returns an exact
+blocked sentinel; the transport handler recognizes that sentinel and records
+no generation attempt.
 
-## Two independent provider-operation ledgers
+## One generation ledger plus provider-usage evidence
 
-The count call and the generation call are independent provider requests with
-independent caps and independent owner-only, hash-chained audit files. They are
-not collapsed into a single request count:
+There is one provider-operation family: the generation call. The Pi estimate is
+local context telemetry, and the post-response usage object is evidence about
+that generation; neither is an additional provider request.
 
-| Operation | Frozen endpoint | Per life | C0 total | M01 total |
+| Operation | Transport | Per life | C0 total | M01 total |
 |---|---|---:|---:|---:|
-| exact input count | `/v1/responses/input_tokens` | 516 | 516 | 2,064 |
-| generation | `/v1/responses` | 516 | 516 | 2,064 |
+| generation | Pi RPC through `openai-codex` OAuth/SSE | 516 | 516 | 2,064 |
 
-Consequently the saturated combined outbound-operation ceilings are 1,032 for
-C0 and 4,128 for M01, although a normal run should use far fewer. Billing
-consent and launch authorization acknowledge both ledgers separately.
+Treatment account-use consent and launch authorization acknowledge this
+generation-attempt cap. The canary is a separate one-call authorization and is
+not charged to C0 or M01.
 
-For each operation, its canonical attempt record is written and `fsync`ed
-before that operation's HTTP dispatch. Neither operation has an automatic
-retry. The input-count audit binds campaign, life, phase, endpoint, cap,
-credential-file hash, TLS-CA hash, proxy policy, both payload hashes, ordinals,
-status, and its record chain. The generation audit separately binds the
-pre-HTTP generation attempt and response. A count failure can therefore consume
-one count attempt while producing no generation attempt, without being hidden
-as an unmatched generation call.
+Each canonical generation-attempt record is written and `fsync`ed before HTTP
+dispatch. The owner-only hash chain binds campaign, life, phase, cap, ordinal,
+status and request/response accounting without storing credentials or model
+text. The response hook records transport responses separately from Pi logical
+turn and assistant-message events. Local failure can therefore leave an
+unmatched attempt without being mislabeled as a completed or billed response.
+There is no automatic retry, replacement session or compaction. Launch requires
+enough OAuth validity for the authorized wall bound, so refresh is not expected,
+but Pi's adapter refresh path is not claimed to be physically disabled. The
+owner-held OAuth path and digest are rechecked at every context, pre-provider
+and assistant-end hook; drift fails closed. An unchanged file is not an
+absolute raw-network proof that no refresh request occurred.
+The pre-provider check runs after Pi resolves auth but before generation HTTP,
+so a refresh rewrite is stopped before the charged generation dispatch even
+though an earlier refresh-network attempt cannot be ruled out from this evidence.
 
-Clean successful settlement requires one successful exact count for every
-generation attempt, complete response chains for both ledgers, no malformed or
-invalid count response, no request error, and no count/generation usage
-mismatch. Missing, altered, partial, unbound, or over-cap audit evidence fails
+Clean successful settlement requires complete generation attempt/response
+chains and one valid provider-usage observation for every completed response.
+Missing, altered, partial, unbound, over-cap, or unmatched evidence fails
 closed.
 
 The host independently validates the reserved stop-entry schema and bounds.
@@ -241,9 +299,10 @@ Run the isolated tests without network or model calls:
 python3 -m unittest tests.test_context_status tests.test_context_input_gate -v
 ```
 
-The tests cover arbitrary injected thresholds, exact boundaries, missing trust,
-unavailable usage, monotonicity, one-shot decisions, jumps, terminal states,
-the 921,999/922,000 strict boundary, count-before-generation ordering,
-count/generation payload binding, independent count-budget exhaustion,
-count/generation usage mismatch, adversarial payload shapes, mutation
-isolation, and fail-before-generation behavior.
+The tests cover the pinned 280,000/300,000/325,000 thresholds, exact operational
+boundaries, the first-request static-prefix addition, no later prefix
+double-counting, provider-instruction drift, missing trust, unavailable usage,
+monotonicity, one-shot decisions, jumps, terminal states,
+estimate-before-generation ordering, message/payload hash binding, zero
+count-request semantics, provider-usage proof chaining, adversarial payload
+shapes, mutation isolation, and fail-before-generation behavior.

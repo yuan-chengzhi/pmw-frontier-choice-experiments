@@ -1,7 +1,6 @@
-# Frontier-choice treatment v2: fourteen-target selection
+# Frontier-choice treatment v3: fourteen-target selection over account OAuth
 
-Status: implemented and under offline apparatus validation; charged launch is
-separately gated.
+Status: implemented; every charged entrypoint is separately gated.
 
 ## 1. Boundary
 
@@ -18,6 +17,9 @@ structurally fixed degree--diameter `(3,9)` target; M01 exposes all fourteen.
 Experimental eligibility is not strict activation. Neither S0 nor S1 may start
 merely because a card is present: verifier, context-capability, credential,
 consent and authorization gates remain independent.
+C0 is an optional separately authorized apparatus treatment, not an M01
+prerequisite. A valid OAuth canary plus M01's own complete gates may authorize
+M01 directly.
 
 ## 2. Neutral portfolio projection
 
@@ -67,7 +69,7 @@ reads those from the admitted session state and constructs the canonical ballot.
 ## 4. Barrier
 
 No S0 ballot becomes peer-readable until every expected life has sealed one
-valid ballot. The release record binds the complete ballot-set hash. This v2
+valid ballot. The release record binds the complete ballot-set hash. This v3
 treatment is all-or-nothing before S1: a profile/S0 failure, missing ballot, or
 barrier deadline aborts the full wave. Missing, duplicate, mutable, or
 prematurely visible ballots are never released, substituted, or silently
@@ -144,25 +146,39 @@ different target or stop the whole portfolio by accident.
 
 ## 7. Context and terminal behavior
 
-Before a charged treatment, a separately authorized direct-provider canary
-must establish the intended 1M route. Runtime exposes `context_status` for
-agent awareness and a host soft landing for checkpoint/finalize steering. A
-synchronous awaited Pi extension gate independently sends the count-affecting
-projection of the same immutable generation request to
-`/v1/responses/input_tokens` before every generation. It dispatches generation
-only for an exact provider count strictly below 922,000 tokens: 921,999 is
-accepted and 922,000 is blocked. The count and generation payload hashes are
-bound before dispatch, and the returned generation usage must match the count;
-any ambiguity or mismatch fails closed. A model-invoked gauge alone is not
-sufficient. Compaction and retry remain disabled unless a new treatment
-versions them explicitly.
+Before a charged treatment, a separately authorized fresh Pi RPC canary must
+establish that the pinned `openai-codex` account-OAuth/SSE route accepted one
+345k--355k-token input. This is lower-bound evidence, not a measurement of the
+backend's hard or stable limit. Runtime exposes `context_status` for agent
+awareness and a host soft landing at 280k/300k. Independently of whether the
+agent calls that tool, a synchronous awaited Pi extension gate freezes the
+generation message projection, records Pi's current context-usage estimate,
+adds an exact provider-static-surface UTF-8-byte upper bound until the first
+authoritative provider prefix has been observed, and blocks dispatch when the
+combined upper bound reaches the conservative 325k operational cap. The
+configured 372k context window is catalog metadata, not a
+backend-limit claim. The configured 128k maximum-output value is also catalog
+and runtime identity, not a claimed provider request cap: the OAuth adapter does
+not guarantee that enforcement, and usage is observed only after the response.
 
-Exact-count calls and generation calls are independent provider operations with
-separate owner-only audit chains and separate 516-per-life caps. Each ledger is
-authorized for 516 operations in C0 and 2,064 in M01. Its attempt record is
-durably written before the corresponding HTTP dispatch; neither operation is
-retried. Clean settlement requires complete, aligned count/generation evidence
-and zero usage mismatches.
+The canary runs from a newly created owner-only empty cwd and fails before its
+attempt if the campaign checkout contains a project-level `.pi`. Its consent,
+attempt, and PASS receipt bind the actual Node executable, complete Pi
+installation tree, both model catalog files, and a dedicated no-tool audit
+extension. The retained owner-only audit records the logical provider hooks
+and every raw Undici request creation (method/origin/path only, never headers or
+body). PASS requires exactly one raw request to the frozen ChatGPT Codex SSE
+endpoint and no unknown or auxiliary HTTP request; M01 preflight reparses the
+audit and rechecks every runtime pin.
+
+After every successful response, the same extension records provider-reported
+OAuth usage and binds it to the frozen request projection. This post-hoc usage
+is authoritative observation but cannot serve as a pre-dispatch exact-count
+oracle. Generation attempts have one owner-only durable audit chain and a
+516-per-life cap (516 in C0, 2,064 total in M01); each attempt is recorded before
+HTTP dispatch and is never automatically retried. Compaction and replacement
+remain disabled. Clean settlement requires complete generation and provider-
+usage evidence, with no unmatched successful response.
 
 One 15,600,000-ms monotonic wall budget covers the complete research life. It
 starts immediately before S0 execution, continues through idle barrier wait,
@@ -190,7 +206,7 @@ unreviewed runtime default.
 Readiness is fail-closed. It requires the exact fourteen-card `3 + 11`
 experimental projection, a valid frozen verifier path and readiness attestation
 for every card, preservation of the stronger independent red-team status for
-the three audited cards, a valid direct-OpenAI 1M capability receipt, a
+the three audited cards, a valid OAuth 345k observed lower-bound receipt, a
 capability-bound context manifest, valid runtime identity, and an unconsumed
 treatment authorization. A readiness PASS for an experimental verifier does
 not manufacture the independent receipts required for strict activation. A

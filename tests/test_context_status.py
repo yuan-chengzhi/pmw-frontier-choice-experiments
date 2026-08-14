@@ -12,8 +12,14 @@ from host.context_status import (
     ContextStatus,
     ContextThresholds,
     HostAction,
+    OAUTH_API,
+    OAUTH_BASE_URL,
+    OAUTH_CONTEXT_CAPABILITY,
+    OAUTH_CONTEXT_WINDOW_TOKENS,
+    OAUTH_PROVIDER,
     classify_context,
     load_thresholds,
+    pinned_oauth_thresholds,
 )
 
 
@@ -29,6 +35,25 @@ def observation(
 
 
 class ThresholdTests(unittest.TestCase):
+    def test_frozen_oauth_context_contract(self) -> None:
+        self.assertEqual(
+            OAUTH_CONTEXT_CAPABILITY,
+            "OAUTH_CODEX_345K_SERVER_OBSERVED_INPUT_ACCEPTED",
+        )
+        self.assertEqual(
+            (OAUTH_PROVIDER, OAUTH_API, OAUTH_BASE_URL),
+            (
+                "openai-codex",
+                "openai-codex-responses",
+                "https://chatgpt.com/backend-api",
+            ),
+        )
+        self.assertEqual(OAUTH_CONTEXT_WINDOW_TOKENS, 372_000)
+        self.assertEqual(
+            pinned_oauth_thresholds(),
+            ContextThresholds(280_000, 300_000, 325_000),
+        )
+
     def test_threshold_order_is_strict(self) -> None:
         with self.assertRaises(ValueError):
             ContextThresholds(100, 100, 300)
@@ -49,7 +74,7 @@ class ThresholdTests(unittest.TestCase):
 
     def test_loads_thresholds_from_campaign_manifest(self) -> None:
         payload = {
-            "schema": "PMW_FRONTIER_CHOICE_CAMPAIGN_2",
+            "schema": "PMW_FRONTIER_CHOICE_CAMPAIGN_3",
             "runtime": {
                 "context_safety": {
                     "thresholds": {

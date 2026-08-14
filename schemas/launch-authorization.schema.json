@@ -12,7 +12,7 @@
     "authorization_ref"
   ],
   "properties": {
-    "schema": {"const": "PMW_FRONTIER_LAUNCH_AUTHORIZATION_2"},
+    "schema": {"const": "PMW_FRONTIER_LAUNCH_AUTHORIZATION_3"},
     "status": {"const": "AUTHORIZED"},
     "campaign_id": {"type": "string", "minLength": 1, "maxLength": 160},
     "treatment": {"enum": ["C0", "M01"]},
@@ -35,17 +35,19 @@
     },
     "verifier_receipts": {
       "type": "array",
-      "minItems": 3,
-      "maxItems": 3,
+      "minItems": 14,
+      "maxItems": 14,
       "items": {"$ref": "#/$defs/verifierReceipt"}
     },
     "pi_credential": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["identity_kind", "sha256"],
+      "required": ["identity_kind", "sha256", "account_id_sha256", "expires_at_milliseconds"],
       "properties": {
-        "identity_kind": {"const": "DIRECT_OPENAI_LITERAL_API_KEY_FILE_SHA256"},
-        "sha256": {"$ref": "#/$defs/sha256"}
+        "identity_kind": {"const": "OPENAI_CODEX_OAUTH_ACCOUNT_AND_FILE_SHA256"},
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "account_id_sha256": {"$ref": "#/$defs/sha256"},
+        "expires_at_milliseconds": {"type": "integer", "minimum": 1}
       }
     },
     "provider_profile": {"$ref": "#/$defs/providerProfile"},
@@ -79,12 +81,14 @@
     "providerProfile": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["provider", "model", "api", "base_url", "thinking"],
+      "required": ["provider", "model", "api", "base_url", "auth_type", "transport", "thinking"],
       "properties": {
-        "provider": {"const": "openai"},
+        "provider": {"const": "openai-codex"},
         "model": {"const": "gpt-5.6-sol"},
-        "api": {"const": "openai-responses"},
-        "base_url": {"const": "https://api.openai.com/v1"},
+        "api": {"const": "openai-codex-responses"},
+        "base_url": {"const": "https://chatgpt.com/backend-api"},
+        "auth_type": {"const": "oauth"},
+        "transport": {"const": "sse"},
         "thinking": {"const": "max"}
       }
     },
@@ -100,13 +104,11 @@
         "maximum_provider_request_attempts_total", "maximum_provider_responses_total",
         "provider_request_cap_basis", "provider_request_measurement_point",
         "provider_request_cap_enforcement",
-        "input_token_count_exclusive_upper_bound",
-        "maximum_accepted_input_token_count",
-        "maximum_input_token_count_requests_per_life",
-        "maximum_input_token_count_requests_total",
-        "maximum_input_token_count_responses_total",
-        "input_token_count_endpoint", "input_token_count_measurement_point",
-        "input_token_count_cap_enforcement", "input_token_count_gate_semantics",
+        "context_input_operational_cap", "context_input_gate_method",
+        "context_input_gate_semantics", "provider_usage_measurement_authority",
+        "provider_usage_post_response_required",
+        "capability_receipt_is_lower_bound_only",
+        "provider_request_output_cap_enforced",
         "maximum_tool_calls_per_life",
         "maximum_verifier_calls_per_life", "maximum_wall_ms_per_life",
         "maximum_artifact_bytes_per_submission",
@@ -124,8 +126,8 @@
         "automatic_compaction", "host_summary"
       ],
       "properties": {
-        "context_tokens_per_life": {"const": 1050000},
-        "maximum_input_tokens_per_provider_request": {"const": 922000},
+        "context_tokens_per_life": {"const": 372000},
+        "maximum_input_tokens_per_provider_request": {"const": 325000},
         "maximum_output_tokens_per_provider_request": {"const": 128000},
         "maximum_host_phase_prompts_per_life": {"const": 2},
         "maximum_host_phase_prompts_total": {"enum": [2, 8]},
@@ -136,15 +138,13 @@
         "provider_request_cap_basis": {"const": "HOST_PHASE_PROMPTS_PLUS_TOOL_CONTINUATIONS_PLUS_HOST_CONTEXT_STEERS"},
         "provider_request_measurement_point": {"const": "AWAITED_PRE_HTTP_DISPATCH_AFTER_CONTEXT_GATE_BEFORE_CLIENT_REQUEST"},
         "provider_request_cap_enforcement": {"const": "PRE_HTTP_HOOK_APPENDS_BUDGET_BLOCKED_ABORTS_AND_RETURNS_BLOCKED_PAYLOAD"},
-        "input_token_count_exclusive_upper_bound": {"const": 922000},
-        "maximum_accepted_input_token_count": {"const": 921999},
-        "maximum_input_token_count_requests_per_life": {"const": 516},
-        "maximum_input_token_count_requests_total": {"enum": [516, 2064]},
-        "maximum_input_token_count_responses_total": {"enum": [516, 2064]},
-        "input_token_count_endpoint": {"const": "https://api.openai.com/v1/responses/input_tokens"},
-        "input_token_count_measurement_point": {"const": "AWAITED_PROVIDER_INPUT_TOKEN_COUNT_BEFORE_GENERATION_PRE_HTTP_HOOK"},
-        "input_token_count_cap_enforcement": {"const": "COUNT_HOOK_APPENDS_BUDGET_BLOCKED_ABORTS_AND_RETURNS_BLOCKED_PAYLOAD"},
-        "input_token_count_gate_semantics": {"const": "PROVIDER_EXACT_COUNT_MUST_BE_STRICTLY_LESS_THAN_EXCLUSIVE_UPPER_BOUND"},
+        "context_input_operational_cap": {"const": 325000},
+        "context_input_gate_method": {"const": "TRUSTED_PI_ESTIMATE_PLUS_INITIAL_PROVIDER_STATIC_UTF8_UPPER_BOUND"},
+        "context_input_gate_semantics": {"const": "CONSERVATIVE_INPUT_UPPER_BOUND_MUST_BE_STRICTLY_LESS_THAN_OPERATIONAL_CAP_BEFORE_DISPATCH"},
+        "provider_usage_measurement_authority": {"const": "OPENAI_CODEX_PROVIDER_REPORTED_USAGE"},
+        "provider_usage_post_response_required": {"const": true},
+        "capability_receipt_is_lower_bound_only": {"const": true},
+        "provider_request_output_cap_enforced": {"const": false},
         "maximum_tool_calls_per_life": {"const": 512},
         "maximum_verifier_calls_per_life": {"const": 8},
         "maximum_wall_ms_per_life": {"const": 15600000},
@@ -182,12 +182,25 @@
     "verifierReceipt": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["target_id", "target_card_sha256", "verifier_id", "manifest_sha256", "receipt_path", "receipt_sha256"],
+      "required": [
+        "target_id", "target_card_sha256", "verifier_id", "manifest_sha256",
+        "portfolio_role", "claim_scope", "independent_red_team_status",
+        "passing_candidate_claim_ceiling", "receipt_path", "receipt_sha256"
+      ],
       "properties": {
         "target_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"},
         "target_card_sha256": {"$ref": "#/$defs/sha256"},
         "verifier_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,110}\\.v[1-9][0-9]{0,15}$"},
         "manifest_sha256": {"$ref": "#/$defs/sha256"},
+        "portfolio_role": {"enum": ["audited_active", "experimental_active"]},
+        "claim_scope": {"enum": ["FULL_PROBLEM", "RECORD_IMPROVEMENT", "BOUNDED_COUNTEREXAMPLE", "FINITE_INSTANCE", "PARAMETER_RANGE", "SUBCLASS_RESULT", "FORMALIZATION_MILESTONE"]},
+        "independent_red_team_status": {"enum": ["PASS", "NOT_PERFORMED"]},
+        "passing_candidate_claim_ceiling": {
+          "enum": [
+            "EXACT_FROZEN_PREDICATE_ACCEPTANCE_ELIGIBLE_FOR_STRICT_RESEARCH_REVIEW_NOT_AUTOMATIC_NOVELTY",
+            "EXACT_FROZEN_PREDICATE_ACCEPTED_NOT_STRICT_RESEARCH_CONCLUSION"
+          ]
+        },
         "receipt_path": {"type": "string", "minLength": 1, "maxLength": 1024},
         "receipt_sha256": {"$ref": "#/$defs/sha256"}
       }

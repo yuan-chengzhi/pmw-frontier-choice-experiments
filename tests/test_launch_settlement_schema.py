@@ -29,6 +29,10 @@ class LaunchSettlementSchemaTests(unittest.TestCase):
             self.schema["$schema"],
             "https://json-schema.org/draft/2020-12/schema",
         )
+        self.assertEqual(
+            self.schema["properties"]["schema"]["const"],
+            "PMW_FRONTIER_TREATMENT_SETTLEMENT_3",
+        )
         self.assertIn("coordination_accounting", self.schema["required"])
         coordination = self.schema["properties"]["coordination_accounting"]
         self.assertFalse(coordination["additionalProperties"])
@@ -141,13 +145,28 @@ class LaunchSettlementSchemaTests(unittest.TestCase):
 
         runtime = completed["runtime_accounting"]["properties"]
         self.assertIs(runtime["complete"]["const"], True)
+        runtime_contract = self.schema["properties"]["runtime_accounting"]
+        self.assertIn(
+            "oauth_provider_usage_measurement_authority",
+            runtime_contract["required"],
+        )
+        self.assertIn(
+            "oauth_provider_usage_observations",
+            runtime_contract["required"],
+        )
+        self.assertIn(
+            "maximum_provider_input_tokens",
+            runtime_contract["required"],
+        )
+        self.assertFalse(
+            any(
+                field.startswith("input_token_count")
+                for field in runtime_contract["required"]
+            )
+        )
         zero_runtime_failures = {
             "provider_error_responses",
             "unmatched_provider_request_attempts",
-            "invalid_input_token_count_responses",
-            "input_token_count_request_errors",
-            "input_token_count_generation_usage_mismatches",
-            "unmatched_input_token_count_request_attempts",
             "logical_assistant_error_responses",
             "unmatched_logical_provider_turns",
         }

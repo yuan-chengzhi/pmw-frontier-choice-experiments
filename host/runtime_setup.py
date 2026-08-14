@@ -24,8 +24,17 @@ from typing import Callable, Mapping, Sequence
 
 from host.artifacts import ArtifactStore
 from host.compute_kit import ComputeKit, ComputeKitError, load_compute_kit
-from host.context_canary import APPARATUS_PATHS, PASS_ATTEMPT_FIELDS
+from host.context_canary import (
+    APPARATUS_PATHS,
+    PASS_ATTEMPT_FIELDS,
+    PASS_REPORT_FIELDS,
+)
 from host.context_status import ContextThresholds, load_thresholds
+from host.context_probe import (
+    OAUTH_MINIMUM_VALIDITY_SECONDS,
+    openai_codex_credential_identity,
+    validate_persisted_transport_audit,
+)
 from host.long_jobs import LongJobLimits, LongJobManager
 from host.pi_session import (
     EXPECTED_RUNTIME_POLICY_SETTINGS,
@@ -119,14 +128,14 @@ EXPECTED_EXTENSION_COMMANDS = tuple(sorted({
     "lean-tools-probe",
 }))
 
-DIRECT_CONTEXT_CAPABILITY = "DIRECT_OPENAI_1M_SERVER_ATTESTED"
-DIRECT_PROVIDER = "openai"
-DIRECT_API = "openai-responses"
-DIRECT_BASE_URL = "https://api.openai.com/v1"
-DIRECT_MODEL = "gpt-5.6-sol"
-DIRECT_THINKING = "max"
-DIRECT_CONTEXT_WINDOW_TOKENS = 1_050_000
-DIRECT_MAXIMUM_OUTPUT_TOKENS = 128_000
+OAUTH_CONTEXT_CAPABILITY = "OAUTH_CODEX_345K_SERVER_OBSERVED_INPUT_ACCEPTED"
+OAUTH_PROVIDER = "openai-codex"
+OAUTH_API = "openai-codex-responses"
+OAUTH_BASE_URL = "https://chatgpt.com/backend-api"
+OAUTH_MODEL = "gpt-5.6-sol"
+OAUTH_THINKING = "max"
+OAUTH_CONTEXT_WINDOW_TOKENS = 372_000
+OAUTH_MAXIMUM_OUTPUT_TOKENS = 128_000
 REQUIRED_SANDBOX_EXEC = Path("/usr/bin/sandbox-exec")
 
 PROJECTION_FIELDS = {
@@ -189,18 +198,16 @@ BUDGET_FIELDS = {
     "stop_conditions",
 }
 FROZEN_BUDGET_LIMITS = {
-    "context_tokens": 1_050_000,
+    "context_tokens": 372_000,
     "host_context_steers": 2,
     "host_phase_prompts": 2,
-    "input_tokens_per_provider_request": 922_000,
+    "input_tokens_per_provider_request": 325_000,
     "output_tokens_per_provider_request": 128_000,
     "provider_request_attempts": 516,
     "tool_calls": 512,
     "verifier_calls": 8,
     "wall_ms": 15_600_000,
 }
-INPUT_TOKEN_COUNT_REQUEST_CAP = 516
-INPUT_TOKEN_COUNT_EXCLUSIVE_UPPER_BOUND = 922_000
 FROZEN_WEB_ACTION_TOTAL_TIMEOUT_MS = 180_000
 FROZEN_REMOTE_ACTION_DEADLINE_MARGIN_MS = 15_000
 FROZEN_LONG_JOB_STATUS_HOST_TIMEOUT_MS = 60_000
@@ -224,8 +231,8 @@ FROZEN_BUDGET_STOP_CONDITIONS = (
     "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
     "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
     "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
-    "The host aborts before another provider request whenever trusted context plus a conservative pending-result bound cannot prove that input remains at most 922,000 tokens; the configured context window is 1,050,000 tokens.",
-    "Each provider request may request at most 128,000 output tokens, and the complete life may invoke its target verifier at most 8 times.",
+    "The host aborts before another provider request when trusted Pi context usage reaches the 325,000-token operational gate; the configured 372,000-token catalog value is not claimed as a backend hard limit.",
+    "The Pi runtime catalog advertises a 128,000-token maximum output value, but the OAuth adapter does not enforce it as a provider request cap; provider-reported output is recorded after each response, and the complete life may invoke its target verifier at most 8 times.",
     "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
     "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
     "No receipt or target bundle grants model-launch or provider-billing authority.",
@@ -233,22 +240,6 @@ FROZEN_BUDGET_STOP_CONDITIONS = (
 FORBIDDEN_PROJECTION_FIELDS = frozenset({
     "fit", "recommendation", "selection_note_zh",
 })
-CONTEXT_RECEIPT_FIELDS = {
-    "schema", "status", "generated_at", "provider", "model", "api",
-    "base_url", "generation_transport", "measurement_authority",
-    "provider_evidence_sha256", "credential_file_sha256",
-    "billing_consent_sha256", "apparatus_sha256", "tls_ca_bundle_path",
-    "tls_ca_bundle_sha256", "context_window_tokens",
-    "runtime_maximum_output_tokens", "probe_maximum_output_tokens",
-    "probe_reasoning_effort", "observed_input_tokens",
-    "generation_reported_input_tokens", "generation_input_sha256",
-    "input_token_count_matches_generation", "sentinel_count",
-    "all_sentinels_exact", "sentinels", "input_token_count_request_count",
-    "model_call_count", "retry_count", "tool_call_count",
-    "cache_read_tokens", "cache_write_measurement", "automatic_compaction",
-    "session_reuse", "campaign_state_unchanged", "campaign_git_head",
-    "campaign_git_tree", "manifest_sha256",
-}
 if (
     len(EXPECTED_REMOTE_ACTIONS) != 24
     or len(LEAN_TOOL_NAMES) != 7
@@ -290,13 +281,13 @@ class PiRuntimeInputs:
     loogle_bin: FilePin
     lean_package_source: Path
     mathlib_commit: str
-    provider: str = DIRECT_PROVIDER
-    api: str = DIRECT_API
-    base_url: str = DIRECT_BASE_URL
-    model: str = DIRECT_MODEL
-    thinking: str = DIRECT_THINKING
-    context_window_tokens: int = DIRECT_CONTEXT_WINDOW_TOKENS
-    maximum_output_tokens: int = DIRECT_MAXIMUM_OUTPUT_TOKENS
+    provider: str = OAUTH_PROVIDER
+    api: str = OAUTH_API
+    base_url: str = OAUTH_BASE_URL
+    model: str = OAUTH_MODEL
+    thinking: str = OAUTH_THINKING
+    context_window_tokens: int = OAUTH_CONTEXT_WINDOW_TOKENS
+    maximum_output_tokens: int = OAUTH_MAXIMUM_OUTPUT_TOKENS
 
 
 @dataclass(frozen=True)
@@ -845,7 +836,7 @@ def _load_campaign(spec: RuntimeSetupSpec) -> _CampaignInputs:
         spec.campaign, "campaign.json", label="campaign.json"
     )
     manifest = _strict_json(manifest_raw, label="campaign.json")
-    if manifest.get("schema") != "PMW_FRONTIER_CHOICE_CAMPAIGN_2":
+    if manifest.get("schema") != "PMW_FRONTIER_CHOICE_CAMPAIGN_3":
         raise RuntimeSetupError("CAMPAIGN_CONTRACT_INVALID", "schema")
     campaign_id = manifest.get("experiment_id")
     if (
@@ -887,16 +878,22 @@ def _load_campaign(spec: RuntimeSetupSpec) -> _CampaignInputs:
         or network_activity.get("categories") != [
             "PINNED_PYPI_WHEEL_FETCH",
             "NO_MODEL_SAFE_WEB_TRANSPORT_SMOKE",
+            "ACCIDENTAL_NPX_VERSION_PROBE_POSSIBLE_NPM_REGISTRY_NO_INSTALL",
         ]
-        or runtime.get("required_context_capability") != DIRECT_CONTEXT_CAPABILITY
+        or runtime.get("required_context_capability") != OAUTH_CONTEXT_CAPABILITY
         or runtime.get("automatic_compaction") is not False
         or runtime.get("automatic_retry") is not False
-        or runtime.get("input_token_count_exclusive_upper_bound")
-        != INPUT_TOKEN_COUNT_EXCLUSIVE_UPPER_BOUND
-        or runtime.get("maximum_accepted_input_token_count")
-        != INPUT_TOKEN_COUNT_EXCLUSIVE_UPPER_BOUND - 1
-        or runtime.get("input_token_count_request_cap_per_life")
-        != INPUT_TOKEN_COUNT_REQUEST_CAP
+        or runtime.get("pre_generation_context_gate_method")
+        != (
+            "TRUSTED_PI_ESTIMATE_PLUS_INITIAL_PROVIDER_STATIC_UTF8_UPPER_BOUND"
+        )
+        or runtime.get("provider_usage_post_response_required") is not True
+        or runtime.get("capability_lower_bound_only") is not True
+        or runtime.get("provider_request_output_cap_enforced") is not False
+        or runtime.get("context_window_semantics")
+        != "PI_CONFIGURED_CATALOG_VALUE_NOT_A_BACKEND_HARD_LIMIT"
+        or runtime.get("auth_type") != "oauth"
+        or runtime.get("transport") != "sse"
         or runtime.get("maximum_artifact_bytes_per_submission") != 67_108_864
         or runtime.get("maximum_retained_artifact_bytes_per_life") != 67_108_864
         or runtime.get("maximum_long_job_output_bytes_per_job") != 67_108_864
@@ -1219,10 +1216,11 @@ def _load_projection(campaign: _CampaignInputs, spec: RuntimeSetupSpec) -> _Proj
     if set(projection) != PROJECTION_FIELDS:
         raise RuntimeSetupError("PROJECTION_INVALID", "top-level fields")
     if (
-        projection.get("schema") != "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_2"
+        projection.get("schema") != "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_3"
         or projection.get("campaign_id") != manifest["experiment_id"]
         or projection.get("selection_stage") != "experimental_eligible"
-        or projection.get("projection_policy") != "EXPERIMENTAL_ELIGIBLE_AGENT_NEUTRAL_V2"
+        or projection.get("projection_policy")
+        != "EXPERIMENTAL_ELIGIBLE_AGENT_NEUTRAL_V3_OAUTH"
         or projection.get("ordering") != "TARGET_ID_ASCENDING"
         or projection.get("excluded_fields")
         != portfolio["agent_visible_excluded_fields"]
@@ -1386,13 +1384,13 @@ def _validate_runtime_inputs(
     runtime: PiRuntimeInputs, campaign: _CampaignInputs
 ) -> None:
     expected_profile = (
-        DIRECT_PROVIDER,
-        DIRECT_API,
-        DIRECT_BASE_URL,
-        DIRECT_MODEL,
-        DIRECT_THINKING,
-        DIRECT_CONTEXT_WINDOW_TOKENS,
-        DIRECT_MAXIMUM_OUTPUT_TOKENS,
+        OAUTH_PROVIDER,
+        OAUTH_API,
+        OAUTH_BASE_URL,
+        OAUTH_MODEL,
+        OAUTH_THINKING,
+        OAUTH_CONTEXT_WINDOW_TOKENS,
+        OAUTH_MAXIMUM_OUTPUT_TOKENS,
     )
     observed_profile = (
         runtime.provider,
@@ -1404,7 +1402,7 @@ def _validate_runtime_inputs(
         runtime.maximum_output_tokens,
     )
     if observed_profile != expected_profile:
-        raise RuntimeSetupError("DIRECT_PROVIDER_PROFILE_MISMATCH")
+        raise RuntimeSetupError("OAUTH_PROVIDER_PROFILE_MISMATCH")
     if (
         not runtime.pi_installation_root.is_absolute()
         or not runtime.pi_installation_root.is_dir()
@@ -1559,7 +1557,7 @@ def _validate_context_safety(
         )
     except ValueError as exc:
         raise RuntimeSetupError("CONTEXT_THRESHOLDS_UNTRUSTED") from exc
-    if thresholds != ContextThresholds(800_000, 880_000, 922_000):
+    if thresholds != ContextThresholds(280_000, 300_000, 325_000):
         raise RuntimeSetupError("CONTEXT_THRESHOLDS_UNTRUSTED", "frozen thresholds drift")
 
     receipt_binding = safety["capability_receipt"]
@@ -1573,7 +1571,7 @@ def _validate_context_safety(
         or not receipt_value
         or type(receipt_sha) is not str
         or SHA256_RE.fullmatch(receipt_sha) is None
-        or receipt_binding.get("expected_capability") != DIRECT_CONTEXT_CAPABILITY
+        or receipt_binding.get("expected_capability") != OAUTH_CONTEXT_CAPABILITY
     ):
         raise RuntimeSetupError("CONTEXT_CAPABILITY_UNTRUSTED", "receipt binding")
     receipt_path = Path(receipt_value)
@@ -1605,10 +1603,16 @@ def _validate_context_safety(
     runtime = spec.runtime
     digest_fields = (
         "provider_evidence_sha256",
-        "credential_file_sha256",
-        "billing_consent_sha256",
+        "account_id_sha256",
+        "pi_settings_sha256",
+        "node_file_sha256",
+        "pi_installation_tree_sha256",
+        "pi_models_sha256",
+        "pi_models_store_sha256",
+        "transport_audit_extension_sha256",
+        "transport_audit_sha256",
+        "canary_consent_sha256",
         "apparatus_sha256",
-        "generation_input_sha256",
         "manifest_sha256",
     )
     sentinel_rows = receipt.get("sentinels")
@@ -1628,57 +1632,130 @@ def _validate_context_safety(
         )
         and len({row["expected_sha256"] for row in sentinel_rows}) == 3
     )
+    try:
+        oauth_identity = openai_codex_credential_identity(
+            runtime.pi_config_dir,
+            minimum_validity_seconds=OAUTH_MINIMUM_VALIDITY_SECONDS,
+        )
+    except Exception as exc:
+        raise RuntimeSetupError(
+            "CONTEXT_CAPABILITY_UNTRUSTED", "OAuth identity"
+        ) from exc
+    observed_input = receipt.get("observed_input_tokens")
+    observed_output = receipt.get("provider_reported_output_tokens")
+    model_pins = {pin.path.name: pin.sha256 for pin in runtime.models}
+    try:
+        transport_audit_extension_sha256 = sha256_file(
+            spec.campaign.root / "extension" / "context-canary-audit.ts"
+        )
+    except OSError as exc:
+        raise RuntimeSetupError(
+            "CONTEXT_CAPABILITY_UNTRUSTED", "transport audit extension"
+        ) from exc
     valid_receipt = (
-        set(receipt) == CONTEXT_RECEIPT_FIELDS
-        and receipt.get("schema") == "PMW_PI_CONTEXT_CAPABILITY_PROBE_1"
+        set(receipt) == PASS_REPORT_FIELDS
+        and receipt.get("schema") == "PMW_PI_CONTEXT_CAPABILITY_PROBE_2"
         and receipt.get("status") == "PASS"
         and _validate_timestamp(receipt.get("generated_at"))
         and receipt.get("provider") == runtime.provider
         and receipt.get("model") == runtime.model
         and receipt.get("api") == runtime.api
         and receipt.get("base_url") == runtime.base_url
-        and receipt.get("generation_transport") == "DIRECT_OPENAI_RESPONSES_HOST_V1"
+        and receipt.get("auth_type") == "oauth"
+        and receipt.get("account_id_sha256") == oauth_identity.account_id_sha256
+        and receipt.get("pi_settings_sha256") == runtime.settings.sha256
+        and receipt.get("node_file_sha256") == runtime.node.sha256
+        and receipt.get("pi_installation_tree_sha256")
+        == runtime.pi_installation_tree_sha256
+        and receipt.get("pi_models_sha256") == model_pins.get("models.json")
+        and receipt.get("pi_models_store_sha256")
+        == model_pins.get("models-store.json")
+        and receipt.get("transport_audit_extension_sha256")
+        == transport_audit_extension_sha256
+        and receipt.get("generation_transport")
+        == "PI_RPC_OPENAI_CODEX_OAUTH_SSE"
         and receipt.get("measurement_authority")
-        == "OPENAI_RESPONSES_PROVIDER_REPORTED_USAGE"
+        == "OPENAI_CODEX_PROVIDER_REPORTED_USAGE"
+        and receipt.get("capability") == OAUTH_CONTEXT_CAPABILITY
+        and receipt.get("claim_scope")
+        == "OBSERVED_ACCEPTED_INPUT_LOWER_BOUND_ONLY"
+        and receipt.get("one_million_context_claimed") is False
         and all(
             type(receipt.get(name)) is str
             and SHA256_RE.fullmatch(receipt[name]) is not None
             for name in digest_fields
         )
-        and receipt.get("credential_file_sha256") == runtime.credential.sha256
         and receipt.get("apparatus_sha256") == apparatus_sha
-        and receipt.get("tls_ca_bundle_path")
-        == runtime_section.get("tls_ca_bundle_path")
-        and receipt.get("tls_ca_bundle_sha256")
-        == runtime_section.get("tls_ca_bundle_sha256")
         and receipt.get("manifest_sha256") == manifest_sha
-        and receipt.get("context_window_tokens") == runtime.context_window_tokens
+        and receipt.get("configured_context_window_tokens")
+        == runtime.context_window_tokens
+        and receipt.get("operational_input_cap_tokens") == 325_000
         and receipt.get("runtime_maximum_output_tokens") == runtime.maximum_output_tokens
-        and receipt.get("probe_maximum_output_tokens") == 256
-        and receipt.get("probe_reasoning_effort") == "none"
-        and type(receipt.get("observed_input_tokens")) is int
-        and 895_000 <= receipt["observed_input_tokens"] <= 905_000
-        and receipt.get("generation_reported_input_tokens")
-        == receipt.get("observed_input_tokens")
-        and receipt.get("input_token_count_matches_generation") is True
+        and receipt.get("probe_thinking_level") == "minimal"
+        and receipt.get("oauth_minimum_validity_seconds_at_preflight")
+        == OAUTH_MINIMUM_VALIDITY_SECONDS
+        and receipt.get("oauth_refresh_during_canary") is False
+        and type(observed_input) is int
+        and 345_000 <= observed_input <= 355_000
+        and type(observed_output) is int
+        and 0 < observed_output <= 512
+        and receipt.get("provider_reported_total_tokens")
+        == observed_input + observed_output
+        and receipt.get("posthoc_output_token_limit") == 512
+        and receipt.get("posthoc_output_token_limit_passed") is True
         and receipt.get("sentinel_count") == 3
         and receipt.get("all_sentinels_exact") is True
         and valid_sentinels
-        and receipt.get("input_token_count_request_count") == 1
+        and receipt.get("input_token_count_request_count") == 0
         and receipt.get("model_call_count") == 1
+        and receipt.get("provider_response_count") == 1
         and receipt.get("retry_count") == 0
         and receipt.get("tool_call_count") == 0
-        and receipt.get("cache_read_tokens") == 0
-        and receipt.get("cache_write_measurement")
-        == "NOT_REPORTED_BY_OPENAI_RESPONSES_USAGE"
+        and type(receipt.get("cache_read_tokens")) is int
+        and receipt["cache_read_tokens"] >= 0
+        and type(receipt.get("cache_write_tokens")) is int
+        and receipt["cache_write_tokens"] >= 0
         and receipt.get("automatic_compaction") is False
         and receipt.get("session_reuse") is False
+        and receipt.get("isolated_owner_only_cwd") is True
+        and receipt.get("campaign_project_pi_absent") is True
+        and receipt.get("transport_audit_schema")
+        == "PMW_CANARY_TRANSPORT_AUDIT_EVENT_1"
+        and receipt.get("before_provider_request_count") == 1
+        and receipt.get("after_provider_response_count") == 1
+        and receipt.get("raw_http_request_count") == 1
+        and receipt.get("raw_http_unknown_or_nonprovider_request_count") == 0
+        and receipt.get("raw_http_method") == "POST"
+        and receipt.get("raw_http_origin") == "https://chatgpt.com"
+        and receipt.get("raw_http_path") == "/backend-api/codex/responses"
         and receipt.get("campaign_state_unchanged") is True
         and receipt.get("campaign_git_head") == spec.campaign.commit
         and receipt.get("campaign_git_tree") == campaign.campaign_tree
     )
     if not valid_receipt:
         raise RuntimeSetupError("CONTEXT_CAPABILITY_UNTRUSTED", "receipt semantics")
+
+    audit_value = runtime_section.get("context_canary_transport_audit_path")
+    if type(audit_value) is not str or not audit_value:
+        raise RuntimeSetupError(
+            "CONTEXT_CAPABILITY_UNTRUSTED", "transport audit campaign binding"
+        )
+    audit_path = Path(audit_value)
+    if not audit_path.is_absolute():
+        audit_path = spec.campaign.root / audit_path
+    try:
+        audit_facts = validate_persisted_transport_audit(
+            audit_path.resolve(strict=True),
+            expected_sha256=str(receipt["transport_audit_sha256"]),
+        )
+    except Exception as exc:
+        raise RuntimeSetupError(
+            "CONTEXT_CAPABILITY_UNTRUSTED", "transport audit semantics"
+        ) from exc
+    if any(receipt.get(name) != value for name, value in audit_facts.items()):
+        raise RuntimeSetupError(
+            "CONTEXT_CAPABILITY_UNTRUSTED", "transport audit receipt binding"
+        )
 
     attempt_path = receipt_path.with_name(
         f"{receipt_path.stem}-attempt{receipt_path.suffix}"
@@ -1688,17 +1765,24 @@ def _validate_context_safety(
     )
     valid_attempt = (
         set(attempt) == PASS_ATTEMPT_FIELDS
-        and attempt.get("schema") == "PMW_PI_CONTEXT_CAPABILITY_PROBE_ATTEMPT_1"
+        and attempt.get("schema") == "PMW_PI_CONTEXT_CAPABILITY_PROBE_ATTEMPT_2"
         and attempt.get("status") == "PASS"
         and attempt.get("report_sha256") == _sha256(receipt_raw)
-        and attempt.get("credential_file_sha256")
-        == receipt.get("credential_file_sha256")
-        and attempt.get("billing_consent_sha256")
-        == receipt.get("billing_consent_sha256")
+        and attempt.get("account_id_sha256") == receipt.get("account_id_sha256")
+        and attempt.get("pi_settings_sha256") == receipt.get("pi_settings_sha256")
+        and attempt.get("node_file_sha256") == receipt.get("node_file_sha256")
+        and attempt.get("pi_installation_tree_sha256")
+        == receipt.get("pi_installation_tree_sha256")
+        and attempt.get("pi_models_sha256") == receipt.get("pi_models_sha256")
+        and attempt.get("pi_models_store_sha256")
+        == receipt.get("pi_models_store_sha256")
+        and attempt.get("transport_audit_extension_sha256")
+        == receipt.get("transport_audit_extension_sha256")
+        and attempt.get("transport_audit_sha256")
+        == receipt.get("transport_audit_sha256")
+        and attempt.get("canary_consent_sha256")
+        == receipt.get("canary_consent_sha256")
         and attempt.get("apparatus_sha256") == receipt.get("apparatus_sha256")
-        and attempt.get("tls_ca_bundle_path") == receipt.get("tls_ca_bundle_path")
-        and attempt.get("tls_ca_bundle_sha256")
-        == receipt.get("tls_ca_bundle_sha256")
         and attempt.get("campaign_git_head") == receipt.get("campaign_git_head")
         and attempt.get("campaign_git_tree") == receipt.get("campaign_git_tree")
         and attempt.get("prompt_or_sentinel_material_persisted") is False
@@ -1959,6 +2043,8 @@ def _session_environment(
         ),
         "PMW_CONTEXT_SAFETY_MANIFEST": str(spec.context_safety_manifest.path),
         "PMW_CONTEXT_SAFETY_MANIFEST_SHA256": spec.context_safety_manifest.sha256,
+        "PMW_PI_AUTH_FILE_PATH": str(spec.runtime.credential.path),
+        "PMW_PI_AUTH_FILE_SHA256": spec.runtime.credential.sha256,
         "PMW_LIFE_ID": life_id,
         "PMW_CAMPAIGN_ID": campaign_id,
         "PMW_PROJECTION_SHA256": projection_sha256,
@@ -1967,19 +2053,6 @@ def _session_environment(
         ),
         "PMW_PROVIDER_REQUEST_ATTEMPT_CAP": str(
             FROZEN_BUDGET_LIMITS["provider_request_attempts"]
-        ),
-        "PMW_INPUT_TOKEN_COUNT_AUDIT_PATH": str(
-            evidence_dir / f"{life_id}.input-token-count.jsonl"
-        ),
-        "PMW_INPUT_TOKEN_COUNT_REQUEST_CAP": str(
-            INPUT_TOKEN_COUNT_REQUEST_CAP
-        ),
-        "PMW_PI_AUTH_FILE_SHA256": spec.runtime.credential.sha256,
-        "PMW_INPUT_COUNT_TLS_CA_BUNDLE": str(
-            runtime_manifest["tls_ca_bundle_path"]
-        ),
-        "PMW_INPUT_COUNT_TLS_CA_BUNDLE_SHA256": str(
-            runtime_manifest["tls_ca_bundle_sha256"]
         ),
         "PMW_PI_INSTALLATION_ROOT": str(spec.runtime.pi_installation_root),
         "PI_LEAN_TOOLS_PROJECT_ROOT": str(workspace),
@@ -2353,7 +2426,6 @@ def assemble_zero_model_runtime(spec: RuntimeSetupSpec) -> RuntimeAssembly:
                 provider_request_attempt_cap=FROZEN_BUDGET_LIMITS[
                     "provider_request_attempts"
                 ],
-                input_token_count_request_cap=INPUT_TOKEN_COUNT_REQUEST_CAP,
             )
             configs[life_id] = config
             sessions[life_id] = PersistentPiSession(config)

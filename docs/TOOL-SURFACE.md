@@ -23,7 +23,7 @@ current target-card ref, or verifier contract ref.
 | PMW graph/relation | subject/ref, direction, bounds | authorized snapshot and structural Graph A view | locate ancestry, descendants, overlap and declared relations; never truth/rank |
 | `submit_artifact` | workspace-relative regular-file path, `submission_kind` (`TARGET_CANDIDATE` or `AUXILIARY`), descriptive claim kind and statement | no-follow exact-byte capture; target/verifier binding; mandatory verifier call only for target candidates; auxiliary no-verifier ceiling | submit an exact machine candidate, or preserve a proof draft, Lean lemma, program, dataset or log without confusing it with closure |
 | `verifier_feedback` | one `artifact_submission_ref` | exact verifier observation and claim ceiling | inspect whether a target candidate passed or failed, or confirm that an auxiliary was capture-only |
-| `context_status` | no arguments | live estimated occupancy, trusted capability receipt and soft thresholds; before every generation a separate awaited gate obtains the exact count for the same immutable projected request from `/v1/responses/input_tokens` and requires `count < 922000` | decide when to checkpoint or finish without trusting catalog metadata, while dispatch safety does not depend on the agent calling the tool |
+| `context_status` | no arguments | live Pi-estimated occupancy, trusted OAuth lower-bound receipt and 280k/300k soft thresholds; a separate awaited gate adds the first-request provider-static UTF-8 upper bound and blocks the combined bound at 325k, while the response hook records provider-reported usage | decide when to checkpoint or finish without trusting catalog metadata, while dispatch safety does not depend on the agent calling the tool |
 | `bash` | command and bounded timeout | sandbox, output cap, foreground workspace-quota pre/post/watchdog audits, process-group cleanup and retained transcript; pinned read-only NetworkX/SymPy/python-sat kit on `PATH`/`PYTHONPATH` | graph computation, symbolic algebra, SAT, Git and local proof work without a package-install detour |
 | `web_search` / `web_fetch` | query/URL and bounds | broker credentials, provenance, pagination/output cap | current literature and status audit |
 | `lean_scout_*` | Lean query/snippet/tactics | pinned project/cache, route-neutral descriptions; no proof authority | discover APIs and test small formal fragments when useful |
@@ -102,13 +102,16 @@ not a successful research result.
   totals alone are insufficient.
 - `context_status` is advisory awareness plus host telemetry. The host soft
   landing can issue at most one checkpoint and one finalize steer.
-  Independently, the first awaited pre-provider hook freezes the generation
-  payload, sends its count-affecting projection to the exact provider count
-  endpoint, binds both hashes, and allows generation only at 921,999 or below;
-  922,000 is blocked. Count and generation are independent provider operations,
-  each capped at 516 per life (C0 516 and M01 2,064 per ledger), with its attempt
-  audit durably written before dispatch and no retry. Reported generation usage
-  must equal the count or the life fails closed.
+  Independently, the awaited pre-provider hook freezes the generation-message
+  projection, durably records Pi's trusted context estimate, adds a first-
+  request UTF-8-byte upper bound for outgoing instructions/tools, and blocks
+  when the combined bound reaches 325,000 tokens. Once authoritative provider
+  usage supplies a prefix-inclusive base, the static bound is not added again.
+  The account-OAuth route has no independent exact
+  preflight count endpoint. Its response hook instead binds `openai-codex`
+  provider-reported usage to that request; this is post-hoc observation, not a
+  pre-dispatch oracle. Generation attempts are capped at 516 per life (C0 516,
+  M01 2,064 total), recorded before dispatch, and never automatically retried.
 - `pmw_updates_since` is set-difference only. PF4's public view deliberately
   omits transaction ordinals, so its rows must not be narrated as a time or
   importance ranking. Retain each returned `snapshot_ref` as the frozen upper

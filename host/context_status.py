@@ -17,9 +17,18 @@ from typing import Mapping
 
 
 SAFETY_MANIFEST_SCHEMA = "PMW_CONTEXT_SAFETY_MANIFEST_1"
-CAMPAIGN_SCHEMA = "PMW_FRONTIER_CHOICE_CAMPAIGN_2"
+CAMPAIGN_SCHEMA = "PMW_FRONTIER_CHOICE_CAMPAIGN_3"
 STATUS_SCHEMA = "PMW_CONTEXT_STATUS_1"
 MAX_CONTEXT_CONFIG_BYTES = 1_048_576
+OAUTH_CONTEXT_CAPABILITY = "OAUTH_CODEX_345K_SERVER_OBSERVED_INPUT_ACCEPTED"
+OAUTH_PROVIDER = "openai-codex"
+OAUTH_API = "openai-codex-responses"
+OAUTH_BASE_URL = "https://chatgpt.com/backend-api"
+OAUTH_MODEL = "gpt-5.6-sol"
+OAUTH_CONTEXT_WINDOW_TOKENS = 372_000
+OAUTH_CHECKPOINT_TOKENS = 280_000
+OAUTH_FINALIZE_TOKENS = 300_000
+OAUTH_HARD_STOP_TOKENS = 325_000
 
 
 class ContextStatus(str, Enum):
@@ -72,6 +81,16 @@ class ContextThresholds:
             "finalize_tokens": self.finalize_tokens,
             "hard_stop_tokens": self.hard_stop_tokens,
         }
+
+
+def pinned_oauth_thresholds() -> ContextThresholds:
+    """Return the frozen soft-landing thresholds for the OAuth Codex runtime."""
+
+    return ContextThresholds(
+        OAUTH_CHECKPOINT_TOKENS,
+        OAUTH_FINALIZE_TOKENS,
+        OAUTH_HARD_STOP_TOKENS,
+    )
 
 
 @dataclass(frozen=True)

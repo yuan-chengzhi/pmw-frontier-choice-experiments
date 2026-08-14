@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -23,8 +26,16 @@ from host.launch import (
     write_authorization,
     _default_coordinator,
     _inspect_authorization,
+    _runtime_accounting,
 )
 from host.coordinator import FixedTargetCoordinator
+from host.context_canary import APPARATUS_PATHS, context_apparatus_sha256
+from host.context_probe import (
+    OAUTH_MINIMUM_VALIDITY_SECONDS,
+    canary_runtime_pins,
+    openai_codex_credential_identity,
+    validate_oauth_sse_profile,
+)
 from host.runtime_setup import FROZEN_REMOTE_ACTION_DEADLINES_MS
 from scripts.experiment import _confirmation
 
@@ -64,6 +75,145 @@ def write_json(path: Path, value: object, *, owner: bool = False) -> bytes:
     return raw
 
 
+def canonical(value: object) -> bytes:
+    return json.dumps(value, separators=(",", ":"), sort_keys=True).encode()
+
+
+def encoded_json(value: object) -> str:
+    return base64.urlsafe_b64encode(canonical(value)).decode().rstrip("=")
+
+
+def oauth_access_token(account_id: str) -> str:
+    return ".".join((
+        encoded_json({"alg": "none"}),
+        encoded_json({
+            "https://api.openai.com/auth": {
+                "chatgpt_account_id": account_id,
+            }
+        }),
+        "fixture-signature",
+    ))
+
+
+def assert_json_schema_instance(
+    test: unittest.TestCase,
+    instance: object,
+    schema: dict[str, object],
+    *,
+    root_schema: dict[str, object] | None = None,
+    path: str = "$",
+) -> None:
+    """Validate the Draft 2020-12 subset used by launch authorization.
+
+    The campaign intentionally has no runtime JSON-Schema dependency.  This
+    test-only validator covers every keyword in launch-authorization.schema.json
+    so the value returned by ``build_authorization`` is checked against the
+    authoritative artifact contract, not a duplicate hand-written field list.
+    """
+
+    root = schema if root_schema is None else root_schema
+    reference = schema.get("$ref")
+    if reference is not None:
+        test.assertIs(type(reference), str, path)
+        test.assertTrue(reference.startswith("#/"), path)
+        resolved: object = root
+        for component in reference[2:].split("/"):
+            component = component.replace("~1", "/").replace("~0", "~")
+            test.assertIs(type(resolved), dict, path)
+            test.assertIn(component, resolved, path)
+            resolved = resolved[component]
+        test.assertIs(type(resolved), dict, path)
+        assert_json_schema_instance(
+            test,
+            instance,
+            resolved,
+            root_schema=root,
+            path=path,
+        )
+        return
+
+    if "const" in schema:
+        test.assertEqual(instance, schema["const"], path)
+    if "enum" in schema:
+        test.assertIn(instance, schema["enum"], path)
+
+    expected_types = schema.get("type")
+    if expected_types is not None:
+        if type(expected_types) is str:
+            expected_types = [expected_types]
+        test.assertIs(type(expected_types), list, path)
+        predicates = {
+            "array": lambda value: type(value) is list,
+            "boolean": lambda value: type(value) is bool,
+            "integer": lambda value: type(value) is int,
+            "null": lambda value: value is None,
+            "object": lambda value: type(value) is dict,
+            "string": lambda value: type(value) is str,
+        }
+        test.assertTrue(
+            any(predicates[str(kind)](instance) for kind in expected_types),
+            f"{path}: expected {expected_types}, observed {type(instance).__name__}",
+        )
+
+    if type(instance) is dict:
+        properties = schema.get("properties", {})
+        required = schema.get("required", [])
+        test.assertIs(type(properties), dict, path)
+        test.assertIs(type(required), list, path)
+        for field in required:
+            test.assertIn(field, instance, f"{path}.{field}")
+        if schema.get("additionalProperties") is False:
+            test.assertEqual(set(instance) - set(properties), set(), path)
+        for field, value in instance.items():
+            child_schema = properties.get(field)
+            if child_schema is not None:
+                test.assertIs(type(child_schema), dict, f"{path}.{field}")
+                assert_json_schema_instance(
+                    test,
+                    value,
+                    child_schema,
+                    root_schema=root,
+                    path=f"{path}.{field}",
+                )
+
+    if type(instance) is list:
+        if "minItems" in schema:
+            test.assertGreaterEqual(len(instance), int(schema["minItems"]), path)
+        if "maxItems" in schema:
+            test.assertLessEqual(len(instance), int(schema["maxItems"]), path)
+        if schema.get("uniqueItems") is True:
+            encoded = [canonical(value) for value in instance]
+            test.assertEqual(len(encoded), len(set(encoded)), path)
+        item_schema = schema.get("items")
+        if item_schema is not None:
+            test.assertIs(type(item_schema), dict, path)
+            for index, value in enumerate(instance):
+                assert_json_schema_instance(
+                    test,
+                    value,
+                    item_schema,
+                    root_schema=root,
+                    path=f"{path}[{index}]",
+                )
+
+    if type(instance) is str:
+        if "minLength" in schema:
+            test.assertGreaterEqual(len(instance), int(schema["minLength"]), path)
+        if "maxLength" in schema:
+            test.assertLessEqual(len(instance), int(schema["maxLength"]), path)
+        if "pattern" in schema:
+            test.assertIsNotNone(re.search(str(schema["pattern"]), instance), path)
+        if schema.get("format") == "date-time":
+            parsed = datetime.fromisoformat(instance.replace("Z", "+00:00"))
+            test.assertIsNotNone(parsed.tzinfo, path)
+
+    if type(instance) is int:
+        if "minimum" in schema:
+            test.assertGreaterEqual(instance, int(schema["minimum"]), path)
+        if "maximum" in schema:
+            test.assertLessEqual(instance, int(schema["maximum"]), path)
+
+
 class LaunchFixture:
     target_ids = (
         "degree-diameter-3-9-record",
@@ -82,12 +232,51 @@ class LaunchFixture:
         self.source.mkdir()
         self.config.mkdir(mode=0o700)
         credential = self.config / "auth.json"
+        self.account_id = "acct-launch-fixture"
+        self.oauth_expires_at_milliseconds = (
+            int(time.time() * 1_000)
+            + (OAUTH_MINIMUM_VALIDITY_SECONDS + 86_400) * 1_000
+        )
         write_json(
             credential,
-            {"openai": {"type": "api_key", "key": "sk-fixture-literal"}},
+            {
+                "openai-codex": {
+                    "type": "oauth",
+                    "access": oauth_access_token(self.account_id),
+                    "refresh": "fixture-refresh-secret",
+                    "expires": self.oauth_expires_at_milliseconds,
+                    "accountId": self.account_id,
+                }
+            },
             owner=True,
         )
+        write_json(
+            self.config / "settings.json",
+            {
+                "transport": "sse",
+                "retry": {
+                    "enabled": False,
+                    "maxRetries": 0,
+                    "provider": {"maxRetries": 0},
+                },
+                "compaction": {"enabled": False},
+            },
+        )
+        write_json(self.config / "models.json", {"providers": {}}, owner=True)
+        write_json(
+            self.config / "models-store.json", {"providers": {}}, owner=True
+        )
+        self.node = root / "fixture-node"
+        self.node.write_bytes(b"fixture node\n")
+        os.chmod(self.node, 0o755)
+        self.pi_root = root / "fixture-pi"
+        (self.pi_root / "dist").mkdir(parents=True)
+        self.pi_cli = self.pi_root / "dist" / "cli.js"
+        self.pi_cli.write_bytes(b"fixture pi cli\n")
         self.credential_sha = hashlib.sha256(credential.read_bytes()).hexdigest()
+        identity = openai_codex_credential_identity(self.config)
+        self.account_id_sha = identity.account_id_sha256
+        self.pi_settings_sha = validate_oauth_sse_profile(self.config)
         git(self.source, "init", "-q")
         for index, target_id in enumerate(self.target_ids[:3]):
             target_sha = f"{index + 1:064x}"
@@ -111,13 +300,20 @@ class LaunchFixture:
         self.source_commit = git(self.source, "rev-parse", "HEAD")
         git(self.root, "init", "-q")
         (self.root / ".gitignore").write_text(".launch/\nruns/\n", encoding="utf-8")
+        for relative in APPARATUS_PATHS:
+            apparatus_path = self.root / relative
+            apparatus_path.parent.mkdir(parents=True, exist_ok=True)
+            apparatus_path.write_text(
+                f"fixture context apparatus: {relative}\n",
+                encoding="utf-8",
+            )
         budget = {
             "provenance": "CAMPAIGN_HOST_CONTRACT_NOT_AMF_RECEIPT",
             "limits": {
-                "context_tokens": 1_050_000,
+                "context_tokens": 372_000,
                 "host_context_steers": 2,
                 "host_phase_prompts": 2,
-                "input_tokens_per_provider_request": 922_000,
+                "input_tokens_per_provider_request": 325_000,
                 "output_tokens_per_provider_request": 128_000,
                 "provider_request_attempts": 516,
                 "tool_calls": 512,
@@ -190,7 +386,7 @@ class LaunchFixture:
                 "risks": ["Apparatus failure is inconclusive."],
             })
         self.projection = {
-            "schema": "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_2",
+            "schema": "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_3",
             "campaign_id": "fixture-frontier-campaign",
             "source": {
                 "repository": "agent-math-frontier",
@@ -205,7 +401,7 @@ class LaunchFixture:
                 "audited_active_portfolio_sha256": "b" * 64,
             },
             "selection_stage": "experimental_eligible",
-            "projection_policy": "EXPERIMENTAL_ELIGIBLE_AGENT_NEUTRAL_V2",
+            "projection_policy": "EXPERIMENTAL_ELIGIBLE_AGENT_NEUTRAL_V3_OAUTH",
             "ordering": "TARGET_ID_ASCENDING",
             "excluded_fields": ["fit", "recommendation", "selection_note_zh"],
             "eligible_target_count": 14,
@@ -215,7 +411,7 @@ class LaunchFixture:
         }
         write_json(self.root / "portfolio" / "eligible-targets.json", self.projection)
         self.manifest = {
-            "schema": "PMW_FRONTIER_CHOICE_CAMPAIGN_2",
+            "schema": "PMW_FRONTIER_CHOICE_CAMPAIGN_3",
             "experiment_id": "fixture-frontier-campaign",
             "source_pins": {
                 "agent_math_frontier": {
@@ -261,17 +457,27 @@ class LaunchFixture:
             },
             "runtime": {
                 "runner_implemented": True,
+                "node_path": str(self.node),
+                "pi_resolved_cli_path": str(self.pi_cli),
                 "pi_config_dir": str(self.config),
-                "provider": "openai",
+                "provider": "openai-codex",
                 "model": "gpt-5.6-sol",
-                "api": "openai-responses",
-                "base_url": "https://api.openai.com/v1",
+                "api": "openai-codex-responses",
+                "base_url": "https://chatgpt.com/backend-api",
+                "auth_type": "oauth",
+                "transport": "sse",
                 "thinking": "max",
-                "context_window_tokens": 1_050_000,
-                "maximum_input_tokens": 922_000,
-                "input_token_count_exclusive_upper_bound": 922_000,
-                "maximum_accepted_input_token_count": 921_999,
-                "input_token_count_request_cap_per_life": 516,
+                "context_window_tokens": 372_000,
+                "maximum_input_tokens": 325_000,
+                "pre_generation_context_gate_method": (
+                    "TRUSTED_PI_ESTIMATE_PLUS_INITIAL_PROVIDER_STATIC_UTF8_UPPER_BOUND"
+                ),
+                "provider_usage_post_response_required": True,
+                "capability_lower_bound_only": True,
+                "provider_request_output_cap_enforced": False,
+                "context_window_semantics": (
+                    "PI_CONFIGURED_CATALOG_VALUE_NOT_A_BACKEND_HARD_LIMIT"
+                ),
                 "maximum_output_tokens": 128_000,
                 "maximum_artifact_bytes_per_submission": 67_108_864,
                 "maximum_retained_artifact_bytes_per_life": 67_108_864,
@@ -294,6 +500,7 @@ class LaunchFixture:
                 "tls_ca_bundle_sha256": "6" * 64,
                 "context_capability_receipt_path": ".launch/context-capability-probe.json",
                 "context_capability_attempt_path": ".launch/context-capability-probe-attempt.json",
+                "context_canary_transport_audit_path": ".launch/context-canary-transport-audit.jsonl",
                 "context_safety_manifest_path": ".launch/context-safety.json",
                 "automatic_compaction": False,
                 "automatic_retry": False,
@@ -334,24 +541,112 @@ class LaunchFixture:
 
     def _write_controls(self) -> None:
         launch = self.root / ".launch"
+        runtime_pins = canary_runtime_pins(
+            self.node,
+            self.pi_cli,
+            self.config,
+            self.root / "extension" / "context-canary-audit.ts",
+        )
+        audit_rows = [
+            {"kind": "extension_loaded"},
+            {"kind": "before_provider_request"},
+            {
+                "kind": "raw_http_request",
+                "method": "POST",
+                "origin": "https://chatgpt.com",
+                "path": "/backend-api/codex/responses",
+            },
+            {"kind": "after_provider_response", "status": 200},
+        ]
+        audit_raw = b"".join(
+            canonical({
+                "schema": "PMW_CANARY_TRANSPORT_AUDIT_EVENT_1",
+                "nonce_sha256": "7" * 64,
+                "sequence": sequence,
+                **row,
+            }) + b"\n"
+            for sequence, row in enumerate(audit_rows, start=1)
+        )
+        audit_path = launch / "context-canary-transport-audit.jsonl"
+        audit_path.parent.mkdir(parents=True, exist_ok=True)
+        audit_path.write_bytes(audit_raw)
+        os.chmod(audit_path, 0o600)
+        audit_sha = hashlib.sha256(audit_raw).hexdigest()
+        sentinels = [
+            {
+                "position": position,
+                "expected_sha256": f"{index:064x}",
+                "observed_sha256": f"{index:064x}",
+                "exact": True,
+            }
+            for index, position in enumerate(
+                ("TEN_PERCENT", "MIDDLE", "NINETY_PERCENT"),
+                start=1,
+            )
+        ]
         receipt = {
-            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_1",
+            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_2",
             "status": "PASS",
-            "provider": "openai",
+            "generated_at": "2026-08-14T00:00:00Z",
+            "provider": "openai-codex",
             "model": "gpt-5.6-sol",
-            "api": "openai-responses",
-            "base_url": "https://api.openai.com/v1",
-            "credential_file_sha256": self.credential_sha,
-            "billing_consent_sha256": "9" * 64,
-            "apparatus_sha256": "8" * 64,
-            "tls_ca_bundle_path": "/fixture/ca.pem",
-            "tls_ca_bundle_sha256": "6" * 64,
-            "context_window_tokens": 1_050_000,
+            "api": "openai-codex-responses",
+            "base_url": "https://chatgpt.com/backend-api",
+            "auth_type": "oauth",
+            "account_id_sha256": self.account_id_sha,
+            "pi_settings_sha256": self.pi_settings_sha,
+            "node_file_sha256": runtime_pins.node_file_sha256,
+            "pi_installation_tree_sha256": (
+                runtime_pins.pi_installation_tree_sha256
+            ),
+            "pi_models_sha256": runtime_pins.pi_models_sha256,
+            "pi_models_store_sha256": runtime_pins.pi_models_store_sha256,
+            "transport_audit_extension_sha256": (
+                runtime_pins.transport_audit_extension_sha256
+            ),
+            "canary_consent_sha256": "9" * 64,
+            "apparatus_sha256": context_apparatus_sha256(self.root),
             "runtime_maximum_output_tokens": 128_000,
+            "probe_thinking_level": "minimal",
+            "oauth_minimum_validity_seconds_at_preflight": (
+                OAUTH_MINIMUM_VALIDITY_SECONDS
+            ),
+            "oauth_refresh_during_canary": False,
+            "capability": "OAUTH_CODEX_345K_SERVER_OBSERVED_INPUT_ACCEPTED",
+            "generation_transport": "PI_RPC_OPENAI_CODEX_OAUTH_SSE",
+            "measurement_authority": "OPENAI_CODEX_PROVIDER_REPORTED_USAGE",
+            "claim_scope": "OBSERVED_ACCEPTED_INPUT_LOWER_BOUND_ONLY",
+            "one_million_context_claimed": False,
+            "provider_evidence_sha256": "b" * 64,
+            "observed_input_tokens": 350_000,
+            "provider_reported_output_tokens": 12,
+            "provider_reported_total_tokens": 350_012,
+            "posthoc_output_token_limit": 512,
+            "posthoc_output_token_limit_passed": True,
+            "configured_context_window_tokens": 372_000,
+            "operational_input_cap_tokens": 325_000,
+            "sentinel_count": 3,
+            "sentinels": sentinels,
+            "input_token_count_request_count": 0,
             "model_call_count": 1,
+            "provider_response_count": 1,
             "retry_count": 0,
             "tool_call_count": 0,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
             "automatic_compaction": False,
+            "session_reuse": False,
+            "isolated_owner_only_cwd": True,
+            "campaign_project_pi_absent": True,
+            "transport_audit_schema": "PMW_CANARY_TRANSPORT_AUDIT_EVENT_1",
+            "transport_audit_sha256": audit_sha,
+            "before_provider_request_count": 1,
+            "after_provider_response_count": 1,
+            "raw_http_request_count": 1,
+            "raw_http_unknown_or_nonprovider_request_count": 0,
+            "raw_http_method": "POST",
+            "raw_http_origin": "https://chatgpt.com",
+            "raw_http_path": "/backend-api/codex/responses",
             "all_sentinels_exact": True,
             "campaign_state_unchanged": True,
             "campaign_git_head": self.head,
@@ -362,14 +657,23 @@ class LaunchFixture:
             launch / "context-capability-probe.json", receipt, owner=True
         )
         attempt = {
-            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_ATTEMPT_1",
+            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_ATTEMPT_2",
             "status": "PASS",
             "report_sha256": hashlib.sha256(receipt_raw).hexdigest(),
-            "credential_file_sha256": self.credential_sha,
-            "billing_consent_sha256": "9" * 64,
-            "apparatus_sha256": "8" * 64,
-            "tls_ca_bundle_path": "/fixture/ca.pem",
-            "tls_ca_bundle_sha256": "6" * 64,
+            "account_id_sha256": self.account_id_sha,
+            "pi_settings_sha256": self.pi_settings_sha,
+            "node_file_sha256": runtime_pins.node_file_sha256,
+            "pi_installation_tree_sha256": (
+                runtime_pins.pi_installation_tree_sha256
+            ),
+            "pi_models_sha256": runtime_pins.pi_models_sha256,
+            "pi_models_store_sha256": runtime_pins.pi_models_store_sha256,
+            "transport_audit_extension_sha256": (
+                runtime_pins.transport_audit_extension_sha256
+            ),
+            "transport_audit_sha256": audit_sha,
+            "canary_consent_sha256": "9" * 64,
+            "apparatus_sha256": context_apparatus_sha256(self.root),
             "campaign_git_head": self.head,
             "campaign_git_tree": self.tree,
             "prompt_or_sentinel_material_persisted": False,
@@ -380,14 +684,16 @@ class LaunchFixture:
         safety = {
             "schema": "PMW_CONTEXT_SAFETY_MANIFEST_1",
             "thresholds": {
-                "checkpoint_tokens": 800_000,
-                "finalize_tokens": 880_000,
-                "hard_stop_tokens": 922_000,
+                "checkpoint_tokens": 280_000,
+                "finalize_tokens": 300_000,
+                "hard_stop_tokens": 325_000,
             },
             "capability_receipt": {
                 "path": "context-capability-probe.json",
                 "sha256": hashlib.sha256(receipt_raw).hexdigest(),
-                "expected_capability": "DIRECT_OPENAI_1M_SERVER_ATTESTED",
+                "expected_capability": (
+                    "OAUTH_CODEX_345K_SERVER_OBSERVED_INPUT_ACCEPTED"
+                ),
             },
         }
         write_json(launch / "context-safety.json", safety, owner=True)
@@ -489,7 +795,7 @@ class LaunchFixture:
         now = datetime.now(timezone.utc) - timedelta(seconds=1)
         consent = consent_template(
             spec,
-            acknowledges_provider_usage_billing=acknowledgement,
+            acknowledges_openai_account_usage=acknowledgement,
             issued_at=now,
             expires_at=now + timedelta(hours=4),
         )
@@ -503,25 +809,28 @@ class FakeConfig:
     def __init__(
         self,
         credential_sha: str,
+        credential_path: Path,
         *,
         campaign_id: str,
         life_id: str,
         evidence_dir: Path,
     ) -> None:
-        self.credential = SimpleNamespace(sha256=credential_sha)
-        self.provider = "openai"
+        self.credential = SimpleNamespace(
+            path=credential_path,
+            sha256=credential_sha,
+        )
+        self.provider = "openai-codex"
         self.model = "gpt-5.6-sol"
-        self.api = "openai-responses"
-        self.base_url = "https://api.openai.com/v1"
+        self.api = "openai-codex-responses"
+        self.base_url = "https://chatgpt.com/backend-api"
         self.thinking = "max"
-        self.context_window_tokens = 1_050_000
+        self.context_window_tokens = 372_000
         self.maximum_output_tokens = 128_000
         self.life_wall_timeout_seconds = 15_600
         self.tool_call_cap = 512
         self.host_phase_prompt_cap = 2
         self.host_context_steer_cap = 2
         self.provider_request_attempt_cap = 516
-        self.input_token_count_request_cap = 516
         self.extensions = tuple(
             SimpleNamespace(path=Path(name))
             for name in (
@@ -533,12 +842,11 @@ class FakeConfig:
         self.provider_transport_audit_path = (
             evidence_dir / f"{life_id}.provider-transport.jsonl"
         )
-        self.input_token_count_audit_path = (
-            evidence_dir / f"{life_id}.input-token-count.jsonl"
-        )
         self.environment_overlay = {
             "PMW_CAMPAIGN_ID": campaign_id,
             "PMW_LIFE_ID": life_id,
+            "PMW_PI_AUTH_FILE_PATH": str(credential_path),
+            "PMW_PI_AUTH_FILE_SHA256": credential_sha,
             "PMW_REMOTE_ACTION_DEADLINES_JSON": json.dumps(
                 dict(FROZEN_REMOTE_ACTION_DEADLINES_MS),
                 separators=(",", ":"),
@@ -547,10 +855,6 @@ class FakeConfig:
             "PMW_PROVIDER_REQUEST_ATTEMPT_CAP": "516",
             "PMW_PROVIDER_TRANSPORT_AUDIT_PATH": str(
                 self.provider_transport_audit_path
-            ),
-            "PMW_INPUT_TOKEN_COUNT_REQUEST_CAP": "516",
-            "PMW_INPUT_TOKEN_COUNT_AUDIT_PATH": str(
-                self.input_token_count_audit_path
             ),
         }
 
@@ -676,6 +980,7 @@ class FakeAssembly:
         self.configs = {
             life: FakeConfig(
                 fixture.credential_sha,
+                fixture.config / "auth.json",
                 campaign_id=self.campaign_id,
                 life_id=life,
                 evidence_dir=spec.run_root / "evidence" / life,
@@ -876,7 +1181,7 @@ class FakeCoordinator:
         failure_exception: BaseException | None = None,
         fixed_target_id: str | None = None,
         provider_requests_per_life: int = 2,
-        input_token_count_requests_per_life: int | None = None,
+        oauth_usage_observations_per_life: int | None = None,
         logical_requests_per_life: int | None = None,
         poison_run_tree: bool = False,
         final_failure: bool = False,
@@ -898,10 +1203,10 @@ class FakeCoordinator:
         self.sessions = dict(assembly.sessions)
         self.evidence_path = spec.run_root / "evidence" / "wave.json"
         self.provider_requests_per_life = provider_requests_per_life
-        self.input_token_count_requests_per_life = (
+        self.oauth_usage_observations_per_life = (
             provider_requests_per_life
-            if input_token_count_requests_per_life is None
-            else input_token_count_requests_per_life
+            if oauth_usage_observations_per_life is None
+            else oauth_usage_observations_per_life
         )
         self.logical_requests_per_life = (
             provider_requests_per_life
@@ -919,6 +1224,34 @@ class FakeCoordinator:
             raise self.failure_exception
         if self.fail:
             raise RuntimeError("fixture coordinator failure")
+        usage_rows = {
+            life: [
+                {
+                    "schema": "PMW_PI_OAUTH_PROVIDER_USAGE_OBSERVATION_1",
+                    "measurement_authority": (
+                        "OPENAI_CODEX_PROVIDER_REPORTED_USAGE"
+                    ),
+                    "request_ordinal": ordinal,
+                    "phase": "S0" if ordinal == 1 else "S1",
+                    "provider": "openai-codex",
+                    "api": "openai-codex-responses",
+                    "model": "gpt-5.6-sol",
+                    "stop_reason": "stop",
+                    "provider_uncached_input_tokens": 1_000,
+                    "provider_cache_read_tokens": 0,
+                    "provider_cache_write_tokens": 0,
+                    "provider_input_tokens": 1_000,
+                    "provider_output_tokens": 12,
+                    "provider_total_tokens": 1_012,
+                    "assistant_message_sha256": f"{ordinal:064x}",
+                }
+                for ordinal in range(
+                    1,
+                    min(self.oauth_usage_observations_per_life, 32) + 1,
+                )
+            ]
+            for life in self.assembly.sessions
+        }
         final = {
             life: {
                 "prompt_count": 2,
@@ -931,23 +1264,35 @@ class FakeCoordinator:
                 "provider_response_count": self.provider_requests_per_life,
                 "provider_error_response_count": 0,
                 "unmatched_provider_request_attempt_count": 0,
-                "input_token_count_request_measurement_point": (
-                    "AWAITED_PROVIDER_INPUT_TOKEN_COUNT_BEFORE_GENERATION_PRE_HTTP_HOOK"
+                "oauth_provider_usage_measurement_authority": (
+                    "OPENAI_CODEX_PROVIDER_REPORTED_USAGE"
                 ),
-                "input_token_count_request_attempt_count": (
-                    self.input_token_count_requests_per_life
+                "oauth_provider_usage_observation_count": (
+                    self.oauth_usage_observations_per_life
                 ),
-                "input_token_count_response_count": (
-                    self.input_token_count_requests_per_life
-                ),
-                "successful_input_token_count_response_count": (
-                    self.input_token_count_requests_per_life
-                ),
-                "invalid_input_token_count_response_count": 0,
-                "input_token_count_request_error_count": 0,
-                "input_token_count_generation_usage_mismatch_count": 0,
-                "unmatched_input_token_count_request_attempt_count": 0,
-                "input_token_count_accounting_complete": True,
+                "oauth_provider_usage_accounting_complete": True,
+                "oauth_provider_usage_accounting": {
+                    "schema": "PMW_PI_OAUTH_PROVIDER_USAGE_ACCOUNTING_1",
+                    "measurement_authority": (
+                        "OPENAI_CODEX_PROVIDER_REPORTED_USAGE"
+                    ),
+                    "provider_usage_observation_count": (
+                        self.oauth_usage_observations_per_life
+                    ),
+                    "maximum_provider_input_tokens": 1_000,
+                    "latest_provider_usage": (
+                        usage_rows[life][-1] if usage_rows[life] else None
+                    ),
+                    "phase_provider_usage_observations": {
+                        "S0": min(1, self.oauth_usage_observations_per_life),
+                        "S1": max(
+                            0,
+                            self.oauth_usage_observations_per_life - 1,
+                        ),
+                    },
+                    "complete": True,
+                },
+                "oauth_provider_usage_observations": usage_rows[life],
                 "logical_provider_turn_start_count": self.logical_requests_per_life,
                 "logical_assistant_response_count": self.logical_requests_per_life,
                 "logical_assistant_error_response_count": 0,
@@ -1147,6 +1492,18 @@ class FakeCoordinator:
             ):
                 value["final_results"][first_life][field] = 1
                 value["final_results"][second_life][field] = 3
+        elif self.wave_mutation == "over_cap_provider_usage":
+            failed_life = next(iter(self.assembly.sessions))
+            row = value["final_results"][failed_life]
+            observation = row["oauth_provider_usage_observations"][0]
+            observation["provider_uncached_input_tokens"] = 325_000
+            observation["provider_input_tokens"] = 325_000
+            observation["provider_total_tokens"] = (
+                325_000 + observation["provider_output_tokens"]
+            )
+            row["oauth_provider_usage_accounting"][
+                "maximum_provider_input_tokens"
+            ] = 325_000
         write_json(self.spec.run_root / "evidence" / "wave.json", value)
         if self.wave_mutation == "non_json_return":
             value["failures"] = {"not-json": {1}}
@@ -1164,6 +1521,39 @@ class FakeCoordinator:
 class LaunchBoundaryTests(unittest.TestCase):
     def test_emergency_finish_budget_covers_bounded_cleanup_chain(self) -> None:
         self.assertEqual(EMERGENCY_FINISH_TIMEOUT_SECONDS, 150.0)
+
+    def test_build_authorization_matches_launch_authorization_schema(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="pmw-launch-schema-") as raw:
+            fixture = LaunchFixture(Path(raw))
+            spec = LaunchSpec.from_manifest(fixture.root, "M01")
+            now = datetime.now(timezone.utc) - timedelta(seconds=1)
+            consent = consent_template(
+                spec,
+                acknowledges_openai_account_usage=True,
+                issued_at=now,
+                expires_at=now + timedelta(hours=4),
+            )
+            write_json(spec.billing_consent_path, consent, owner=True)
+
+            authorization = build_authorization(spec)
+            schema = json.loads(
+                (
+                    Path(__file__).parents[1]
+                    / "schemas"
+                    / "launch-authorization.schema.json"
+                ).read_bytes()
+            )
+            assert_json_schema_instance(self, authorization, schema)
+
+            receipt_contract = schema["$defs"]["verifierReceipt"]
+            self.assertEqual(len(authorization["verifier_receipts"]), 14)
+            self.assertEqual(
+                {
+                    frozenset(receipt)
+                    for receipt in authorization["verifier_receipts"]
+                },
+                {frozenset(receipt_contract["required"])},
+            )
 
     def assert_schema_safe_terminal_settlement(
         self,
@@ -1227,11 +1617,11 @@ class LaunchBoundaryTests(unittest.TestCase):
     def test_consumption_confirmation_names_actual_provider_request_budget(self) -> None:
         self.assertEqual(
             _confirmation("C0"),
-            "CONSUME-C0-ONCE-UP-TO-516-INPUT-TOKEN-COUNT-REQUESTS-AND-516-PRE-HTTP-GENERATION-REQUEST-ATTEMPTS",
+            "CONSUME-C0-ONCE-UP-TO-516-PRE-HTTP-GENERATION-REQUEST-ATTEMPTS",
         )
         self.assertEqual(
             _confirmation("M01"),
-            "CONSUME-M01-ONCE-UP-TO-2064-INPUT-TOKEN-COUNT-REQUESTS-AND-2064-PRE-HTTP-GENERATION-REQUEST-ATTEMPTS",
+            "CONSUME-M01-ONCE-UP-TO-2064-PRE-HTTP-GENERATION-REQUEST-ATTEMPTS",
         )
 
     def test_missing_authorization_stops_before_runtime_factory(self) -> None:
@@ -1269,17 +1659,14 @@ class LaunchBoundaryTests(unittest.TestCase):
             self.assertEqual(
                 m01_preflight["maximum_provider_request_attempts_total"], 2064
             )
+            self.assertEqual(m01_preflight["context_input_operational_cap"], 325_000)
             self.assertEqual(
-                c0_preflight["maximum_input_token_count_requests_total"], 516
+                m01_preflight["context_input_gate_method"],
+                "TRUSTED_PI_ESTIMATE_PLUS_INITIAL_PROVIDER_STATIC_UTF8_UPPER_BOUND",
             )
             self.assertEqual(
-                m01_preflight["maximum_input_token_count_requests_total"], 2064
-            )
-            self.assertEqual(
-                m01_preflight["input_token_count_exclusive_upper_bound"], 922_000
-            )
-            self.assertEqual(
-                m01_preflight["maximum_accepted_input_token_count"], 921_999
+                m01_preflight["provider_usage_measurement_authority"],
+                "OPENAI_CODEX_PROVIDER_REPORTED_USAGE",
             )
             self.assertEqual(
                 m01_preflight["provider_request_measurement_point"],
@@ -1305,16 +1692,19 @@ class LaunchBoundaryTests(unittest.TestCase):
                     "PRE_HTTP_HOOK_APPENDS_BUDGET_BLOCKED_ABORTS_AND_RETURNS_BLOCKED_PAYLOAD",
                 )
                 self.assertEqual(
-                    receipt["budget"]["input_token_count_measurement_point"],
-                    "AWAITED_PROVIDER_INPUT_TOKEN_COUNT_BEFORE_GENERATION_PRE_HTTP_HOOK",
+                    receipt["budget"]["context_input_operational_cap"],
+                    325_000,
                 )
                 self.assertEqual(
-                    receipt["budget"]["maximum_input_token_count_requests_total"],
-                    2064,
+                    receipt["budget"]["context_input_gate_semantics"],
+                    "CONSERVATIVE_INPUT_UPPER_BOUND_MUST_BE_STRICTLY_LESS_THAN_OPERATIONAL_CAP_BEFORE_DISPATCH",
                 )
                 self.assertEqual(
-                    receipt["budget"]["maximum_accepted_input_token_count"],
-                    921_999,
+                    receipt["budget"]["provider_usage_measurement_authority"],
+                    "OPENAI_CODEX_PROVIDER_REPORTED_USAGE",
+                )
+                self.assertTrue(
+                    receipt["budget"]["provider_usage_post_response_required"]
                 )
                 self.assertEqual(
                     receipt["budget"]["maximum_workspace_total_bytes_per_life"],
@@ -1324,12 +1714,15 @@ class LaunchBoundaryTests(unittest.TestCase):
                     receipt["budget"]["workspace_audit_interval_milliseconds"],
                     500,
                 )
-            self.assertTrue(
-                consent["acknowledges_input_token_count_request_budget"]
-            )
+            self.assertTrue(consent["acknowledges_openai_account_usage"])
+            self.assertTrue(consent["acknowledges_provider_request_attempt_budget"])
             self.assertEqual(len(authorization["verifier_receipts"]), 14)
             self.assertEqual(
                 authorization["pi_credential"]["sha256"], fixture.credential_sha
+            )
+            self.assertEqual(
+                authorization["pi_credential"]["account_id_sha256"],
+                fixture.account_id_sha,
             )
             self.assertFalse(authorization["isolation"]["m01_imports_c0_world"])
             self.assertRegex(authorization["authorization_ref"], r"^launch-authorization/sha256/")
@@ -1346,17 +1739,12 @@ class LaunchBoundaryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="pmw-launch-") as raw:
             fixture = LaunchFixture(Path(raw))
             spec = fixture.authorize("M01")
-            write_json(
-                fixture.config / "auth.json",
-                {"openai": {"type": "api_key", "key": "sk-drift"}},
-                owner=True,
-            )
+            credential = json.loads((fixture.config / "auth.json").read_bytes())
+            credential["openai-codex"]["refresh"] = "fixture-refresh-drift"
+            write_json(fixture.config / "auth.json", credential, owner=True)
             with self.assertRaises(LaunchError) as raised:
                 preflight_authorized_launch(spec)
-            self.assertIn(
-                raised.exception.code,
-                {"CONTEXT_CANARY_INVALID", "LAUNCH_AUTHORIZATION_INVALID"},
-            )
+            self.assertEqual(raised.exception.code, "BILLING_CONSENT_INVALID")
 
         with tempfile.TemporaryDirectory(prefix="pmw-launch-") as raw:
             fixture = LaunchFixture(Path(raw))
@@ -1366,26 +1754,24 @@ class LaunchBoundaryTests(unittest.TestCase):
                 preflight_authorized_launch(spec)
             self.assertEqual(raised.exception.code, "CAMPAIGN_NOT_CLEAN_COMMITTED")
 
-    def test_context_tls_binding_cannot_be_synchronously_rewritten(self) -> None:
+    def test_context_account_binding_cannot_be_synchronously_rewritten(self) -> None:
         with tempfile.TemporaryDirectory(prefix="pmw-launch-") as raw:
             fixture = LaunchFixture(Path(raw))
             spec = LaunchSpec.from_manifest(fixture.root, "C0")
             now = datetime.now(timezone.utc) - timedelta(seconds=1)
             consent = consent_template(
                 spec,
-                acknowledges_provider_usage_billing=True,
+                acknowledges_openai_account_usage=True,
                 issued_at=now,
                 expires_at=now + timedelta(hours=4),
             )
             write_json(spec.billing_consent_path, consent, owner=True)
 
             receipt = json.loads(spec.context_receipt_path.read_bytes())
-            receipt["tls_ca_bundle_path"] = "/synchronously-rewritten/ca.pem"
-            receipt["tls_ca_bundle_sha256"] = "7" * 64
+            receipt["account_id_sha256"] = "7" * 64
             receipt_raw = write_json(spec.context_receipt_path, receipt, owner=True)
             attempt = json.loads(spec.context_attempt_path.read_bytes())
-            attempt["tls_ca_bundle_path"] = receipt["tls_ca_bundle_path"]
-            attempt["tls_ca_bundle_sha256"] = receipt["tls_ca_bundle_sha256"]
+            attempt["account_id_sha256"] = receipt["account_id_sha256"]
             attempt["report_sha256"] = hashlib.sha256(receipt_raw).hexdigest()
             write_json(spec.context_attempt_path, attempt, owner=True)
             safety = json.loads(spec.context_safety_path.read_bytes())
@@ -1397,6 +1783,28 @@ class LaunchBoundaryTests(unittest.TestCase):
             with self.assertRaises(LaunchError) as raised:
                 build_authorization(spec)
             self.assertEqual(raised.exception.code, "CONTEXT_CANARY_INVALID")
+
+    def test_canary_runtime_pin_or_transport_audit_drift_blocks_m01(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="pmw-launch-") as raw:
+            fixture = LaunchFixture(Path(raw))
+            spec = fixture.authorize("M01")
+            fixture.node.write_bytes(b"node drift\n")
+            with self.assertRaises(LaunchError) as raised:
+                preflight_authorized_launch(spec)
+            self.assertEqual(raised.exception.code, "CONTEXT_CANARY_INVALID")
+
+        with tempfile.TemporaryDirectory(prefix="pmw-launch-") as raw:
+            fixture = LaunchFixture(Path(raw))
+            spec = fixture.authorize("M01")
+            with spec.context_transport_audit_path.open("ab") as stream:
+                stream.write(b"\n")
+            os.chmod(spec.context_transport_audit_path, 0o600)
+            with self.assertRaises(LaunchError) as raised:
+                preflight_authorized_launch(spec)
+            self.assertEqual(
+                raised.exception.code,
+                "CONTEXT_CANARY_TRANSPORT_AUDIT_INVALID",
+            )
 
     def test_m01_success_consumes_once_and_seals_settlement(self) -> None:
         with tempfile.TemporaryDirectory(prefix="pmw-launch-") as raw:
@@ -1440,25 +1848,27 @@ class LaunchBoundaryTests(unittest.TestCase):
                 "AWAITED_PRE_HTTP_DISPATCH_AFTER_CONTEXT_GATE_BEFORE_CLIENT_REQUEST",
             )
             self.assertEqual(
-                consumption["maximum_input_token_count_requests_total"], 2064
+                consumption["context_input_operational_cap"], 325_000
             )
             self.assertEqual(
-                consumption["maximum_input_token_count_responses_total"], 2064
+                consumption["context_input_gate_method"],
+                "TRUSTED_PI_ESTIMATE_PLUS_INITIAL_PROVIDER_STATIC_UTF8_UPPER_BOUND",
             )
             self.assertEqual(
-                consumption["maximum_accepted_input_token_count"], 921_999
+                consumption["provider_usage_measurement_authority"],
+                "OPENAI_CODEX_PROVIDER_REPORTED_USAGE",
             )
             self.assertEqual(
                 settlement["runtime_accounting"][
-                    "input_token_count_request_attempts"
+                    "oauth_provider_usage_observations"
                 ],
                 8,
             )
             self.assertEqual(
                 settlement["runtime_accounting"][
-                    "successful_input_token_count_responses"
+                    "maximum_provider_input_tokens"
                 ],
-                8,
+                1_000,
             )
             self.assertTrue(spec.settlement_path.is_file())
             self.assertTrue(assembly_holder[0].live_launch_authorized)
@@ -2584,6 +2994,33 @@ class LaunchBoundaryTests(unittest.TestCase):
             self.assertFalse(spec.consumption_path.exists())
             self.assertFalse(spec.settlement_path.exists())
 
+    def test_oauth_credential_overlay_drift_fails_before_consumption(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="pmw-launch-") as raw:
+            fixture = LaunchFixture(Path(raw))
+            spec = fixture.authorize("C0")
+
+            def runtime_factory() -> FakeAssembly:
+                assembly = FakeAssembly(fixture, spec)
+                config = assembly.configs["c0-a"]
+                config.environment_overlay = {
+                    **config.environment_overlay,
+                    "PMW_PI_AUTH_FILE_SHA256": "0" * 64,
+                }
+                return assembly
+
+            with self.assertRaises(LaunchError) as raised:
+                asyncio.run(
+                    launch_authorized_treatment(
+                        spec,
+                        runtime_factory=runtime_factory,
+                    )
+                )
+            self.assertEqual(
+                raised.exception.code, "RUNTIME_ASSEMBLY_AUTHORIZATION_MISMATCH"
+            )
+            self.assertFalse(spec.consumption_path.exists())
+            self.assertFalse(spec.settlement_path.exists())
+
     def test_runtime_assembly_binds_authority_and_workspace_quota_identity(self) -> None:
         mutations = ("authority_world", "authority_phase_gate", "long_job_quota")
         for mutation in mutations:
@@ -2785,7 +3222,9 @@ class LaunchBoundaryTests(unittest.TestCase):
                 self.assertFalse(spec.consumption_path.exists())
                 self.assertFalse(spec.settlement_path.exists())
 
-    def test_clean_wave_requires_one_successful_exact_count_per_generation(self) -> None:
+    def test_clean_wave_requires_one_provider_usage_observation_per_generation(
+        self,
+    ) -> None:
         with tempfile.TemporaryDirectory(prefix="pmw-launch-") as raw:
             fixture = LaunchFixture(Path(raw))
             spec = fixture.authorize("C0")
@@ -2799,7 +3238,7 @@ class LaunchBoundaryTests(unittest.TestCase):
                             assembly,  # type: ignore[arg-type]
                             fixed_target_id=auth.boundary.fixed_target_id,
                             provider_requests_per_life=17,
-                            input_token_count_requests_per_life=16,
+                            oauth_usage_observations_per_life=16,
                         ),
                     )
                 )
@@ -2809,10 +3248,45 @@ class LaunchBoundaryTests(unittest.TestCase):
             settlement = self.assert_schema_safe_terminal_settlement(spec)
             accounting = settlement["runtime_accounting"]
             self.assertEqual(accounting["provider_request_attempts"], 0)
-            self.assertEqual(accounting["input_token_count_request_attempts"], 0)
+            self.assertEqual(accounting["oauth_provider_usage_observations"], 0)
             self.assertIs(accounting["complete"], False)
 
-    def test_count_audit_environment_binding_fails_before_consumption(self) -> None:
+    def test_provider_usage_cap_is_rechecked_by_clean_life_and_aggregate(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="pmw-launch-aggregate-") as raw:
+            fixture = LaunchFixture(Path(raw))
+            spec = fixture.authorize("C0")
+            assembly = FakeAssembly(fixture, spec)
+            coordinator = FakeCoordinator(
+                spec,
+                assembly,  # type: ignore[arg-type]
+                fixed_target_id="degree-diameter-3-9-record",
+                wave_mutation="over_cap_provider_usage",
+            )
+            wave = asyncio.run(coordinator.run())
+            aggregate = _runtime_accounting(wave)
+            self.assertIs(aggregate["complete"], False)
+            self.assertEqual(aggregate["maximum_provider_input_tokens"], 0)
+            assembly.close()
+
+        with tempfile.TemporaryDirectory(prefix="pmw-launch-clean-") as raw:
+            fixture = LaunchFixture(Path(raw))
+            spec = fixture.authorize("C0")
+            with self.assertRaises(LaunchError) as raised:
+                asyncio.run(
+                    launch_authorized_treatment(
+                        spec,
+                        runtime_factory=lambda: FakeAssembly(fixture, spec),
+                        coordinator_factory=lambda selected, auth, live_assembly: FakeCoordinator(
+                            selected,
+                            live_assembly,  # type: ignore[arg-type]
+                            fixed_target_id=auth.boundary.fixed_target_id,
+                            wave_mutation="over_cap_provider_usage",
+                        ),
+                    )
+                )
+            self.assertEqual(raised.exception.code, "COORDINATOR_RECEIPT_INVALID")
+
+    def test_oauth_provider_profile_binding_fails_before_consumption(self) -> None:
         with tempfile.TemporaryDirectory(prefix="pmw-launch-") as raw:
             fixture = LaunchFixture(Path(raw))
             spec = fixture.authorize("C0")
@@ -2820,10 +3294,7 @@ class LaunchBoundaryTests(unittest.TestCase):
             def runtime_factory() -> FakeAssembly:
                 assembly = FakeAssembly(fixture, spec)
                 config = assembly.configs["c0-a"]
-                config.environment_overlay = {
-                    **config.environment_overlay,
-                    "PMW_INPUT_TOKEN_COUNT_REQUEST_CAP": "515",
-                }
+                config.base_url = "https://api.openai.com/v1"
                 return assembly
 
             with self.assertRaises(LaunchError) as raised:

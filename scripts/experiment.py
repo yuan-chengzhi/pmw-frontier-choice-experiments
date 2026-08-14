@@ -143,7 +143,6 @@ def _confirmation(treatment: str) -> str:
     maximum = 516 if treatment == "C0" else 2_064
     return (
         f"CONSUME-{treatment}-ONCE-UP-TO-{maximum}-"
-        f"INPUT-TOKEN-COUNT-REQUESTS-AND-{maximum}-"
         "PRE-HTTP-GENERATION-REQUEST-ATTEMPTS"
     )
 

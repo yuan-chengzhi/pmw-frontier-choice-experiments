@@ -210,13 +210,75 @@ process.stdout.write(JSON.stringify({ordinaryError, first:JSON.parse(first.conte
                     ),
                 },
                 input=r"""
-import { fstatSync, openSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { fstatSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const [extensionPath, contextExtensionPath, leanExtensionPath, piPackage, workspace, tokenPath, allowlist] = process.argv.slice(2);
 const tokenFd = openSync(tokenPath, "r");
+const contextReceiptPath = join(workspace, "context-receipt.json");
+const contextReceipt = JSON.stringify({
+  schema: "PMW_PI_CONTEXT_CAPABILITY_PROBE_2",
+  status: "PASS",
+  capability: "OAUTH_CODEX_345K_SERVER_OBSERVED_INPUT_ACCEPTED",
+  provider: "openai-codex",
+  model: "gpt-5.6-sol",
+  api: "openai-codex-responses",
+  base_url: "https://chatgpt.com/backend-api",
+  auth_type: "oauth",
+  configured_context_window_tokens: 372000,
+  operational_input_cap_tokens: 325000,
+  observed_input_tokens: 350000,
+  provider_reported_output_tokens: 3,
+  provider_reported_total_tokens: 350003,
+  posthoc_output_token_limit: 512,
+  posthoc_output_token_limit_passed: true,
+  generation_transport: "PI_RPC_OPENAI_CODEX_OAUTH_SSE",
+  measurement_authority: "OPENAI_CODEX_PROVIDER_REPORTED_USAGE",
+  claim_scope: "OBSERVED_ACCEPTED_INPUT_LOWER_BOUND_ONLY",
+  one_million_context_claimed: false,
+  all_sentinels_exact: true,
+  sentinel_count: 3,
+  input_token_count_request_count: 0,
+  model_call_count: 1,
+  provider_response_count: 1,
+  retry_count: 0,
+  tool_call_count: 0,
+  oauth_refresh_during_canary: false,
+  automatic_compaction: false,
+  session_reuse: false,
+  isolated_owner_only_cwd: true,
+  campaign_project_pi_absent: true,
+  transport_audit_schema: "PMW_CANARY_TRANSPORT_AUDIT_EVENT_1",
+  node_file_sha256: "a".repeat(64),
+  pi_installation_tree_sha256: "b".repeat(64),
+  pi_models_sha256: "c".repeat(64),
+  pi_models_store_sha256: "d".repeat(64),
+  transport_audit_extension_sha256: "e".repeat(64),
+  transport_audit_sha256: "f".repeat(64),
+  before_provider_request_count: 1,
+  after_provider_response_count: 1,
+  raw_http_request_count: 1,
+  raw_http_unknown_or_nonprovider_request_count: 0,
+  raw_http_method: "POST",
+  raw_http_origin: "https://chatgpt.com",
+  raw_http_path: "/backend-api/codex/responses",
+  campaign_state_unchanged: true,
+});
+writeFileSync(contextReceiptPath, contextReceipt, {encoding: "utf8", mode: 0o600});
+const contextReceiptSha256 = createHash("sha256").update(contextReceipt, "utf8").digest("hex");
+const authPath = join(workspace, "auth.json");
+const authBytes = JSON.stringify({"openai-codex": {
+  type: "oauth", access: "fixture-access", refresh: "fixture-refresh",
+  expires: 4102444800000, accountId: "fixture-account",
+}});
+writeFileSync(authPath, authBytes, {encoding: "utf8", mode: 0o600});
+const authSha256 = createHash("sha256").update(authBytes, "utf8").digest("hex");
 Object.assign(process.env, {
+  PI_CODING_AGENT_DIR: workspace,
+  PMW_PI_AUTH_FILE_PATH: authPath,
+  PMW_PI_AUTH_FILE_SHA256: authSha256,
   PMW_TOOL_TOKEN_FD: String(tokenFd),
   PMW_TOOL_SOCKET: join(workspace, "absent.sock"),
   PMW_TOOL_CHANNEL_REF: "channel/pmw-frontier/contract-test",
@@ -232,9 +294,12 @@ Object.assign(process.env, {
   PMW_BASH_TIMEOUT_MAX_MS: "900000",
   PMW_BASH_OUTPUT_CAP: "1048576",
   PMW_REMOTE_ACTION_DEADLINES_JSON: process.env.PMW_TEST_REMOTE_DEADLINES,
-  PMW_CONTEXT_CHECKPOINT_TOKENS: "700000",
-  PMW_CONTEXT_FINALIZE_TOKENS: "800000",
-  PMW_CONTEXT_HARD_STOP_TOKENS: "900000",
+  PMW_CONTEXT_CHECKPOINT_TOKENS: "280000",
+  PMW_CONTEXT_FINALIZE_TOKENS: "300000",
+  PMW_CONTEXT_HARD_STOP_TOKENS: "325000",
+  PMW_CONTEXT_CAPABILITY_RECEIPT_PATH: contextReceiptPath,
+  PMW_CONTEXT_CAPABILITY_RECEIPT_SHA256: contextReceiptSha256,
+  PMW_CONTEXT_EXPECTED_CAPABILITY: "OAUTH_CODEX_345K_SERVER_OBSERVED_INPUT_ACCEPTED",
   PMW_LIFE_ID: "contract-life",
   PMW_CAMPAIGN_ID: "contract-campaign",
   PMW_PROVIDER_TRANSPORT_AUDIT_PATH: join(workspace, "provider-transport.jsonl"),
@@ -247,6 +312,9 @@ Object.assign(process.env, {
 
 const loader = await import(pathToFileURL(join(
   piPackage, "dist", "core", "extensions", "loader.js",
+)).href);
+const RunnerModule = await import(pathToFileURL(join(
+  piPackage, "dist", "core", "extensions", "runner.js",
 )).href);
 const TypeboxValue = await import(pathToFileURL(join(
   piPackage, "node_modules", "typebox", "build", "value", "index.mjs",
@@ -295,6 +363,77 @@ if (process.env.PMW_TEST_FORCE_OVER_CAP === "1") {
   });
 }
 await invokeHook("agent_end", {type: "agent_end", messages: []});
+const auditRowsBeforeContextChain = readFileSync(
+  join(workspace, "provider-transport.jsonl"), "utf8",
+).trimEnd().split("\n").length;
+
+// Exercise Pi's real transform-chain semantics in the frozen load order.  The
+// context hard gate must return the exact sentinel recognized by the following
+// frontier audit hook, so no PRE_HTTP attempt is appended after the abort.
+const runnerEntries = [];
+const runnerErrors = [];
+let runnerAbortCount = 0;
+const extensionRunner = new RunnerModule.ExtensionRunner(
+  loaded.extensions,
+  loaded.runtime,
+  workspace,
+  {},
+  {registerProvider: () => {}, unregisterProvider: () => {}},
+);
+extensionRunner.onError((error) => runnerErrors.push(error));
+const toolInfo = [...tools.values()].map(({definition, sourceInfo}) => ({
+  name: definition.name,
+  description: definition.description,
+  parameters: definition.parameters,
+  promptGuidelines: definition.promptGuidelines,
+  sourceInfo,
+}));
+extensionRunner.bindCore({
+  sendMessage: () => {},
+  sendUserMessage: () => {},
+  appendEntry: (customType, data) => runnerEntries.push({customType, data}),
+  setSessionName: () => {},
+  getSessionName: () => undefined,
+  setLabel: () => {},
+  getActiveTools: () => [...tools.keys()].sort(),
+  getAllTools: () => toolInfo,
+  setActiveTools: () => {},
+  refreshTools: () => {},
+  getCommands: () => [],
+  setModel: async () => false,
+  getThinkingLevel: () => "max",
+  setThinkingLevel: () => {},
+}, {
+  getModel: () => ({
+    provider: "openai-codex",
+    id: "gpt-5.6-sol",
+    api: "openai-codex-responses",
+    baseUrl: "https://chatgpt.com/backend-api",
+  }),
+  getScopedModels: () => [],
+  isIdle: () => true,
+  isProjectTrusted: () => true,
+  getSignal: () => undefined,
+  abort: () => { runnerAbortCount += 1; },
+  hasPendingMessages: () => false,
+  shutdown: () => {},
+  getContextUsage: () => ({tokens: 325000, contextWindow: 372000, percent: 87.36}),
+  compact: () => {},
+  getSystemPrompt: () => "fixed system prompt",
+});
+await extensionRunner.emit({type: "agent_start"});
+await extensionRunner.emitContext([{
+  role: "user",
+  content: [{type: "text", text: "offline hard-gate chain"}],
+  timestamp: 1,
+}]);
+const chainedBlockedResult = await extensionRunner.emitBeforeProviderRequest({
+  model: "gpt-5.6-sol",
+  input: [{role: "user", content: "offline hard-gate chain"}],
+  stream: true,
+  store: false,
+});
+await extensionRunner.emit({type: "agent_end", messages: []});
 const providerAudit = readFileSync(join(workspace, "provider-transport.jsonl"), "utf8")
   .trimEnd().split("\n").map((line) => JSON.parse(line));
 let tokenFdClosed = false;
@@ -452,6 +591,15 @@ process.stdout.write(JSON.stringify({
     providerAbortCount,
     contextBlockedResult,
     capBlockedResult,
+    contextFrontierChain: {
+      extensionOrder: extensionRunner.getExtensionPaths(),
+      blockedResult: chainedBlockedResult,
+      abortCount: runnerAbortCount,
+      entryTypes: runnerEntries.map((entry) => entry.customType),
+      errors: runnerErrors,
+      auditRowsBefore: auditRowsBeforeContextChain,
+      auditRowsAfter: providerAudit.length,
+    },
   },
 }));
 """,
@@ -491,7 +639,7 @@ process.stdout.write(JSON.stringify({
     def test_exact_surface_and_zero_model_load_contract(self) -> None:
         context_source = CONTEXT_EXTENSION.read_text(encoding="utf-8")
         self.assertIn(
-            'const CAMPAIGN_SCHEMA = "PMW_FRONTIER_CHOICE_CAMPAIGN_2";',
+            'const CAMPAIGN_SCHEMA = "PMW_FRONTIER_CHOICE_CAMPAIGN_3";',
             context_source,
         )
         self.assertNotIn("PMW_FRONTIER_CHOICE_CAMPAIGN_1", context_source)
@@ -526,6 +674,24 @@ process.stdout.write(JSON.stringify({
             result["providerAudit"]["contextBlockedResult"]["model"],
             "PMW_CONTEXT_INPUT_HARD_GATE_BLOCKED",
         )
+        chain = result["providerAudit"]["contextFrontierChain"]
+        self.assertEqual(
+            chain["extensionOrder"],
+            [str(CONTEXT_EXTENSION), str(EXTENSION), str(LEAN_EXTENSION)],
+        )
+        self.assertEqual(
+            chain["blockedResult"],
+            {
+                "model": "PMW_CONTEXT_INPUT_HARD_GATE_BLOCKED",
+                "input": [],
+                "stream": True,
+                "store": False,
+            },
+        )
+        self.assertEqual(chain["abortCount"], 2)
+        self.assertEqual(chain["entryTypes"], ["pmw-context-input-hard-gate"])
+        self.assertEqual(chain["errors"], [])
+        self.assertEqual(chain["auditRowsBefore"], chain["auditRowsAfter"])
         self.assertTrue(result["tokenFdClosed"])
         self.assertTrue(all(result["publishChecks"].values()))
         self.assertTrue(all(result["submissionKindChecks"].values()))
