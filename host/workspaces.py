@@ -122,10 +122,10 @@ def prepare_workspaces(
             (packages / dependency.name).symlink_to(
                 dependency.resolve(strict=True), target_is_directory=True
             )
-        for name in (
-            ".home", ".tmp", ".pi-lean-tools-cache", "artifacts",
-            "downloads", "scratch",
-        ):
+        # Compiler, Swift, XDG and pi-lean-tools caches are deliberately not
+        # workspace state.  The runtime provisions them under a separate
+        # per-life cache root with its own sandbox and quota authority.
+        for name in ("artifacts", "downloads", "scratch"):
             (workspace / name).mkdir(mode=0o700, exist_ok=True)
         workspaces[life_id] = workspace
 

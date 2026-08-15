@@ -127,6 +127,129 @@ class WorkspaceQuotaTests(unittest.TestCase):
                     manager.audit(life_id="life-a", trigger="TEST_UNSAFE")
                 manager.close()
 
+    def test_workspace_internal_compiler_lock_symlinks_are_rejected(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="pmw-workspace-internal-link-") as raw:
+            temporary = Path(raw)
+            workspace = temporary / "workspace"
+            cache = workspace / ".cache" / "clang"
+            cache.mkdir(parents=True)
+            absolute_target = cache.resolve() / "module.pcm.lock-owner"
+            (cache / "module.pcm.lock").symlink_to(absolute_target)
+            (cache / "relative.lock").symlink_to("relative.lock-owner")
+            manager = self.make_manager(temporary / "audit", workspace)
+            with self.assertRaisesRegex(WorkspaceQuotaError, "UNSAFE_SYMLINK"):
+                manager.audit(life_id="life-a", trigger="TEST_INTERNAL_LINKS")
+            self.assertEqual(
+                manager.close()["life_results"]["life-a"]["status"],
+                "FAILED_CLOSED",
+            )
+
+    def test_relative_and_absolute_workspace_escape_symlinks_are_rejected(self) -> None:
+        for target in ("../../outside", None):
+            with self.subTest(target=target), tempfile.TemporaryDirectory(
+                prefix="pmw-workspace-escape-link-"
+            ) as raw:
+                temporary = Path(raw)
+                workspace = temporary / "workspace"
+                nested = workspace / "nested"
+                nested.mkdir(parents=True)
+                selected = target if target is not None else str(temporary / "outside")
+                (nested / "escape").symlink_to(selected)
+                manager = self.make_manager(temporary / "audit", workspace)
+                with self.assertRaisesRegex(WorkspaceQuotaError, "UNSAFE_SYMLINK"):
+                    manager.audit(life_id="life-a", trigger="TEST_ESCAPE_LINK")
+                manager.close()
+
+    def test_internal_link_cannot_traverse_frozen_external_package_link(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="pmw-workspace-link-chain-") as raw:
+            temporary = Path(raw)
+            workspace = temporary / "workspace"
+            packages = workspace / ".lake" / "packages"
+            external = temporary / "external"
+            packages.mkdir(parents=True)
+            external.mkdir()
+            (external / "file").write_bytes(b"outside")
+            frozen = packages / "mathlib"
+            frozen.symlink_to(external)
+            (workspace / "alias").symlink_to(".lake/packages/mathlib/file")
+            manager = self.make_manager(
+                temporary / "audit",
+                workspace,
+                allowed_symlinks={".lake/packages/mathlib": str(external)},
+            )
+            with self.assertRaisesRegex(WorkspaceQuotaError, "UNSAFE_SYMLINK"):
+                manager.audit(life_id="life-a", trigger="TEST_LINK_CHAIN")
+            manager.close()
+
+    def test_frozen_external_link_must_remain_present_and_exact(self) -> None:
+        for mutation in ("missing", "retargeted"):
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory(
+                prefix="pmw-workspace-frozen-link-"
+            ) as raw:
+                temporary = Path(raw)
+                workspace = temporary / "workspace"
+                packages = workspace / ".lake" / "packages"
+                external = temporary / "external"
+                other = temporary / "other"
+                packages.mkdir(parents=True)
+                external.mkdir()
+                other.mkdir()
+                link = packages / "mathlib"
+                link.symlink_to(external)
+                manager = self.make_manager(
+                    temporary / "audit",
+                    workspace,
+                    allowed_symlinks={".lake/packages/mathlib": str(external)},
+                )
+                link.unlink()
+                if mutation == "retargeted":
+                    link.symlink_to(other)
+                with self.assertRaisesRegex(
+                    WorkspaceQuotaError,
+                    "FROZEN_SYMLINK_MISSING|UNSAFE_SYMLINK",
+                ):
+                    manager.audit(life_id="life-a", trigger="TEST_FROZEN_DRIFT")
+                manager.close()
+
+    def test_frozen_external_link_exchange_race_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="pmw-workspace-frozen-race-") as raw:
+            temporary = Path(raw)
+            workspace = temporary / "workspace"
+            packages = workspace / ".lake" / "packages"
+            external = temporary / "external"
+            other = temporary / "other"
+            packages.mkdir(parents=True)
+            external.mkdir()
+            other.mkdir()
+            link = packages / "mathlib"
+            link.symlink_to(external)
+            manager = self.make_manager(
+                temporary / "audit",
+                workspace,
+                allowed_symlinks={".lake/packages/mathlib": str(external)},
+            )
+            original_readlink = os.readlink
+            exchanged = False
+
+            def racing_readlink(path: object, *args: object, **kwargs: object):
+                nonlocal exchanged
+                observed = original_readlink(path, *args, **kwargs)
+                if not exchanged and path == "mathlib":
+                    link.unlink()
+                    link.symlink_to(other)
+                    exchanged = True
+                return observed
+
+            with mock.patch(
+                "host.workspace_quota.os.readlink", side_effect=racing_readlink
+            ):
+                with self.assertRaisesRegex(
+                    WorkspaceQuotaError, "SCAN_RACE|UNSAFE_SYMLINK"
+                ):
+                    manager.audit(life_id="life-a", trigger="TEST_FROZEN_RACE")
+            self.assertTrue(exchanged)
+            manager.close()
+
     def test_tampered_audit_chain_is_not_accepted_at_settlement(self) -> None:
         with tempfile.TemporaryDirectory(prefix="pmw-workspace-evidence-") as raw:
             temporary = Path(raw)

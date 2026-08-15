@@ -13,6 +13,7 @@ import tempfile
 import unittest
 
 from host.context_status import ContextThresholds
+import host.pi_session as pi_session
 from host.pi_session import (
     CHECKPOINT_STEER_TEXT,
     FINALIZE_STEER_TEXT,
@@ -371,6 +372,16 @@ class FakeRpc:
 
 
 class PiSessionTests(unittest.IsolatedAsyncioTestCase):
+    def test_runtime_cache_failures_keep_distinct_classification(self) -> None:
+        self.assertEqual(
+            pi_session._failure_classification("RUNTIME_CACHE_RESOURCE_LIMIT"),
+            "RUNTIME_CACHE_RESOURCE_LIMIT",
+        )
+        self.assertEqual(
+            pi_session._failure_classification("RUNTIME_CACHE_AUDIT_FAILED"),
+            "RUNTIME_CACHE_AUDIT_FAILED",
+        )
+
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name).resolve()

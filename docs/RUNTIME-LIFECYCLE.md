@@ -117,8 +117,10 @@ message:
 
 These messages are runtime safety instructions, not mathematical route advice.
 The first two are sent only while the agent is streaming; after settlement they
-are recorded without reopening a turn. A single unexpectedly large tool result
-can cross multiple thresholds; only the highest immediate action is enacted.
+are recorded without reopening a turn. In M02, every persisted tool-result
+message passes a 32 KiB pre-persistence boundary first (the ordinary result
+hook plus a catch-all message hook); even a bounded result can cross a
+threshold, in which case only the highest immediate action is enacted.
 
 The frozen soft thresholds are 280,000 for checkpoint and 300,000 for
 finalization. Before every generation, an awaited extension independently
@@ -308,12 +310,23 @@ host are not hidden behind the workspace quota. They have separate per-life
 ledgers: 64 MiB cumulative captured artifact payloads (duplicates are charged),
 64 MiB cumulative retained long-job output with the same 64-MiB per-job cap,
 and at most 32 MiB logical verifier output (eight calls times the 4-MiB host
-cap). Final runtime cleanup does more than total bytes: it revalidates artifact
-objects and receipts by exact size/hash and bounded no-follow reads, long-job
-terminal state/log hashes plus cleanup state, and verifier execution receipts,
-stdout/stderr blobs, apparatus status, and process cleanup. It then emits one
-aggregate resource settlement containing those three evidence-integrity
-ledgers and the final workspace-quota receipts. Any missing, tampered,
+cap). M02 additionally retains at most 64 MiB of protected tool output per life;
+unlike copied-out artifacts, these files remain inside and charged to the life
+workspace. Compiler/runtime caches are different: each life receives a private
+sibling cache root outside both its strict workspace and run-evidence tree.
+`HOME`, `TMPDIR`, Clang/Swift module caches and pi-lean-tools cache all resolve
+there, the sandbox denies peer-cache access, and a separate no-follow,
+churn-tolerant 1 GiB/100,000-entry quota ledger accounts for it. The ordinary
+workspace scanner is not relaxed to admit transient compiler links.
+
+Final runtime cleanup does more than total bytes: it revalidates
+artifact objects and receipts by exact size/hash and bounded no-follow reads,
+long-job terminal state/log hashes plus cleanup state, verifier execution
+receipts, stdout/stderr blobs, apparatus status, process cleanup, and the
+protected tool-output capture chain plus exact terminal file reconciliation.
+It then emits one aggregate resource settlement containing those
+evidence-integrity ledgers plus independent final workspace- and runtime-cache-
+quota receipts. Any missing, tampered,
 over-limit, apparatus-failed, or cleanup-incomplete sub-settlement propagates
 through cleanup and makes observational treatment settlement terminal.
 
@@ -321,17 +334,23 @@ through cleanup and makes observational treatment settlement terminal.
 
 1. offline unit, adversarial, extension-load and profile probes;
 2. one separately authorized fresh-session `openai-codex` OAuth/SSE context
-   canary, establishing only a 345,000--355,000 observed input lower bound;
+   canary, establishing only a 345,000--355,000 observed input lower bound and,
+   for M02, proving literal `reasoning.effort=ultra` at the final pre-dispatch
+   payload hook;
 3. optional C0, only under its separate authorization: one-life fixed-target
    integration run, excluded from choice analysis and not a prerequisite for
    M01;
 4. M01 under its own authorization: four concurrent lives sampling the neutral
    14-target experimental pool, followed by live S1 coordination;
-5. independent target-specific verification and descriptive settlement.
+5. M02 under a new authorization: four new lives and a fresh world using the
+   bounded-output/external-cache apparatus; it imports neither C0 nor M01;
+6. independent target-specific verification and descriptive settlement.
 
-C0 and M01 use distinct authorization records. A C0 result is never seeded
-into the M01 fresh world.
-The four M01 lives do not provide portfolio coverage: an unselected one of the
+C0, M01 and M02 use distinct authorization records. An earlier result is never
+silently seeded into a later fresh world. M01's outer terminal settlement did
+not bind its runtime snapshot, so M02 is not represented as its world
+continuation.
+The four M01 or M02 lives do not provide portfolio coverage: an unselected one of the
 fourteen eligible cards is neither rejected nor tested. Terminal reporting
 retains each result's audited/experimental role, claim scope and machine/Lean
 closure mechanism; a target-verifier PASS is not automatically a novelty or

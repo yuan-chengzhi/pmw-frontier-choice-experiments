@@ -33,14 +33,18 @@ from host.context_canary import (
 )
 from host.context_status import ContextThresholds, load_thresholds
 from host.context_probe import (
+    CANARY_CAPABILITY,
     CANARY_MAXIMUM_PROXY_CONNECT_REQUESTS,
+    CANARY_PROBE_THINKING_LEVEL,
     CANARY_PROVIDER_APPLICATION_METHOD,
     CANARY_PROVIDER_APPLICATION_ORIGIN,
     CANARY_PROVIDER_APPLICATION_PATH,
+    CANARY_PROVIDER_REASONING_EFFORT,
     CANARY_PROXY_CONNECT_METHOD,
     CANARY_PROXY_CONNECT_ORIGIN,
     CANARY_PROXY_CONNECT_PATH,
     CANARY_TRANSPORT_AUDIT_SCHEMA,
+    CANARY_THINKING_LEVEL_MAPPING,
     OAUTH_MINIMUM_VALIDITY_SECONDS,
     openai_codex_credential_identity,
     validate_persisted_transport_audit,
@@ -76,6 +80,7 @@ from host.verifier_runner import (
 )
 from host.workspaces import prepare_workspaces
 from host.workspace_quota import WorkspaceQuotaLimits, WorkspaceQuotaManager
+from host.runtime_cache_quota import RuntimeCacheQuotaManager
 
 
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -85,6 +90,18 @@ TARGET_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,127}$")
 SEMANTIC_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,127}$")
 VERIFIER_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,110}\.v[1-9][0-9]{0,15}$")
 CHANNEL_RE = re.compile(r"^channel/pmw-frontier/[A-Za-z0-9._-]{1,128}$")
+TOOL_OUTPUT_FILE_RE = re.compile(
+    r"^(?:bash-[0-9a-f]{32}\.(?:stdout|stderr)|result-[0-9a-f]{32}\.bin)$"
+)
+TOOL_OUTPUT_REF_RE = re.compile(
+    r"^tool-output/([0-9a-f]{32})/(stdout|stderr|result)/sha256/([0-9a-f]{64})$"
+)
+TOOL_OUTPUT_AUDIT_FIELDS = frozenset({
+    "bytes", "campaign_id", "event", "kind", "life_id", "output_ref",
+    "path", "previous_record_sha256", "record_sha256",
+    "recorded_at_unix_ms", "schema", "sequence", "sha256",
+})
+TOOL_OUTPUT_AUDIT_DOMAIN = b"PMW_FRONTIER_TOOL_OUTPUT_CAPTURE_AUDIT_1\0"
 
 REQUIRED_SOURCE_NAMES = (
     "agent_math_frontier",
@@ -130,7 +147,9 @@ LEAN_TOOL_NAMES = frozenset({
     "lean_scout_try_tactics",
 })
 EXPECTED_TOOL_NAMES = tuple(sorted(
-    EXPECTED_REMOTE_ACTIONS | LEAN_TOOL_NAMES | {"bash", "context_status"}
+    EXPECTED_REMOTE_ACTIONS
+    | LEAN_TOOL_NAMES
+    | {"bash", "context_status", "output_read"}
 ))
 EXPECTED_EXTENSION_COMMANDS = tuple(sorted({
     "context-status-probe",
@@ -138,7 +157,7 @@ EXPECTED_EXTENSION_COMMANDS = tuple(sorted({
     "lean-tools-probe",
 }))
 
-OAUTH_CONTEXT_CAPABILITY = "OAUTH_CODEX_345K_SERVER_OBSERVED_INPUT_ACCEPTED"
+OAUTH_CONTEXT_CAPABILITY = CANARY_CAPABILITY
 OAUTH_PROVIDER = "openai-codex"
 OAUTH_API = "openai-codex-responses"
 OAUTH_BASE_URL = "https://chatgpt.com/backend-api"
@@ -147,6 +166,26 @@ OAUTH_THINKING = "max"
 OAUTH_CONTEXT_WINDOW_TOKENS = 372_000
 OAUTH_MAXIMUM_OUTPUT_TOKENS = 128_000
 REQUIRED_SANDBOX_EXEC = Path("/usr/bin/sandbox-exec")
+
+# M02 deliberately keeps Pi's public thinking-level enum at ``max`` while an
+# isolated, pinned OAuth profile maps only gpt-5.6-sol's ``max`` level to the
+# provider payload value ``ultra``.  This exact shape prevents a shared-profile
+# drift, a silent mapping on the comparison models, or credential material from
+# entering models.json.
+EXPECTED_M02_MODELS_CONFIG = {
+    "providers": {
+        "openai-codex": {
+            "modelOverrides": {
+                "gpt-5.6-luna": {"contextWindow": 372_000},
+                "gpt-5.6-sol": {
+                    "contextWindow": 372_000,
+                    "thinkingLevelMap": {"max": "ultra"},
+                },
+                "gpt-5.6-terra": {"contextWindow": 372_000},
+            }
+        }
+    }
+}
 
 PROJECTION_FIELDS = {
     "schema",
@@ -253,7 +292,7 @@ FORBIDDEN_PROJECTION_FIELDS = frozenset({
 if (
     len(EXPECTED_REMOTE_ACTIONS) != 24
     or len(LEAN_TOOL_NAMES) != 7
-    or len(EXPECTED_TOOL_NAMES) != 33
+    or len(EXPECTED_TOOL_NAMES) != 34
     or len(EXPECTED_EXTENSION_COMMANDS) != 3
 ):
     raise RuntimeError("frozen frontier tool surface is internally inconsistent")
@@ -313,6 +352,15 @@ class RuntimeLimits:
     workspace_quota: WorkspaceQuotaLimits = field(
         default_factory=WorkspaceQuotaLimits
     )
+    runtime_cache_quota: WorkspaceQuotaLimits = field(
+        default_factory=lambda: WorkspaceQuotaLimits(
+            maximum_total_bytes=1_073_741_824,
+            maximum_entries=100_000,
+            maximum_file_bytes=67_108_864,
+            maximum_depth=256,
+            audit_interval_seconds=0.5,
+        )
+    )
     web_fetch_maximum_bytes: int = 4_194_304
     web_download_maximum_bytes: int = 67_108_864
     web_text_maximum_bytes: int = 120_000
@@ -323,6 +371,11 @@ class RuntimeLimits:
     bash_timeout_default_ms: int = 120_000
     bash_timeout_max_ms: int = 900_000
     bash_output_cap: int = 1_048_576
+    maximum_retained_tool_output_bytes_per_life: int = 67_108_864
+    bash_projection_bytes_per_stream: int = 4_096
+    tool_output_read_maximum_bytes: int = 16_384
+    tool_result_context_maximum_bytes: int = 32_768
+    tool_result_context_reserve_tokens: int = 8_192
     s0_phase_timeout_seconds: float = 1_200
     s1_phase_timeout_seconds: float = 14_400
     life_wall_timeout_seconds: float = 15_600
@@ -367,6 +420,11 @@ class RuntimeAssembly:
     workspace_receipt: Mapping[str, object]
     workspace_quota: WorkspaceQuotaManager
     workspace_quota_initial_audits: Mapping[str, Mapping[str, object]]
+    runtime_cache_roots: Mapping[str, Path]
+    runtime_cache_quota: RuntimeCacheQuotaManager
+    runtime_cache_quota_initial_audits: Mapping[str, Mapping[str, object]]
+    maximum_bash_retained_output_bytes_per_call: int
+    maximum_retained_tool_output_bytes_per_life: int
     sandbox_profiles: Mapping[str, Path]
     artifacts: ArtifactStore
     search: PinnedSearchProvider
@@ -422,6 +480,14 @@ class RuntimeAssembly:
             self.workspace_quota.audit_all(trigger="RUNTIME_IDENTITY_RECHECK")
         except Exception as exc:
             raise RuntimeSetupError("WORKSPACE_QUOTA_FAILED", str(exc)) from exc
+        try:
+            self.runtime_cache_quota.audit_all(
+                trigger="RUNTIME_CACHE_IDENTITY_RECHECK"
+            )
+        except Exception as exc:
+            raise RuntimeSetupError(
+                "RUNTIME_CACHE_QUOTA_FAILED", str(exc)
+            ) from exc
 
     def close(self) -> None:
         if self._closed:
@@ -457,15 +523,38 @@ class RuntimeAssembly:
         except BaseException as exc:
             failures.append(f"verifiers:{type(exc).__name__}")
         try:
+            summaries["tool_output_retention"] = _tool_output_retention_summary(
+                workspaces=self.workspaces,
+                audit_paths={
+                    life_id: self.run_root / "evidence" / life_id
+                    / f"{life_id}.tool-output-capture.jsonl"
+                    for life_id in self.workspaces
+                },
+                campaign_id=self.campaign_id,
+                maximum_bash_retained_bytes_per_call=(
+                    self.maximum_bash_retained_output_bytes_per_call
+                ),
+                maximum_retained_bytes_per_life=(
+                    self.maximum_retained_tool_output_bytes_per_life
+                ),
+            )
+        except BaseException as exc:
+            failures.append(f"tool-output:{type(exc).__name__}")
+        try:
             summaries["workspace_quota"] = self.workspace_quota.close()
         except BaseException as exc:
             failures.append(f"workspace-quota:{type(exc).__name__}")
+        try:
+            summaries["runtime_cache_quota"] = self.runtime_cache_quota.close()
+        except BaseException as exc:
+            failures.append(f"runtime-cache-quota:{type(exc).__name__}")
 
         expected_lives = set(self.sessions)
         for label in (
             "long_job_retention",
             "artifact_retention",
             "verifier_retention",
+            "tool_output_retention",
         ):
             row = summaries.get(label)
             life_results = row.get("life_results") if type(row) is dict else None
@@ -478,6 +567,35 @@ class RuntimeAssembly:
                 )
             ):
                 failures.append(f"{label}:FAILED_CLOSED")
+        tool_output = summaries.get("tool_output_retention")
+        tool_output_lives = (
+            tool_output.get("life_results") if type(tool_output) is dict else None
+        )
+        if (
+            type(tool_output) is not dict
+            or tool_output.get("status") != "PASS"
+            or tool_output.get("accounting_basis")
+            != "PHYSICAL_PROTECTED_WORKSPACE_FILE_BYTES"
+            or tool_output.get("maximum_retained_output_bytes_per_life")
+            != self.maximum_retained_tool_output_bytes_per_life
+            or tool_output.get("failed_life_ids") != []
+            or type(tool_output_lives) is not dict
+            or set(tool_output_lives) != expected_lives
+            or any(
+                type(result) is not dict
+                or result.get("status") != "PASS"
+                or result.get("failure_codes") != []
+                or result.get("within_limit") is not True
+                or type(result.get("manifest_sha256")) is not str
+                or result.get("census_matches_capture_audit") is not True
+                or result.get("capture_receipt_count")
+                != result.get("output_file_count")
+                or result.get("capture_receipt_bytes")
+                != result.get("retained_output_bytes")
+                for result in tool_output_lives.values()
+            )
+        ):
+            failures.append("tool_output_retention:INTEGRITY_FAILED_CLOSED")
         artifact = summaries.get("artifact_retention")
         artifact_integrity = (
             artifact.get("integrity_audit") if type(artifact) is dict else None
@@ -536,8 +654,31 @@ class RuntimeAssembly:
             )
         ):
             failures.append("workspace-quota:FAILED_CLOSED")
+        runtime_cache = summaries.get("runtime_cache_quota")
+        runtime_cache_lives = (
+            runtime_cache.get("life_results")
+            if type(runtime_cache) is dict else None
+        )
+        if (
+            type(runtime_cache) is not dict
+            or runtime_cache.get("limits")
+            != self.runtime_cache_quota.limits_record()
+            or type(runtime_cache.get("settlement_sha256")) is not str
+            or type(runtime_cache_lives) is not dict
+            or set(runtime_cache_lives) != expected_lives
+            or any(
+                type(result) is not dict
+                or result.get("status") != "PASS"
+                or result.get("first_failure") is not None
+                or type(result.get("audit_chain_verification")) is not dict
+                or result["audit_chain_verification"].get("status") != "PASS"
+                or type(result.get("settlement_sha256")) is not str
+                for result in runtime_cache_lives.values()
+            )
+        ):
+            failures.append("runtime-cache-quota:FAILED_CLOSED")
         self.resource_settlement = MappingProxyType({
-            "schema": "PMW_FRONTIER_RETAINED_EVIDENCE_SETTLEMENT_1",
+            "schema": "PMW_FRONTIER_RETAINED_EVIDENCE_SETTLEMENT_3",
             "status": "FAILED_CLOSED" if failures else "PASS",
             "failure_codes": sorted(set(failures)),
             **summaries,
@@ -567,6 +708,364 @@ def _canonical(value: object) -> bytes:
 
 def _sha256(value: bytes) -> str:
     return hashlib.sha256(value).hexdigest()
+
+
+def _tool_output_capture_audit(
+    *,
+    path: Path,
+    campaign_id: str,
+    life_id: str,
+    maximum_file_bytes: int,
+    maximum_bash_retained_bytes_per_call: int,
+) -> dict[str, object]:
+    """Validate the extension's append-only finalized-capture receipt chain."""
+
+    if not path.exists() and not path.is_symlink():
+        return {
+            "present": False,
+            "manifest_rows": [],
+            "receipt_count": 0,
+            "receipt_bytes": 0,
+            "audit_sha256": None,
+            "chain_head": None,
+        }
+    descriptor: int | None = None
+    try:
+        before = path.lstat()
+        if (
+            stat.S_ISLNK(before.st_mode)
+            or not stat.S_ISREG(before.st_mode)
+            or before.st_nlink != 1
+            or before.st_uid != os.getuid()
+            or stat.S_IMODE(before.st_mode) != 0o600
+            or not 1 <= before.st_size <= 8_388_608
+        ):
+            raise RuntimeSetupError("TOOL_OUTPUT_AUDIT_UNSAFE", life_id)
+        descriptor = os.open(
+            path,
+            os.O_RDONLY
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_CLOEXEC", 0),
+        )
+        opened = os.fstat(descriptor)
+        if (
+            opened.st_dev != before.st_dev
+            or opened.st_ino != before.st_ino
+            or opened.st_size != before.st_size
+        ):
+            raise RuntimeSetupError("TOOL_OUTPUT_AUDIT_CHANGED", life_id)
+        chunks: list[bytes] = []
+        observed = 0
+        while True:
+            chunk = os.read(descriptor, 65_536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            observed += len(chunk)
+        after = os.fstat(descriptor)
+        if (
+            observed != before.st_size
+            or after.st_dev != before.st_dev
+            or after.st_ino != before.st_ino
+            or after.st_size != before.st_size
+            or after.st_mtime_ns != before.st_mtime_ns
+            or after.st_ctime_ns != before.st_ctime_ns
+        ):
+            raise RuntimeSetupError("TOOL_OUTPUT_AUDIT_CHANGED", life_id)
+        raw = b"".join(chunks)
+    except OSError as exc:
+        raise RuntimeSetupError("TOOL_OUTPUT_AUDIT_UNAVAILABLE", life_id) from exc
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+
+    if not raw.endswith(b"\n") or b"\r" in raw:
+        raise RuntimeSetupError("TOOL_OUTPUT_AUDIT_MALFORMED", life_id)
+    lines = raw[:-1].split(b"\n")
+    if not 1 <= len(lines) <= 4_097 or any(not line for line in lines):
+        raise RuntimeSetupError("TOOL_OUTPUT_AUDIT_MALFORMED", life_id)
+
+    previous = "0" * 64
+    manifest_rows: list[dict[str, object]] = []
+    seen_paths: set[str] = set()
+    seen_refs: set[str] = set()
+    capture_events: list[tuple[str, str, int]] = []
+    receipt_bytes = 0
+    for sequence, line in enumerate(lines):
+        row = _strict_json(line, label=f"tool output audit:{life_id}")
+        if _canonical(row) != line or set(row) != TOOL_OUTPUT_AUDIT_FIELDS:
+            raise RuntimeSetupError("TOOL_OUTPUT_AUDIT_MALFORMED", life_id)
+        record_sha256 = row.get("record_sha256")
+        core = {key: value for key, value in row.items() if key != "record_sha256"}
+        expected_hash = hashlib.sha256(
+            TOOL_OUTPUT_AUDIT_DOMAIN + _canonical(core)
+        ).hexdigest()
+        if (
+            row.get("schema") != "PMW_FRONTIER_TOOL_OUTPUT_CAPTURE_AUDIT_1"
+            or row.get("campaign_id") != campaign_id
+            or row.get("life_id") != life_id
+            or row.get("sequence") != sequence
+            or row.get("previous_record_sha256") != previous
+            or type(record_sha256) is not str
+            or record_sha256 != expected_hash
+            or type(row.get("recorded_at_unix_ms")) is not int
+            or row["recorded_at_unix_ms"] < 0
+        ):
+            raise RuntimeSetupError("TOOL_OUTPUT_AUDIT_CHAIN_INVALID", life_id)
+        previous = record_sha256
+
+        if sequence == 0:
+            if (
+                row.get("event") != "AUDIT_OPEN"
+                or any(
+                    row.get(field) is not None
+                    for field in ("bytes", "kind", "output_ref", "path", "sha256")
+                )
+            ):
+                raise RuntimeSetupError("TOOL_OUTPUT_AUDIT_OPEN_INVALID", life_id)
+            continue
+        if row.get("event") != "CAPTURE_COMMITTED":
+            raise RuntimeSetupError("TOOL_OUTPUT_AUDIT_EVENT_INVALID", life_id)
+        kind = row.get("kind")
+        output_ref = row.get("output_ref")
+        relative_path = row.get("path")
+        sha256 = row.get("sha256")
+        byte_count = row.get("bytes")
+        if (
+            kind not in {"stdout", "stderr", "result"}
+            or type(output_ref) is not str
+            or type(relative_path) is not str
+            or type(sha256) is not str
+            or SHA256_RE.fullmatch(sha256) is None
+            or type(byte_count) is not int
+            or not 0 <= byte_count <= maximum_file_bytes
+        ):
+            raise RuntimeSetupError("TOOL_OUTPUT_AUDIT_RECEIPT_INVALID", life_id)
+        matched = TOOL_OUTPUT_REF_RE.fullmatch(output_ref)
+        if matched is None or matched.group(2) != kind or matched.group(3) != sha256:
+            raise RuntimeSetupError("TOOL_OUTPUT_AUDIT_RECEIPT_INVALID", life_id)
+        output_id = matched.group(1)
+        expected_name = (
+            f"result-{output_id}.bin"
+            if kind == "result"
+            else f"bash-{output_id}.{kind}"
+        )
+        expected_path = f".pmw-tool-output/{expected_name}"
+        if (
+            relative_path != expected_path
+            or relative_path in seen_paths
+            or output_ref in seen_refs
+        ):
+            raise RuntimeSetupError("TOOL_OUTPUT_AUDIT_RECEIPT_INVALID", life_id)
+        seen_paths.add(relative_path)
+        seen_refs.add(output_ref)
+        receipt_bytes += byte_count
+        capture_events.append((kind, output_id, byte_count))
+        manifest_rows.append({
+            "bytes": byte_count,
+            "path": relative_path,
+            "sha256": sha256,
+        })
+
+    index = 0
+    seen_output_ids: set[str] = set()
+    while index < len(capture_events):
+        kind, output_id, byte_count = capture_events[index]
+        if output_id in seen_output_ids:
+            raise RuntimeSetupError("TOOL_OUTPUT_AUDIT_BATCH_INVALID", life_id)
+        seen_output_ids.add(output_id)
+        if kind == "result":
+            index += 1
+            continue
+        if kind != "stdout" or index + 1 >= len(capture_events):
+            raise RuntimeSetupError("TOOL_OUTPUT_AUDIT_BATCH_INVALID", life_id)
+        next_kind, next_output_id, next_bytes = capture_events[index + 1]
+        if (
+            next_kind != "stderr"
+            or next_output_id != output_id
+            or byte_count + next_bytes > maximum_bash_retained_bytes_per_call
+        ):
+            raise RuntimeSetupError("TOOL_OUTPUT_AUDIT_BATCH_INVALID", life_id)
+        index += 2
+
+    manifest_rows.sort(key=lambda row: str(row["path"]))
+    return {
+        "present": True,
+        "manifest_rows": manifest_rows,
+        "receipt_count": len(manifest_rows),
+        "receipt_bytes": receipt_bytes,
+        "audit_sha256": _sha256(raw),
+        "chain_head": previous,
+    }
+
+
+def _tool_output_retention_summary(
+    *,
+    workspaces: Mapping[str, Path],
+    audit_paths: Mapping[str, Path],
+    campaign_id: str,
+    maximum_bash_retained_bytes_per_call: int = 1_048_576,
+    maximum_retained_bytes_per_life: int,
+) -> dict[str, object]:
+    """Audit protected life-local tool-output files after every Pi process stops."""
+
+    life_results: dict[str, object] = {}
+    aggregate_failures: list[str] = []
+    if set(audit_paths) != set(workspaces):
+        raise RuntimeSetupError("TOOL_OUTPUT_AUDIT_LIFE_SET_MISMATCH")
+    for life_id, workspace in sorted(workspaces.items()):
+        output_root = workspace / ".pmw-tool-output"
+        failures: list[str] = []
+        manifest_rows: list[dict[str, object]] = []
+        retained_bytes = 0
+        output_census_complete = True
+        try:
+            root_metadata = output_root.lstat()
+            if (
+                stat.S_ISLNK(root_metadata.st_mode)
+                or not stat.S_ISDIR(root_metadata.st_mode)
+                or root_metadata.st_uid != os.getuid()
+                or stat.S_IMODE(root_metadata.st_mode) != 0o700
+            ):
+                failures.append("OUTPUT_ROOT_UNSAFE")
+                output_census_complete = False
+                entries: list[Path] = []
+            else:
+                entries = sorted(output_root.iterdir(), key=lambda item: item.name)
+        except OSError:
+            failures.append("OUTPUT_ROOT_UNAVAILABLE")
+            output_census_complete = False
+            entries = []
+
+        for path in entries:
+            if TOOL_OUTPUT_FILE_RE.fullmatch(path.name) is None:
+                failures.append("OUTPUT_FILENAME_INVALID")
+                output_census_complete = False
+                continue
+            descriptor: int | None = None
+            try:
+                before = path.lstat()
+                if (
+                    stat.S_ISLNK(before.st_mode)
+                    or not stat.S_ISREG(before.st_mode)
+                    or before.st_nlink != 1
+                    or before.st_uid != os.getuid()
+                    or stat.S_IMODE(before.st_mode) != 0o600
+                    or before.st_size < 0
+                    or before.st_size > 67_108_864
+                ):
+                    raise RuntimeSetupError("TOOL_OUTPUT_FILE_UNSAFE", path.name)
+                descriptor = os.open(
+                    path,
+                    os.O_RDONLY
+                    | getattr(os, "O_NOFOLLOW", 0)
+                    | getattr(os, "O_CLOEXEC", 0),
+                )
+                opened = os.fstat(descriptor)
+                if (
+                    opened.st_dev != before.st_dev
+                    or opened.st_ino != before.st_ino
+                    or opened.st_size != before.st_size
+                ):
+                    raise RuntimeSetupError("TOOL_OUTPUT_CHANGED", path.name)
+                digest = hashlib.sha256()
+                observed = 0
+                while True:
+                    chunk = os.read(descriptor, 65_536)
+                    if not chunk:
+                        break
+                    observed += len(chunk)
+                    digest.update(chunk)
+                after = os.fstat(descriptor)
+                if (
+                    observed != before.st_size
+                    or after.st_dev != before.st_dev
+                    or after.st_ino != before.st_ino
+                    or after.st_size != before.st_size
+                    or after.st_mtime_ns != before.st_mtime_ns
+                    or after.st_ctime_ns != before.st_ctime_ns
+                ):
+                    raise RuntimeSetupError("TOOL_OUTPUT_CHANGED", path.name)
+                retained_bytes += observed
+                manifest_rows.append({
+                    "bytes": observed,
+                    "path": f".pmw-tool-output/{path.name}",
+                    "sha256": digest.hexdigest(),
+                })
+            except (OSError, RuntimeSetupError):
+                failures.append("OUTPUT_FILE_INTEGRITY_FAILED")
+                output_census_complete = False
+            finally:
+                if descriptor is not None:
+                    try:
+                        os.close(descriptor)
+                    except OSError:
+                        failures.append("OUTPUT_FILE_CLOSE_FAILED")
+                        output_census_complete = False
+
+        capture_audit: dict[str, object]
+        try:
+            capture_audit = _tool_output_capture_audit(
+                path=audit_paths[life_id],
+                campaign_id=campaign_id,
+                life_id=life_id,
+                maximum_file_bytes=maximum_retained_bytes_per_life,
+                maximum_bash_retained_bytes_per_call=(
+                    maximum_bash_retained_bytes_per_call
+                ),
+            )
+        except RuntimeSetupError as exc:
+            failures.append(exc.code)
+            capture_audit = {
+                "present": audit_paths[life_id].exists(),
+                "manifest_rows": [],
+                "receipt_count": 0,
+                "receipt_bytes": 0,
+                "audit_sha256": None,
+                "chain_head": None,
+            }
+        observed_manifest = sorted(
+            manifest_rows, key=lambda row: str(row["path"])
+        )
+        census_matches = (
+            output_census_complete
+            and capture_audit["manifest_rows"] == observed_manifest
+        )
+        if capture_audit["present"] is False and observed_manifest:
+            failures.append("TOOL_OUTPUT_AUDIT_MISSING")
+        if not census_matches:
+            failures.append("TOOL_OUTPUT_CAPTURE_CENSUS_MISMATCH")
+        if retained_bytes > maximum_retained_bytes_per_life:
+            failures.append("OUTPUT_RETENTION_LIMIT_EXCEEDED")
+        failures = sorted(set(failures))
+        status = "PASS" if not failures else "FAILED_CLOSED"
+        if failures:
+            aggregate_failures.append(life_id)
+        life_results[life_id] = {
+            "status": status,
+            "failure_codes": failures,
+            "retained_output_bytes": retained_bytes,
+            "output_file_count": len(manifest_rows),
+            "maximum_retained_output_bytes": maximum_retained_bytes_per_life,
+            "manifest_sha256": _sha256(_canonical(observed_manifest)),
+            "capture_audit_present": capture_audit["present"],
+            "capture_receipt_count": capture_audit["receipt_count"],
+            "capture_receipt_bytes": capture_audit["receipt_bytes"],
+            "capture_audit_sha256": capture_audit["audit_sha256"],
+            "capture_audit_chain_head": capture_audit["chain_head"],
+            "census_matches_capture_audit": census_matches,
+            "within_limit": retained_bytes <= maximum_retained_bytes_per_life,
+        }
+    return {
+        "schema": "PMW_FRONTIER_TOOL_OUTPUT_RETENTION_SUMMARY_1",
+        "status": "PASS" if not aggregate_failures else "FAILED_CLOSED",
+        "accounting_basis": "PHYSICAL_PROTECTED_WORKSPACE_FILE_BYTES",
+        "maximum_retained_output_bytes_per_life": (
+            maximum_retained_bytes_per_life
+        ),
+        "failed_life_ids": aggregate_failures,
+        "life_results": life_results,
+    }
 
 
 def _strict_json(raw: bytes, *, label: str) -> dict[str, object]:
@@ -846,7 +1345,7 @@ def _load_campaign(spec: RuntimeSetupSpec) -> _CampaignInputs:
         spec.campaign, "campaign.json", label="campaign.json"
     )
     manifest = _strict_json(manifest_raw, label="campaign.json")
-    if manifest.get("schema") != "PMW_FRONTIER_CHOICE_CAMPAIGN_3":
+    if manifest.get("schema") != "PMW_FRONTIER_CHOICE_CAMPAIGN_4":
         raise RuntimeSetupError("CAMPAIGN_CONTRACT_INVALID", "schema")
     campaign_id = manifest.get("experiment_id")
     if (
@@ -913,6 +1412,19 @@ def _load_campaign(spec: RuntimeSetupSpec) -> _CampaignInputs:
         != HOST_MAXIMUM_VERIFIER_OUTPUT_BYTES
         or runtime.get("maximum_retained_verifier_output_bytes_per_life")
         != 8 * HOST_MAXIMUM_VERIFIER_OUTPUT_BYTES
+        or runtime.get("maximum_bash_retained_output_bytes_per_call")
+        != 1_048_576
+        or runtime.get("maximum_retained_tool_output_bytes_per_life")
+        != 67_108_864
+        or runtime.get("maximum_bash_tool_result_bytes") != 32_768
+        or runtime.get("maximum_output_read_slice_bytes") != 16_384
+        or runtime.get("maximum_output_read_tool_result_bytes") != 32_768
+        or runtime.get("tool_result_projection_stage")
+        != "BEFORE_SESSION_PERSISTENCE"
+        or runtime.get("tool_output_retention_scope")
+        != "LIFE_LOCAL_PROTECTED_WORKSPACE"
+        or runtime.get("tool_output_capture_audit")
+        != "APPEND_ONLY_HASH_CHAIN_OUTSIDE_WORKSPACE_EXACT_TERMINAL_RECONCILIATION"
         or runtime.get("maximum_workspace_total_bytes_per_life")
         != 4_294_967_296
         or runtime.get("maximum_workspace_entries_per_life") != 100_000
@@ -1390,6 +1902,15 @@ def _require_executable(pin: FilePin, *, label: str) -> None:
         raise RuntimeSetupError("RUNTIME_EXECUTABLE_INVALID", label)
 
 
+def _validate_m02_models_config(pin: FilePin) -> None:
+    value = _strict_json(
+        _read_regular(pin.path, label="models.json"),
+        label="models.json",
+    )
+    if value != EXPECTED_M02_MODELS_CONFIG:
+        raise RuntimeSetupError("PI_RUNTIME_MODELS_POLICY_MISMATCH")
+
+
 def _validate_runtime_inputs(
     runtime: PiRuntimeInputs, campaign: _CampaignInputs
 ) -> None:
@@ -1452,6 +1973,8 @@ def _validate_runtime_inputs(
     )
     if settings != EXPECTED_RUNTIME_POLICY_SETTINGS:
         raise RuntimeSetupError("PI_RUNTIME_POLICY_MISMATCH")
+    model_pins = {pin.path.name: pin for pin in runtime.models}
+    _validate_m02_models_config(model_pins["models.json"])
     try:
         observed_tree = sha256_tree(runtime.pi_installation_root)
     except (OSError, ValueError) as exc:
@@ -1701,7 +2224,9 @@ def _validate_context_safety(
         == runtime.context_window_tokens
         and receipt.get("operational_input_cap_tokens") == 325_000
         and receipt.get("runtime_maximum_output_tokens") == runtime.maximum_output_tokens
-        and receipt.get("probe_thinking_level") == "minimal"
+        and receipt.get("probe_thinking_level") == CANARY_PROBE_THINKING_LEVEL
+        and receipt.get("thinking_level_mapping")
+        == CANARY_THINKING_LEVEL_MAPPING
         and receipt.get("oauth_minimum_validity_seconds_at_preflight")
         == OAUTH_MINIMUM_VALIDITY_SECONDS
         and receipt.get("oauth_refresh_during_canary") is False
@@ -1732,6 +2257,9 @@ def _validate_context_safety(
         and receipt.get("transport_audit_schema")
         == CANARY_TRANSPORT_AUDIT_SCHEMA
         and receipt.get("before_provider_request_count") == 1
+        and receipt.get("provider_reasoning_effort")
+        == CANARY_PROVIDER_REASONING_EFFORT
+        and receipt.get("provider_reasoning_effort_validated") is True
         and receipt.get("after_provider_response_count") == 1
         and type(receipt.get("raw_http_event_count")) is int
         and receipt["raw_http_event_count"] >= 5
@@ -1820,6 +2348,12 @@ def _validate_context_safety(
         set(attempt) == PASS_ATTEMPT_FIELDS
         and attempt.get("schema") == CONTEXT_ATTEMPT_SCHEMA
         and attempt.get("status") == "PASS"
+        and attempt.get("capability") == CANARY_CAPABILITY
+        and attempt.get("probe_thinking_level") == CANARY_PROBE_THINKING_LEVEL
+        and attempt.get("provider_reasoning_effort")
+        == CANARY_PROVIDER_REASONING_EFFORT
+        and attempt.get("thinking_level_mapping")
+        == CANARY_THINKING_LEVEL_MAPPING
         and attempt.get("report_sha256") == _sha256(receipt_raw)
         and attempt.get("account_id_sha256") == receipt.get("account_id_sha256")
         and attempt.get("pi_settings_sha256") == receipt.get("pi_settings_sha256")
@@ -1849,7 +2383,7 @@ def _validate_surface() -> None:
     if REMOTE_ACTIONS != EXPECTED_REMOTE_ACTIONS:
         raise RuntimeSetupError("REMOTE_TOOL_SURFACE_DRIFT")
     if (
-        len(EXPECTED_TOOL_NAMES) != 33
+        len(EXPECTED_TOOL_NAMES) != 34
         or tuple(sorted(set(EXPECTED_TOOL_NAMES))) != EXPECTED_TOOL_NAMES
         or len(EXPECTED_EXTENSION_COMMANDS) != 3
         or tuple(sorted(set(EXPECTED_EXTENSION_COMMANDS)))
@@ -1896,6 +2430,11 @@ def _validate_limits(limits: RuntimeLimits) -> None:
         limits.bash_timeout_default_ms,
         limits.bash_timeout_max_ms,
         limits.bash_output_cap,
+        limits.maximum_retained_tool_output_bytes_per_life,
+        limits.bash_projection_bytes_per_stream,
+        limits.tool_output_read_maximum_bytes,
+        limits.tool_result_context_maximum_bytes,
+        limits.tool_result_context_reserve_tokens,
         limits.tool_call_cap,
         limits.s0_tool_call_cap,
         limits.s1_tool_call_cap,
@@ -1904,6 +2443,7 @@ def _validate_limits(limits: RuntimeLimits) -> None:
         raise RuntimeSetupError("RUNTIME_LIMIT_INVALID")
     if (
         not isinstance(limits.workspace_quota, WorkspaceQuotaLimits)
+        or not isinstance(limits.runtime_cache_quota, WorkspaceQuotaLimits)
         or not isinstance(limits.long_jobs, LongJobLimits)
         or limits.maximum_artifact_bytes
         > limits.maximum_retained_artifact_bytes_per_life
@@ -1917,6 +2457,13 @@ def _validate_limits(limits: RuntimeLimits) -> None:
         or type(limits.search_timeout_seconds) is not int
         or not 1 <= limits.search_timeout_seconds <= 120
         or limits.bash_timeout_default_ms > limits.bash_timeout_max_ms
+        or limits.bash_projection_bytes_per_stream > limits.bash_output_cap
+        or limits.bash_output_cap
+        > limits.maximum_retained_tool_output_bytes_per_life
+        or limits.tool_output_read_maximum_bytes
+        > limits.tool_result_context_maximum_bytes
+        or limits.tool_result_context_reserve_tokens
+        >= FROZEN_BUDGET_LIMITS["input_tokens_per_provider_request"]
         or limits.s0_tool_call_cap > limits.tool_call_cap
         or limits.s1_tool_call_cap > limits.tool_call_cap
         or limits.maximum_broker_calls_per_life != limits.tool_call_cap
@@ -1938,11 +2485,16 @@ def _validate_limits(limits: RuntimeLimits) -> None:
 
 
 def _validate_spec(spec: RuntimeSetupSpec) -> None:
+    runtime_cache_wave_root = spec.run_root.with_name(
+        f".{spec.run_root.name}.runtime-cache"
+    )
     if (
         not spec.run_root.is_absolute()
         or spec.run_root.exists()
         or not spec.run_root.parent.is_dir()
         or spec.run_root.parent.is_symlink()
+        or runtime_cache_wave_root.exists()
+        or runtime_cache_wave_root.is_symlink()
         or type(spec.life_ids) is not tuple
         or not spec.life_ids
         or len(spec.life_ids) != len(set(spec.life_ids))
@@ -2038,6 +2590,7 @@ def _session_environment(
     *,
     life_id: str,
     workspace: Path,
+    runtime_cache: Path,
     evidence_dir: Path,
     profile: Path,
     endpoint: ToolEndpoint,
@@ -2050,6 +2603,7 @@ def _session_environment(
 ) -> tuple[str, dict[str, str]]:
     environment = research_environment(
         workspace=workspace,
+        runtime_cache=runtime_cache,
         compute_kit_root=compute_kit.root,
         compute_kit_site_packages=compute_kit.site_packages,
     )
@@ -2070,8 +2624,8 @@ def _session_environment(
         ),
         "PMW_WORKSPACE_ROOT": str(workspace),
         "PMW_SANDBOX_PROFILE": str(profile),
-        "PMW_BASH_HOME": str(workspace / ".home"),
-        "PMW_BASH_TMPDIR": str(workspace / ".tmp"),
+        "PMW_BASH_HOME": str(runtime_cache / "home"),
+        "PMW_BASH_TMPDIR": str(runtime_cache / "tmp"),
         "PMW_LEAN_PROJECT": str(workspace),
         "PMW_COMPUTE_KIT_BIN": str(compute_kit.bin_path),
         "PMW_COMPUTE_KIT_SITE_PACKAGES": str(compute_kit.site_packages),
@@ -2085,6 +2639,28 @@ def _session_environment(
         ),
         "PMW_BASH_TIMEOUT_MAX_MS": str(spec.limits.bash_timeout_max_ms),
         "PMW_BASH_OUTPUT_CAP": str(spec.limits.bash_output_cap),
+        "PMW_MAXIMUM_RETAINED_TOOL_OUTPUT_BYTES_PER_LIFE": str(
+            spec.limits.maximum_retained_tool_output_bytes_per_life
+        ),
+        "PMW_BASH_PROJECTION_BYTES_PER_STREAM": str(
+            spec.limits.bash_projection_bytes_per_stream
+        ),
+        "PMW_TOOL_OUTPUT_READ_MAXIMUM_BYTES": str(
+            spec.limits.tool_output_read_maximum_bytes
+        ),
+        "PMW_TOOL_RESULT_CONTEXT_MAXIMUM_BYTES": str(
+            spec.limits.tool_result_context_maximum_bytes
+        ),
+        "PMW_TOOL_RESULT_CONTEXT_RESERVE_TOKENS": str(
+            spec.limits.tool_result_context_reserve_tokens
+        ),
+        "PMW_TOOL_RESULT_HARD_STOP_TOKENS": str(
+            FROZEN_BUDGET_LIMITS["input_tokens_per_provider_request"]
+        ),
+        "PMW_TOOL_OUTPUT_DIR": str(workspace / ".pmw-tool-output"),
+        "PMW_TOOL_OUTPUT_AUDIT_PATH": str(
+            evidence_dir / f"{life_id}.tool-output-capture.jsonl"
+        ),
         "PMW_WORKSPACE_MAXIMUM_TOTAL_BYTES": str(
             spec.limits.workspace_quota.maximum_total_bytes
         ),
@@ -2107,10 +2683,11 @@ def _session_environment(
         "PMW_PROVIDER_REQUEST_ATTEMPT_CAP": str(
             FROZEN_BUDGET_LIMITS["provider_request_attempts"]
         ),
+        "PMW_EXPECTED_PROVIDER_REASONING_EFFORT": "ultra",
         "PMW_PI_INSTALLATION_ROOT": str(spec.runtime.pi_installation_root),
         "PI_LEAN_TOOLS_PROJECT_ROOT": str(workspace),
         "PI_LEAN_TOOLS_ALLOWED_PROJECT_ROOT": str(workspace),
-        "PI_LEAN_TOOLS_CACHE_DIR": str(workspace / ".pi-lean-tools-cache"),
+        "PI_LEAN_TOOLS_CACHE_DIR": str(runtime_cache / "pi-lean-tools"),
         "PI_LEAN_TOOLS_LOOGLE_BIN": str(spec.runtime.loogle_bin.path),
         "PI_LEAN_TOOLS_LOOGLE_REMOTE": "off",
         "PI_LEAN_TOOLS_REPL": "off",
@@ -2197,9 +2774,13 @@ def assemble_zero_model_runtime(spec: RuntimeSetupSpec) -> RuntimeAssembly:
     broker_started = False
     long_jobs: LongJobManager | None = None
     workspace_quota: WorkspaceQuotaManager | None = None
+    runtime_cache_quota: RuntimeCacheQuotaManager | None = None
     fd_cleanups: list[Callable[[], None]] = []
     try:
         _mkdir(spec.run_root)
+        runtime_cache_wave_root = _mkdir(spec.run_root.with_name(
+            f".{spec.run_root.name}.runtime-cache"
+        ))
         world = PortfolioWorld(
             root=spec.run_root / "world",
             campaign_id=campaign_id,
@@ -2229,6 +2810,18 @@ def assemble_zero_model_runtime(spec: RuntimeSetupSpec) -> RuntimeAssembly:
         for life_id in spec.life_ids:
             _mkdir(sessions_root / life_id)
             _mkdir(evidence_root / life_id)
+            _mkdir(workspaces[life_id] / ".pmw-tool-output")
+        runtime_cache_roots = {
+            life_id: _mkdir(runtime_cache_wave_root / life_id)
+            for life_id in spec.life_ids
+        }
+        for life_id in spec.life_ids:
+            research_environment(
+                workspace=workspaces[life_id],
+                runtime_cache=runtime_cache_roots[life_id],
+                compute_kit_root=compute_kit.root,
+                compute_kit_site_packages=compute_kit.site_packages,
+            )
 
         allowed_package_links = {
             life_id: {
@@ -2249,6 +2842,14 @@ def assemble_zero_model_runtime(spec: RuntimeSetupSpec) -> RuntimeAssembly:
         )
         workspace_quota_initial_audits = workspace_quota.audit_all(
             trigger="RUNTIME_ASSEMBLY_INITIAL"
+        )
+        runtime_cache_quota = RuntimeCacheQuotaManager(
+            audit_root=evidence_root / "runtime-cache-quota",
+            cache_roots=runtime_cache_roots,
+            limits=spec.limits.runtime_cache_quota,
+        )
+        runtime_cache_quota_initial_audits = runtime_cache_quota.audit_all(
+            trigger="RUNTIME_CACHE_ASSEMBLY_INITIAL"
         )
 
         artifacts = ArtifactStore(
@@ -2276,11 +2877,13 @@ def assemble_zero_model_runtime(spec: RuntimeSetupSpec) -> RuntimeAssembly:
             workspace = workspaces[life_id]
             sandbox_profiles[life_id] = write_profile(
                 profiles_root / f"{life_id}.sb",
-                write_roots=(workspace,),
+                write_roots=(workspace, runtime_cache_roots[life_id]),
+                denied_write_roots=(workspace / ".pmw-tool-output",),
                 denied_read_roots=(),
                 protected_read_roots=protected_roots,
                 allowed_read_roots=(
                     workspace,
+                    runtime_cache_roots[life_id],
                     lean_source,
                     spec.runtime.lean_package_source,
                     spec.runtime.loogle_bin.path.parent,
@@ -2338,12 +2941,15 @@ def assemble_zero_model_runtime(spec: RuntimeSetupSpec) -> RuntimeAssembly:
             environments={
                 life_id: research_environment(
                     workspace=workspaces[life_id],
+                    runtime_cache=runtime_cache_roots[life_id],
                     compute_kit_root=compute_kit.root,
                     compute_kit_site_packages=compute_kit.site_packages,
                 )
                 for life_id in spec.life_ids
             },
             workspace_quota=workspace_quota,
+            runtime_cache_roots=runtime_cache_roots,
+            runtime_cache_quota=runtime_cache_quota,
             limits=spec.limits.long_jobs,
         )
         verifier_environment = {
@@ -2414,6 +3020,7 @@ def assemble_zero_model_runtime(spec: RuntimeSetupSpec) -> RuntimeAssembly:
             path_value, overlay = _session_environment(
                 life_id=life_id,
                 workspace=workspaces[life_id],
+                runtime_cache=runtime_cache_roots[life_id],
                 evidence_dir=evidence_root / life_id,
                 profile=sandbox_profiles[life_id],
                 endpoint=endpoint,
@@ -2462,6 +3069,8 @@ def assemble_zero_model_runtime(spec: RuntimeSetupSpec) -> RuntimeAssembly:
                 pass_fds=(token_fd,),
                 post_spawn_cleanup=cleanup,
                 workspace_quota=workspace_quota,
+                runtime_cache_root=runtime_cache_roots[life_id],
+                runtime_cache_quota=runtime_cache_quota,
                 s0_phase_timeout_seconds=spec.limits.s0_phase_timeout_seconds,
                 s1_phase_timeout_seconds=spec.limits.s1_phase_timeout_seconds,
                 life_wall_timeout_seconds=spec.limits.life_wall_timeout_seconds,
@@ -2501,6 +3110,18 @@ def assemble_zero_model_runtime(spec: RuntimeSetupSpec) -> RuntimeAssembly:
                 life_id: MappingProxyType(dict(row))
                 for life_id, row in workspace_quota_initial_audits.items()
             }),
+            runtime_cache_roots=MappingProxyType(dict(runtime_cache_roots)),
+            runtime_cache_quota=runtime_cache_quota,
+            runtime_cache_quota_initial_audits=MappingProxyType({
+                life_id: MappingProxyType(dict(row))
+                for life_id, row in runtime_cache_quota_initial_audits.items()
+            }),
+            maximum_bash_retained_output_bytes_per_call=(
+                spec.limits.bash_output_cap
+            ),
+            maximum_retained_tool_output_bytes_per_life=(
+                spec.limits.maximum_retained_tool_output_bytes_per_life
+            ),
             sandbox_profiles=MappingProxyType(sandbox_profiles),
             artifacts=artifacts,
             search=search,
@@ -2528,6 +3149,11 @@ def assemble_zero_model_runtime(spec: RuntimeSetupSpec) -> RuntimeAssembly:
         if long_jobs is not None:
             try:
                 long_jobs.shutdown()
+            except BaseException:
+                pass
+        if runtime_cache_quota is not None:
+            try:
+                runtime_cache_quota.close()
             except BaseException:
                 pass
         if workspace_quota is not None:

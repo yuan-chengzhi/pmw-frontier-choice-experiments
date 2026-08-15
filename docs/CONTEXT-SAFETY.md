@@ -61,7 +61,7 @@ that file:
     "hard_stop_tokens": 0
   },
   "capability_receipt": {
-    "path": "context-capability-probe-v4.json",
+    "path": "context-capability-probe-v5.json",
     "sha256": "<frozen lowercase sha256>",
     "expected_capability": "<frozen capability name>"
   }
@@ -100,14 +100,18 @@ required by readiness and may be present):
 
 ```json
 {
-  "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_4",
+  "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_5",
   "status": "PASS",
   "provider": "<active Pi provider>",
   "model": "<active Pi model id>",
   "api": "<active Pi API adapter>",
   "base_url": "<active Pi base URL>",
   "auth_type": "oauth",
-  "capability": "OAUTH_CODEX_345K_SERVER_OBSERVED_INPUT_ACCEPTED",
+  "capability": "OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_ULTRA_EFFORT",
+  "probe_thinking_level": "max",
+  "provider_reasoning_effort": "ultra",
+  "provider_reasoning_effort_validated": true,
+  "thinking_level_mapping": "PI_MAX_TO_PROVIDER_ULTRA",
   "observed_input_tokens": "<integer from 345000 through 355000>",
   "configured_context_window_tokens": 372000,
   "operational_input_cap_tokens": 325000,
@@ -128,14 +132,18 @@ installation tree, `models.json`, `models-store.json`, and the dedicated audit
 extension. That no-tool extension records both the logical
 `before_provider_request`/`after_provider_response` hooks and every Node Undici
 request creation without reading headers or bodies. PASS requires exactly one
-logical request and one successful response. EVENT_2 binds request identity to
-create, `sendHeaders`, 2xx response headers, and redacted error events. The
+logical request and one successful response. EVENT_3 also inspects the actual
+last pre-dispatch provider payload and requires its scalar
+`reasoning.effort` to equal literal `ultra`; mismatch is recorded and blocked
+before HTTP dispatch. Pi's CLI-facing level remains `max`, and the isolated
+`models.json` override is what maps it to `ultra`. EVENT_3 binds request identity
+to create, `sendHeaders`, 2xx response headers, and redacted error events. The
 target `POST` to `https://chatgpt.com/backend-api/codex/responses` must be
 created and sent exactly once. One to eight exact
 `http://127.0.0.1:7890 -> chatgpt.com:443` CONNECT requests are admitted and
 counted separately as proxy plumbing; every other application request fails.
 Query presence is recorded but query content is discarded. The sanitized
-owner-only JSONL remains at `.launch/context-canary-transport-audit-v4.jsonl`;
+owner-only JSONL remains at `.launch/context-canary-transport-audit-v5.jsonl`;
 the receipt binds its hash and launch/readiness/runtime setup reparse it
 independently.
 The receipt binds an account-ID hash, not an API key. It attests only that one
@@ -235,6 +243,45 @@ authoritative post-response observation, not an exact pre-dispatch oracle.
 Invalid or missing usage, a broken request/response chain, or
 provider-reported input at or above 325,000 latches the gate and prevents
 another generation. None of these failures is repaired by a retry.
+
+## Tool-result projection before session persistence
+
+M02 adds a second, complementary context boundary. Before Pi persists a tool
+result, the frozen `tool_result` hook projects normally executed tools and a
+final `message_end` hook checks the exact serialized message. The latter covers
+Pi paths that deliberately bypass the first hook, such as unknown tools,
+argument-validation failures, blocked calls and truncated assistant tool calls.
+Every persisted tool-result message is limited to 32 KiB and that ceiling may
+be lower near the operational gate to preserve an 8,192-token reserve.
+Oversized ordinary tool results are retained, within the 64 MiB per-life
+budget, as hashed life-local files and replaced by bounded metadata, a tail
+preview and an opaque ref. Foreground `bash` is stricter: it captures at most
+1 MiB of combined stdout/stderr while the process runs, returns at most a 4 KiB
+tail per stream, and terminates the process group on overflow.
+
+The new `output_read` tool can load one exact same-life slice of at most 16 KiB
+by offset, with the whole serialized response still capped at 32 KiB. It checks
+the ref, owner, no-follow file identity, stable metadata and SHA-256 before
+returning UTF-8 or base64 bytes. This keeps inspection under agent control
+instead of automatically placing a megabyte-scale transcript into every later
+request. It does not increase the 325,000-token generation threshold.
+
+“Exact retention” is bounded: all successfully captured bytes are retained and
+audited, but bash bytes emitted after the 1 MiB cap are not. The protected files
+remain included in workspace accounting and receive a terminal size/hash
+manifest audit. A workspace-external append-only capture chain is reconciled
+exactly against that terminal census, so silently missing or extra files do not
+pass merely because the observed total is smaller. Their refs are neither PMW
+admissions nor target-verifier receipts.
+
+This mechanism changes provider-visible tools, extension/runtime identities,
+budget fields and authorization data. Consequently, an M01 receipt—including
+the v4 PASS receipt—cannot be reused for M02. After the M02 apparatus is cleanly
+committed, M02 needs a separately consented fresh v5 OAuth canary proving both
+the observed input lower bound and literal provider effort `ultra`, a new PASS
+receipt bound to that exact apparatus, and newly derived safety and treatment
+authorization. Offline tests alone cannot create any of them or establish that
+the backend accepts the literal effort.
 
 The Pi model catalog is configured with a 372,000-token context window and a
 128,000-token maximum-output value. The former is catalog metadata, not a

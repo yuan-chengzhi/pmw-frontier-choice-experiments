@@ -322,7 +322,15 @@ class AssemblyFixture:
         )
         models = (
             write_pin(pi_config / "models-store.json", b"{}\n", owner_only=True),
-            write_pin(pi_config / "models.json", b"{}\n", owner_only=True),
+            write_pin(
+                pi_config / "models.json",
+                json.dumps(
+                    runtime_setup.EXPECTED_M02_MODELS_CONFIG,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ).encode() + b"\n",
+                owner_only=True,
+            ),
         )
         credential = write_pin(
             pi_config / "auth.json", oauth_credential_bytes(), owner_only=True
@@ -470,9 +478,7 @@ class AssemblyFixture:
         for life_id in kwargs["life_ids"]:
             workspace = root / life_id
             workspace.mkdir(mode=0o700)
-            for relative in (
-                ".home", ".tmp", ".pi-lean-tools-cache", "artifacts", "scratch"
-            ):
+            for relative in ("artifacts", "scratch"):
                 (workspace / relative).mkdir()
             workspaces[life_id] = workspace
         return workspaces, {
@@ -536,6 +542,75 @@ class AssemblyFixture:
         return stack
 
 
+class RuntimeModelsPolicyTests(unittest.TestCase):
+    @staticmethod
+    def _copy_policy() -> dict[str, object]:
+        return json.loads(json.dumps(runtime_setup.EXPECTED_M02_MODELS_CONFIG))
+
+    @staticmethod
+    def _pin(root: Path, value: object, ordinal: int) -> FilePin:
+        return write_pin(
+            root / f"models-{ordinal}.json",
+            json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+            + b"\n",
+            owner_only=True,
+        )
+
+    def test_exact_isolated_oauth_models_policy_is_accepted(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="pmw-models-policy-") as raw:
+            pin = self._pin(
+                Path(raw), runtime_setup.EXPECTED_M02_MODELS_CONFIG, 0
+            )
+            runtime_setup._validate_m02_models_config(pin)
+
+    def test_models_policy_rejects_mapping_scope_context_and_api_key_drift(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="pmw-models-drift-") as raw:
+            root = Path(raw)
+            mutations: list[tuple[str, object]] = []
+
+            value = self._copy_policy()
+            value["providers"]["openai-codex"]["apiKey"] = "forbidden"
+            mutations.append(("api_key", value))
+
+            value = self._copy_policy()
+            del value["providers"]["openai-codex"]["modelOverrides"][
+                "gpt-5.6-luna"
+            ]
+            mutations.append(("missing_luna", value))
+
+            value = self._copy_policy()
+            value["providers"]["openai-codex"]["modelOverrides"][
+                "gpt-5.6-sol"
+            ]["contextWindow"] = 371_999
+            mutations.append(("wrong_context", value))
+
+            value = self._copy_policy()
+            value["providers"]["openai-codex"]["modelOverrides"][
+                "gpt-5.6-sol"
+            ]["thinkingLevelMap"] = {"max": "max"}
+            mutations.append(("wrong_sol_mapping", value))
+
+            value = self._copy_policy()
+            value["providers"]["openai-codex"]["modelOverrides"][
+                "gpt-5.6-terra"
+            ]["thinkingLevelMap"] = {"max": "ultra"}
+            mutations.append(("mapping_leaks_to_terra", value))
+
+            value = self._copy_policy()
+            value["providers"]["openai-codex"]["modelOverrides"][
+                "gpt-5.6-sol"
+            ]["extra"] = True
+            mutations.append(("sol_extra_key", value))
+
+            for ordinal, (label, value) in enumerate(mutations, start=1):
+                with self.subTest(label=label), self.assertRaisesRegex(
+                    RuntimeSetupError, "PI_RUNTIME_MODELS_POLICY_MISMATCH"
+                ):
+                    runtime_setup._validate_m02_models_config(
+                        self._pin(root, value, ordinal)
+                    )
+
+
 class RuntimeAssemblyTests(unittest.TestCase):
     def setUp(self) -> None:
         FakeBroker.instances.clear()
@@ -594,7 +669,7 @@ class RuntimeAssemblyTests(unittest.TestCase):
             )
             self.assertEqual(set(assembly.sessions), {"life-a", "life-b"})
             self.assertTrue(all(not session._started for session in assembly.sessions.values()))
-            self.assertEqual(len(EXPECTED_TOOL_NAMES), 33)
+            self.assertEqual(len(EXPECTED_TOOL_NAMES), 34)
             self.assertEqual(len(EXPECTED_EXTENSION_COMMANDS), 3)
 
             descriptors: list[int] = []
@@ -630,6 +705,34 @@ class RuntimeAssemblyTests(unittest.TestCase):
                 self.assertEqual(
                     overlay["PMW_TOOL_ALLOWLIST"], ",".join(EXPECTED_TOOL_NAMES)
                 )
+                self.assertEqual(
+                    overlay["PMW_TOOL_OUTPUT_DIR"],
+                    str(assembly.workspaces[life_id] / ".pmw-tool-output"),
+                )
+                self.assertEqual(
+                    overlay["PMW_TOOL_OUTPUT_AUDIT_PATH"],
+                    str(
+                        assembly.run_root / "evidence" / life_id
+                        / f"{life_id}.tool-output-capture.jsonl"
+                    ),
+                )
+                self.assertTrue(
+                    (assembly.workspaces[life_id] / ".pmw-tool-output").is_dir()
+                )
+                self.assertEqual(overlay["PMW_BASH_OUTPUT_CAP"], "1048576")
+                self.assertEqual(
+                    overlay["PMW_MAXIMUM_RETAINED_TOOL_OUTPUT_BYTES_PER_LIFE"],
+                    "67108864",
+                )
+                self.assertEqual(
+                    overlay["PMW_BASH_PROJECTION_BYTES_PER_STREAM"], "4096"
+                )
+                self.assertEqual(
+                    overlay["PMW_TOOL_OUTPUT_READ_MAXIMUM_BYTES"], "16384"
+                )
+                self.assertEqual(
+                    overlay["PMW_TOOL_RESULT_CONTEXT_MAXIMUM_BYTES"], "32768"
+                )
                 self.assertEqual(overlay["PI_LEAN_TOOLS_ROUTE_NEUTRAL"], "1")
                 self.assertEqual(
                     overlay["PMW_COMPUTE_KIT_BIN"], str(fixture.compute_kit.bin_path)
@@ -656,6 +759,13 @@ class RuntimeAssemblyTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     overlay["PMW_PROVIDER_REQUEST_ATTEMPT_CAP"], "516"
+                )
+                self.assertEqual(
+                    overlay["PMW_EXPECTED_PROVIDER_REASONING_EFFORT"], "ultra"
+                )
+                self.assertEqual(
+                    overlay["PMW_RUNTIME_CACHE_ROOT"],
+                    str(assembly.runtime_cache_roots[life_id]),
                 )
                 self.assertEqual(config.provider_request_attempt_cap, 516)
                 self.assertEqual(
@@ -685,15 +795,23 @@ class RuntimeAssemblyTests(unittest.TestCase):
                 self.assertIn(str(Path.home().resolve()), profile)
                 self.assertIn(str(fixture.campaign_root), profile)
                 self.assertIn(str(assembly.workspaces[life_id]), profile)
+                self.assertIn(str(assembly.runtime_cache_roots[life_id]), profile)
                 self.assertIn(str(fixture.runtime.lean_package_source), profile)
                 self.assertIn(str(fixture.runtime.loogle_bin.path.parent), profile)
                 self.assertIn(str(fixture.compute_kit.root), profile)
                 peer = "life-b" if life_id == "life-a" else "life-a"
                 self.assertNotIn(str(assembly.workspaces[peer]), profile)
+                self.assertNotIn(str(assembly.runtime_cache_roots[peer]), profile)
 
             broker = FakeBroker.instances[-1]
             jobs = FakeLongJobs.instances[-1]
             self.assertIs(jobs.kwargs["workspace_quota"], assembly.workspace_quota)
+            self.assertIs(
+                jobs.kwargs["runtime_cache_quota"], assembly.runtime_cache_quota
+            )
+            self.assertEqual(
+                jobs.kwargs["runtime_cache_roots"], assembly.runtime_cache_roots
+            )
             self.assertEqual(
                 set(assembly.workspace_quota_initial_audits),
                 {"life-a", "life-b"},
@@ -702,11 +820,20 @@ class RuntimeAssemblyTests(unittest.TestCase):
                 assembly.configs["life-a"].workspace_quota,
                 assembly.workspace_quota,
             )
+            self.assertEqual(
+                set(assembly.runtime_cache_quota_initial_audits),
+                {"life-a", "life-b"},
+            )
+            self.assertIs(
+                assembly.configs["life-a"].runtime_cache_quota,
+                assembly.runtime_cache_quota,
+            )
             environments = jobs.kwargs["environments"]
             self.assertEqual(set(environments), {"life-a", "life-b"})
             for life_id, environment in environments.items():
                 self.assertEqual(
-                    environment["HOME"], str(assembly.workspaces[life_id] / ".home")
+                    environment["HOME"],
+                    str(assembly.runtime_cache_roots[life_id] / "home"),
                 )
                 self.assertEqual(
                     environment["WORKSPACE"], str(assembly.workspaces[life_id])
@@ -730,6 +857,13 @@ class RuntimeAssemblyTests(unittest.TestCase):
             self.assertTrue(jobs.shutdown_called)
             settlement = assembly.run_root / "evidence" / "workspace-quota" / "settlement.json"
             self.assertTrue(settlement.is_file())
+            cache_settlement = (
+                assembly.run_root
+                / "evidence"
+                / "runtime-cache-quota"
+                / "settlement.json"
+            )
+            self.assertTrue(cache_settlement.is_file())
             for descriptor in descriptors:
                 with self.assertRaises(OSError):
                     os.fstat(descriptor)
@@ -1262,7 +1396,11 @@ class ContextSafetyTests(unittest.TestCase):
         ]
         audit_rows = [
             {"kind": "extension_loaded"},
-            {"kind": "before_provider_request"},
+            {
+                "kind": "before_provider_request",
+                "provider_reasoning_effort": "ultra",
+                "provider_reasoning_effort_validated": True,
+            },
             {
                 "kind": "raw_http_request",
                 "request_id": 1,
@@ -1300,7 +1438,7 @@ class ContextSafetyTests(unittest.TestCase):
         audit_raw = b"".join(
             json.dumps(
                 {
-                    "schema": "PMW_CANARY_TRANSPORT_AUDIT_EVENT_2",
+                    "schema": "PMW_CANARY_TRANSPORT_AUDIT_EVENT_3",
                     "nonce_sha256": "7" * 64,
                     "sequence": sequence,
                     **row,
@@ -1313,7 +1451,7 @@ class ContextSafetyTests(unittest.TestCase):
         audit_path = root / "authority" / "context-transport-audit.jsonl"
         audit_pin = write_pin(audit_path, audit_raw, owner_only=True)
         receipt = {
-            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_4",
+            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_5",
             "status": "PASS",
             "generated_at": "2026-08-14T00:00:00Z",
             "provider": runtime.provider,
@@ -1341,7 +1479,8 @@ class ContextSafetyTests(unittest.TestCase):
             "configured_context_window_tokens": runtime.context_window_tokens,
             "operational_input_cap_tokens": 325_000,
             "runtime_maximum_output_tokens": runtime.maximum_output_tokens,
-            "probe_thinking_level": "minimal",
+            "probe_thinking_level": "max",
+            "thinking_level_mapping": "PI_MAX_TO_PROVIDER_ULTRA",
             "oauth_minimum_validity_seconds_at_preflight": (
                 runtime_setup.OAUTH_MINIMUM_VALIDITY_SECONDS
             ),
@@ -1365,9 +1504,11 @@ class ContextSafetyTests(unittest.TestCase):
             "session_reuse": False,
             "isolated_owner_only_cwd": True,
             "campaign_project_pi_absent": True,
-            "transport_audit_schema": "PMW_CANARY_TRANSPORT_AUDIT_EVENT_2",
+            "transport_audit_schema": "PMW_CANARY_TRANSPORT_AUDIT_EVENT_3",
             "transport_audit_sha256": audit_pin.sha256,
             "before_provider_request_count": 1,
+            "provider_reasoning_effort": "ultra",
+            "provider_reasoning_effort_validated": True,
             "after_provider_response_count": 1,
             "raw_http_event_count": 7,
             "raw_http_request_count": 3,
@@ -1396,8 +1537,12 @@ class ContextSafetyTests(unittest.TestCase):
         receipt_raw = json.dumps(receipt, sort_keys=True, separators=(",", ":")).encode()
         receipt_pin = write_pin(receipt_path, receipt_raw, owner_only=True)
         attempt = {
-            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_ATTEMPT_4",
+            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_ATTEMPT_5",
             "status": "PASS",
+            "capability": runtime_setup.OAUTH_CONTEXT_CAPABILITY,
+            "probe_thinking_level": "max",
+            "provider_reasoning_effort": "ultra",
+            "thinking_level_mapping": "PI_MAX_TO_PROVIDER_ULTRA",
             "report_sha256": receipt_pin.sha256,
             "account_id_sha256": receipt["account_id_sha256"],
             "pi_settings_sha256": receipt["pi_settings_sha256"],

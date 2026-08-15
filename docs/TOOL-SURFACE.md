@@ -1,6 +1,8 @@
 # Agent tool surface
 
-Status: implemented launch-gated runtime contract; no paid launch has occurred.
+Status: prepared M02 launch-gated runtime contract. M01 historically used 33
+tools; M02 adds `output_read` for 34. This document does not assert that M02 has
+received a fresh canary receipt or launch authorization.
 
 Agent tool arguments express research intent. They are not canonical PMW
 records. For typed actions the host resolves immutable session state, validates
@@ -24,10 +26,63 @@ current target-card ref, or verifier contract ref.
 | `submit_artifact` | workspace-relative regular-file path, `submission_kind` (`TARGET_CANDIDATE` or `AUXILIARY`), descriptive claim kind and statement | no-follow exact-byte capture; target/verifier binding; mandatory verifier call only for target candidates; auxiliary no-verifier ceiling | submit an exact machine candidate, or preserve a proof draft, Lean lemma, program, dataset or log without confusing it with closure |
 | `verifier_feedback` | one `artifact_submission_ref` | exact verifier observation and claim ceiling | inspect whether a target candidate passed or failed, or confirm that an auxiliary was capture-only |
 | `context_status` | no arguments | live Pi-estimated occupancy, trusted OAuth lower-bound receipt and 280k/300k soft thresholds; a separate awaited gate adds the first-request provider-static UTF-8 upper bound and blocks the combined bound at 325k, while the response hook records provider-reported usage | decide when to checkpoint or finish without trusting catalog metadata, while dispatch safety does not depend on the agent calling the tool |
-| `bash` | command and bounded timeout | sandbox, output cap, foreground workspace-quota pre/post/watchdog audits, process-group cleanup and retained transcript; pinned read-only NetworkX/SymPy/python-sat kit on `PATH`/`PYTHONPATH` | graph computation, symbolic algebra, SAT, Git and local proof work without a package-install detour |
+| `bash` | command and bounded timeout | sandbox, process-group cleanup, workspace audits, a 1 MiB combined capture cap, exact captured stdout/stderr in protected life-local files, and bounded tail projections plus hashes/refs; pinned read-only NetworkX/SymPy/python-sat kit on `PATH`/`PYTHONPATH` | graph computation, symbolic algebra, SAT, Git and local proof work without flooding the research context |
+| `output_read` | same-life opaque output ref, byte offset, bounded length, UTF-8 or base64 | ref grammar, owner/no-follow/stability/hash checks, 16 KiB slice cap and 32 KiB result cap; arbitrary paths and peer-life output are rejected | inspect another exact portion of captured shell or externalized tool output only when it matters |
 | `web_search` / `web_fetch` | query/URL and bounds | broker credentials, provenance, pagination/output cap | current literature and status audit |
 | `lean_scout_*` | Lean query/snippet/tactics | pinned project/cache, route-neutral descriptions; no proof authority | discover APIs and test small formal fragments when useful |
 | `long_job_start/status/cancel` | command/job spec, resource/time bounds | durable job id, sandbox, logs, lifecycle/output budgets, workspace audit at start/monitor/status/terminal and process-group kill on violation | run SAT/search/CAS jobs without blocking the research turn or losing provenance |
+
+## Tool-output retention and context projection
+
+M02 separates exact retained bytes from the small projection placed in model
+context. Projection normally happens in the `tool_result` hook, then a
+`message_end` catch-all checks the exact message immediately before session
+persistence. That second boundary covers unknown tools, invalid arguments,
+blocked calls and truncated tool calls that Pi intentionally does not route
+through the ordinary hook. The hard maximum for each serialized persisted
+tool-result message is 32 KiB; near the 325,000-token gate the effective maximum
+can be smaller to preserve the frozen 8,192-token reserve. An otherwise
+oversized non-bash tool result is stored in full, within the retention limits,
+as a `result` object and replaced by a small record containing its media type,
+byte counts, SHA-256, tail preview and opaque `output_ref`. Externalization
+failure aborts the operation fail closed.
+
+`bash` applies the boundary while the command is running. It captures stdout
+and stderr separately and stores each owner-only, no-follow file under
+`.pmw-tool-output`; the returned result contains at most the last 4 KiB of each
+stream plus exact captured/observed byte counts, SHA-256 values, paths and refs.
+The combined raw capture limit is 1 MiB per call. At or below that boundary the
+captured files contain the complete observed streams. On overflow the detached
+process group is terminated, `capture_complete=false`, and only the captured
+prefix is retained. The apparatus deliberately makes no claim about bytes
+emitted after the cap.
+
+`output_read` is explicit bounded context loading, not transparent replay. One
+call reads at most 16 KiB by byte offset and returns at most 32 KiB after
+metadata/encoding. It revalidates the opaque ref, owning life, regular-file
+identity, SHA-256 and stable metadata. UTF-8 is convenient for text; base64
+preserves exact binary bytes. Paging can recover any retained region, but every
+page consumes context and no page constitutes artifact admission or
+mathematical verification.
+
+The physical retained-output budget is 64 MiB per life. Protected output is
+agent-readable but agent-write-protected and remains charged to the ordinary
+workspace quota. Each finalized capture first enters a workspace-external,
+append-only hash-chain receipt log. Terminal settlement validates that chain,
+independently performs a no-follow census, and requires exact path/size/hash
+equality between receipts and files. Clean settlement requires that per-life
+reconciliation to pass. These files are
+life-local runtime evidence: durable cross-life use still requires an explicit
+artifact/PMW publication path, with its independent claim ceiling.
+
+Compiler caches are not stored in that protected output directory or elsewhere
+in the audited research workspace. Every life gets a private sibling
+runtime-cache root containing its home/tmp, Clang and Swift module caches and
+pi-lean-tools cache. The sandbox grants only that life write access. A separate
+no-follow quota scanner treats symlinks as untrusted non-traversed cache entries,
+accounts hard links per directory entry, and conservatively tolerates bounded
+create/rename/unlink races. Its 1 GiB, 100,000-entry, 64 MiB-per-file limits and
+final audit chain settle independently from the strict workspace ledger.
 
 ## Action timing contract
 

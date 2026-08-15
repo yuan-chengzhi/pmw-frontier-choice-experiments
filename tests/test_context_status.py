@@ -38,7 +38,7 @@ class ThresholdTests(unittest.TestCase):
     def test_frozen_oauth_context_contract(self) -> None:
         self.assertEqual(
             OAUTH_CONTEXT_CAPABILITY,
-            "OAUTH_CODEX_345K_SERVER_OBSERVED_INPUT_ACCEPTED",
+            "OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_ULTRA_EFFORT",
         )
         self.assertEqual(
             (OAUTH_PROVIDER, OAUTH_API, OAUTH_BASE_URL),
@@ -74,7 +74,7 @@ class ThresholdTests(unittest.TestCase):
 
     def test_loads_thresholds_from_campaign_manifest(self) -> None:
         payload = {
-            "schema": "PMW_FRONTIER_CHOICE_CAMPAIGN_3",
+            "schema": "PMW_FRONTIER_CHOICE_CAMPAIGN_4",
             "runtime": {
                 "context_safety": {
                     "thresholds": {

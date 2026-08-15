@@ -127,7 +127,7 @@ operational estimate gate rather than a provider hard-limit measurement.
 After each response, the extension binds `openai-codex` provider-reported
 input/cache/output usage to the same request. There is one provider-operation
 ledger: generation attempts, capped at 516 per life (516 for C0 and 2,064 total
-for M01). Each attempt is durably written before HTTP dispatch; transport
+for either four-life M01 or M02). Each attempt is durably written before HTTP dispatch; transport
 responses, logical assistant errors, provider-usage observations and unmatched
 attempts remain distinguishable. Retry, compaction and replacement are disabled.
 OAuth refresh is made unnecessary in the expected run by the required validity
@@ -137,16 +137,19 @@ hook, so credential drift fails closed; unchanged bytes are not an absolute
 wire-level proof that no refresh request occurred.
 
 A separately consented fresh-session canary must observe one accepted
-345,000--355,000-token input before launch. That is a lower-bound observation,
+345,000--355,000-token input before launch. For M02 its final pre-dispatch hook
+must also observe literal provider `reasoning.effort=ultra`, mapped from Pi's
+CLI-facing `max`. The accepted input remains a lower-bound observation,
 not a stable limit. Pi's configured 372,000 window is catalog metadata with the
 same caveat. The configured 128,000 maximum-output value is also not claimed as
 a provider request cap: the OAuth adapter does not guarantee that enforcement,
 so output usage is recorded post-response.
 The canary starts in a fresh owner-only empty cwd, rejects campaign-local `.pi`,
 and binds the Node file, Pi installation tree, and both model catalogs. Its only
-extension records logical provider hooks plus every raw Undici request without
-headers or bodies and never persists query values. PASS and later M01
-validation require exactly one target POST create/send/2xx lifecycle. One to
+extension records logical provider hooks, the bounded effort scalar, and every
+raw Undici request without headers or bodies and never persists query values.
+PASS and later M01 or M02 validation require exactly one target POST
+create/send/2xx lifecycle. One to
 eight exact local-proxy CONNECT requests to `chatgpt.com:443` are separately
 counted as transport plumbing; any other application request is forbidden.
 The owner-only sanitized audit is retained and reparsed.
@@ -175,7 +178,7 @@ host discovers observable descendant groups, applies bounded TERM/KILL cleanup,
 and verifies extinction. A surviving group, detected escape, or incomplete
 cleanup prevents clean settlement.
 
-## 2. The 33-agent-tool surface
+## 2. The 34-agent-tool M02 surface
 
 All sibling tool calls execute sequentially. A long job may continue in its
 host-owned process group after `long_job_start` returns, but its creation and
@@ -188,16 +191,49 @@ control calls still pass through the same sequential authority.
 | Artifact capture and verifier feedback | 2 | preserve exact auxiliary work or submit an exact target candidate, then inspect its target-scoped machine result and claim ceiling |
 | Safe web search/fetch/download | 3 | audit current literature and retrieve public evidence without exposing credentials or giving the shell direct network access |
 | Long-job start/status/cancel | 3 | run bounded SAT, graph search, CAS, compilation, or certificate generation beyond one model tool turn |
-| `bash` | 1 | use Git, Lean, compilers, scripts, and the pinned offline Python kit inside the private workspace |
+| `bash` | 1 | use Git, Lean, compilers, scripts, and the pinned offline Python kit; exact captured streams stay in protected life-local files while only bounded tails enter context |
+| `output_read` | 1 | deliberately page one verified same-life byte slice from captured/externalized output instead of replaying the whole transcript into context |
 | `context_status` | 1 | inspect Pi-estimated occupancy and the trusted OAuth receipt; soft actions occur at 280k/300k, while a separate awaited hook adds a first-request provider-static UTF-8 upper bound and blocks the combined bound at 325k before generation; provider usage is recorded afterward |
 | `pi-lean-tools` scouts | 7 | search Mathlib declarations/premises, check names and snippets, try tactics, query Loogle, and explain Lean errors |
-| **Total** | **33** | |
+| **Total** | **34** | |
 
 The offline Python kit pins NetworkX, SymPy, python-sat, mpmath, and six. Lean
 uses a pinned toolchain, Mathlib checkout, package set, Loogle binary, and the
 seven route-neutral scouting tools. Direct shell network, package installation,
 nested model clients, automatic compaction, automatic retry, replacement
 lives, and host-authored summaries are disabled.
+
+This 34-tool count describes the prepared M02 apparatus; M01 historically had
+33 tools and no `output_read`. M02 projects every tool-result message before
+session persistence to at most 32 KiB (possibly less near the context gate).
+The normal result hook covers executed tools and a final message hook catches
+unknown-tool, invalid-argument, blocked and truncated-call paths that Pi does
+not send through the first hook. Bash keeps
+at most 1 MiB of combined stdout/stderr per call in hashed protected files and
+returns 4 KiB per-stream tails; `output_read` returns at most a 16 KiB slice.
+The retention budget is 64 MiB per life. Each finalized capture enters an
+append-only hash chain outside the workspace; terminal settlement requires its
+expected path/size/hash manifest to equal an independent no-follow census.
+Overflow is explicit partial capture, not a claim
+that bytes beyond the cap were saved. Output refs are runtime evidence, not PMW
+admissions or verifier receipts.
+
+M02 also separates transient compiler state from research evidence. Every life
+gets a private runtime-cache root outside its audited workspace and the run
+evidence tree. Its home/tmp, Clang and Swift module caches, and pi-lean-tools
+cache live there. The sandbox grants write access only to the owning life, and
+a separate no-follow scanner conservatively accounts for ordinary cache churn,
+including hard links, under a 1 GiB/100,000-entry bound. The strict workspace
+scanner still rejects every non-frozen link; it is not weakened to accommodate
+compiler lock links.
+
+Because M02 changes the frozen apparatus, no M01 context receipt or treatment
+authorization carries forward. Pi remains configured as `thinking=max`, while
+the isolated M02 model override maps it to literal provider effort `ultra`.
+M02 requires a new clean commit, a separately consented v5 canary that observes
+that literal on the actual pre-dispatch payload as well as the 345k input lower
+bound, a PASS receipt, derived safety manifest and launch authorization. Until
+that canary passes, backend support for `ultra` is not claimed.
 
 ## 3. Coordination lifecycle
 
@@ -241,9 +277,11 @@ have completed orientation with no partially read delta. It independently
 re-reads the final phase states, released ballot set, PMW snapshot, and world
 audit rather than trusting only the coordinator's returned object.
 
-M01 handoffs are formatted for future successors, but this treatment does not
-automatically enroll or launch any post-M01 life. A continuation needs its own
-versioned treatment, explicit predecessor snapshot, and authorization.
+M01 handoffs were formatted for future successors, but its outer terminal
+settlement did not bind the runtime snapshot as a predecessor. M02 therefore
+starts a fresh world and imports neither C0 nor M01. A genuine continuation
+still needs its own versioned treatment, explicit settled predecessor snapshot,
+and authorization.
 
 ## 4. Experimental treatments
 
@@ -259,6 +297,13 @@ route. S0 is comparative orientation, not fourteen deep literature audits; S1
 requires a serious status audit for the chosen route. The host neither assigns
 one problem per agent nor rewards diversity; genuine convergence and genuine
 dispersion are both observable outcomes.
+
+`M02` repeats that four-life neutral-choice design under a new authorization,
+but revises the apparatus: all tool-result messages are context-bounded,
+compiler caches are isolated from audited workspaces, settlement accepts finite
+runtime measurements, and the isolated model profile maps `max` to literal
+provider effort `ultra`. It is a fresh-world rerun, not a claim that the failed
+M01 settlement yielded an importable predecessor.
 
 The S0 read requirement is enforced. `portfolio_list` provides a rotated
 ID/ref/hash index whose cursor is bound to the life-specific order hash;
@@ -283,14 +328,16 @@ campaign commit and frozen projection:
    resulting tier-preserving apparatus attestations are committed in the clean
    campaign tree;
 3. a separately consented fresh `openai-codex` OAuth/SSE canary attests one
-   accepted 345k--355k input as a lower bound only;
+   accepted 345k--355k input as a lower bound only and, for M02, records literal
+   `reasoning.effort=ultra` on the actual final pre-dispatch payload;
 4. a pinned context-safety manifest is derived from that receipt;
 5. the isolated Pi profile's account OAuth identity, SSE policy, remaining
    validity window and owner-held credential digest pass;
 6. treatment-specific account-use consent and launch authorization bind the
    516-per-life generation-attempt cap, the 325k operational estimate gate,
-   retained-evidence budgets, and the workspace quota;
+   retained-evidence budgets, workspace quota, and independent runtime-cache
+   quota;
 7. the operator supplies the exact one-shot consumption confirmation.
 
-C0 and M01 require separate authorization and settlement. C0 is optional and
-is not an M01 prerequisite; passing it does not automatically authorize M01.
+C0, M01 and M02 require separate authorization and settlement. Earlier
+treatments do not automatically authorize or seed M02.

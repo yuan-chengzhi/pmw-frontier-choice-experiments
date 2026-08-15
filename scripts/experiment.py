@@ -152,7 +152,7 @@ def main(argv: list[str] | None = None) -> int:
     subparsers = parser.add_subparsers(dest="command", required=True)
     for name in ("consent-template", "authorize", "preflight", "run"):
         child = subparsers.add_parser(name)
-        child.add_argument("treatment", choices=("C0", "M01"))
+        child.add_argument("treatment", choices=("C0", "M01", "M02"))
         if name == "authorize":
             child.add_argument("--write", action="store_true")
         if name == "run":

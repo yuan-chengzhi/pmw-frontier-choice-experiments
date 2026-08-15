@@ -33,6 +33,10 @@ from host.context_status import (
     HostAction,
     classify_context,
 )
+from host.runtime_cache_quota import (
+    RuntimeCacheQuotaError,
+    RuntimeCacheQuotaManager,
+)
 from host.workspace_quota import WorkspaceQuotaError, WorkspaceQuotaManager
 
 
@@ -565,6 +569,16 @@ class PiSessionConfig:
         repr=False,
         compare=False,
     )
+    runtime_cache_root: Path | None = field(
+        default=None,
+        repr=False,
+        compare=False,
+    )
+    runtime_cache_quota: RuntimeCacheQuotaManager | None = field(
+        default=None,
+        repr=False,
+        compare=False,
+    )
     s0_phase_timeout_seconds: float = 1_200
     s1_phase_timeout_seconds: float = 14_400
     life_wall_timeout_seconds: float = 15_600
@@ -632,6 +646,16 @@ class PiSessionConfig:
             or not self.workspace_quota.owns(self.run_id, self.workspace)
         ):
             raise ValueError("workspace quota authority does not own this life")
+        if (self.runtime_cache_root is None) != (self.runtime_cache_quota is None):
+            raise ValueError("runtime cache root and quota must be supplied together")
+        if self.runtime_cache_quota is not None and (
+            not isinstance(self.runtime_cache_quota, RuntimeCacheQuotaManager)
+            or self.runtime_cache_root is None
+            or not self.runtime_cache_quota.owns(
+                self.run_id, self.runtime_cache_root
+            )
+        ):
+            raise ValueError("runtime cache quota authority does not own this life")
         if not self.run_id or any(character in self.run_id for character in "/\\\0"):
             raise ValueError("run_id is invalid")
         if self.pi_entrypoint != self.pi_installation_root / "dist" / "cli.js":
@@ -1466,7 +1490,12 @@ def _failure_classification(code: str) -> str:
         return code
     if code in {"PHASE_TIMEOUT", "LIFE_WALL_TIMEOUT"}:
         return code
-    if code in {"WORKSPACE_RESOURCE_LIMIT", "WORKSPACE_AUDIT_FAILED"}:
+    if code in {
+        "WORKSPACE_RESOURCE_LIMIT",
+        "WORKSPACE_AUDIT_FAILED",
+        "RUNTIME_CACHE_RESOURCE_LIMIT",
+        "RUNTIME_CACHE_AUDIT_FAILED",
+    }:
         return code
     if code in {"PROMPT_REJECTED", "PHASE_SEQUENCE_VIOLATION"}:
         return code
@@ -1619,44 +1648,80 @@ class PersistentPiSession:
         self._workspace_watch_task: asyncio.Task[None] | None = None
         self._termination_lock = asyncio.Lock()
 
-    def _workspace_failure_from(self, error: WorkspaceQuotaError) -> RpcFailure:
-        limit_codes = {
-            "WORKSPACE_ENTRY_LIMIT_EXCEEDED",
-            "WORKSPACE_FILE_SIZE_EXCEEDED",
-            "WORKSPACE_TOTAL_BYTES_EXCEEDED",
-            "WORKSPACE_QUOTA_LATCHED",
-        }
+    def _workspace_failure_from(
+        self,
+        error: WorkspaceQuotaError | RuntimeCacheQuotaError,
+        *,
+        resource: str = "WORKSPACE",
+    ) -> RpcFailure:
+        is_limit = error.is_limit_exceeded
+        if (
+            isinstance(error, WorkspaceQuotaError)
+            and error.code == "WORKSPACE_QUOTA_LATCHED"
+            and error.audit is not None
+        ):
+            is_limit = error.audit.get("code") in {
+                "WORKSPACE_DEPTH_LIMIT_EXCEEDED",
+                "WORKSPACE_ENTRY_LIMIT_EXCEEDED",
+                "WORKSPACE_FILE_SIZE_EXCEEDED",
+                "WORKSPACE_TOTAL_BYTES_EXCEEDED",
+            }
+        if resource == "RUNTIME_CACHE":
+            limit_code = "RUNTIME_CACHE_RESOURCE_LIMIT"
+            audit_code = "RUNTIME_CACHE_AUDIT_FAILED"
+        else:
+            limit_code = "WORKSPACE_RESOURCE_LIMIT"
+            audit_code = "WORKSPACE_AUDIT_FAILED"
         return RpcFailure(
-            "WORKSPACE_RESOURCE_LIMIT"
-            if error.code in limit_codes
-            else "WORKSPACE_AUDIT_FAILED",
-            f"{error.code}: {error.detail}",
+            limit_code if is_limit else audit_code,
+            f"{resource}:{error.code}: {error.detail}",
         )
 
     async def _audit_workspace(self, trigger: str) -> dict[str, object] | None:
-        quota = self.config.workspace_quota
-        if quota is None:
-            return None
-        try:
-            row = await asyncio.to_thread(
-                quota.audit,
-                life_id=self.config.run_id,
-                trigger=trigger,
+        quotas = tuple(
+            (resource, quota)
+            for resource, quota in (
+                ("WORKSPACE", self.config.workspace_quota),
+                ("RUNTIME_CACHE", self.config.runtime_cache_quota),
             )
-        except WorkspaceQuotaError as exc:
-            failure = self._workspace_failure_from(exc)
-            if self._workspace_failure is None:
-                self._workspace_failure = failure
-            raise failure from exc
+            if quota is not None
+        )
+        if not quotas:
+            return None
+        row: dict[str, object] | None = None
+        for resource, quota in quotas:
+            try:
+                observed = await asyncio.to_thread(
+                    quota.audit,
+                    life_id=self.config.run_id,
+                    trigger=(
+                        trigger if resource == "WORKSPACE"
+                        else f"CACHE:{trigger}"
+                    ),
+                )
+            except (WorkspaceQuotaError, RuntimeCacheQuotaError) as exc:
+                failure = self._workspace_failure_from(exc, resource=resource)
+                if self._workspace_failure is None:
+                    self._workspace_failure = failure
+                raise failure from exc
+            if resource == "WORKSPACE":
+                row = observed
         self._workspace_audit_count += 1
         return row
 
     async def _workspace_watch(self, trigger: str) -> None:
-        quota = self.config.workspace_quota
-        assert quota is not None
+        intervals = tuple(
+            quota.audit_interval_seconds
+            for quota in (
+                self.config.workspace_quota,
+                self.config.runtime_cache_quota,
+            )
+            if quota is not None
+        )
+        assert intervals
         try:
             while True:
-                await asyncio.sleep(quota.audit_interval_seconds)
+                await asyncio.sleep(min(intervals))
                 await self._audit_workspace(trigger)
         except asyncio.CancelledError:
             raise
@@ -1666,7 +1731,10 @@ class PersistentPiSession:
             await self._emergency_stop()
 
     async def _start_workspace_watch(self, tool_name: str) -> None:
-        if self.config.workspace_quota is None:
+        if (
+            self.config.workspace_quota is None
+            and self.config.runtime_cache_quota is None
+        ):
             return
         if self._workspace_watch_task is not None:
             raise RpcFailure("WORKSPACE_AUDIT_FAILED", "overlapping tool watchdog")

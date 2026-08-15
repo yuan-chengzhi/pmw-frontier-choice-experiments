@@ -27,6 +27,8 @@ from host.launch import (
     _default_coordinator,
     _inspect_authorization,
     _runtime_accounting,
+    _strict_json_raw,
+    _tree_sha256,
 )
 from host.coordinator import FixedTargetCoordinator
 from host.context_canary import APPARATUS_PATHS, context_apparatus_sha256
@@ -37,6 +39,7 @@ from host.context_probe import (
     validate_oauth_sse_profile,
 )
 from host.runtime_setup import FROZEN_REMOTE_ACTION_DEADLINES_MS
+from host.sandboxing import runtime_cache_environment_bindings
 from scripts.experiment import _confirmation
 
 
@@ -411,7 +414,7 @@ class LaunchFixture:
         }
         write_json(self.root / "portfolio" / "eligible-targets.json", self.projection)
         self.manifest = {
-            "schema": "PMW_FRONTIER_CHOICE_CAMPAIGN_3",
+            "schema": "PMW_FRONTIER_CHOICE_CAMPAIGN_4",
             "experiment_id": "fixture-frontier-campaign",
             "source_pins": {
                 "agent_math_frontier": {
@@ -467,6 +470,9 @@ class LaunchFixture:
                 "auth_type": "oauth",
                 "transport": "sse",
                 "thinking": "max",
+                "provider_reasoning_effort": "ultra",
+                "thinking_level_mapping": "PI_MAX_TO_PROVIDER_ULTRA",
+                "provider_effort_capability": "FRESH_PAYLOAD_BOUND_OAUTH_CANARY_REQUIRED",
                 "context_window_tokens": 372_000,
                 "maximum_input_tokens": 325_000,
                 "pre_generation_context_gate_method": (
@@ -485,11 +491,29 @@ class LaunchFixture:
                 "maximum_retained_long_job_output_bytes_per_life": 67_108_864,
                 "maximum_verifier_output_bytes_per_call": 4_194_304,
                 "maximum_retained_verifier_output_bytes_per_life": 33_554_432,
+                "maximum_bash_retained_output_bytes_per_call": 1_048_576,
+                "maximum_retained_tool_output_bytes_per_life": 67_108_864,
+                "maximum_bash_tool_result_bytes": 32_768,
+                "bash_projection_bytes_per_stream": 4_096,
+                "maximum_output_read_slice_bytes": 16_384,
+                "maximum_output_read_tool_result_bytes": 32_768,
+                "tool_result_context_reserve_tokens": 8_192,
+                "tool_result_hard_stop_tokens": 325_000,
+                "tool_result_projection_stage": "BEFORE_SESSION_PERSISTENCE",
+                "tool_output_retention_scope": "LIFE_LOCAL_PROTECTED_WORKSPACE",
+                "tool_output_capture_audit": "APPEND_ONLY_HASH_CHAIN_OUTSIDE_WORKSPACE_EXACT_TERMINAL_RECONCILIATION",
                 "maximum_workspace_total_bytes_per_life": 4_294_967_296,
                 "maximum_workspace_entries_per_life": 100_000,
                 "maximum_workspace_file_bytes": 67_108_864,
                 "maximum_workspace_depth": 256,
                 "workspace_audit_interval_milliseconds": 500,
+                "runtime_cache_root_scope": "LIFE_LOCAL_EXTERNAL_TO_AUDITED_WORKSPACE_AND_RUN_EVIDENCE",
+                "runtime_cache_churn_policy": "NOFOLLOW_FD_BOUND_BOUNDED_RETRY_CONSERVATIVE_ACCOUNTING",
+                "maximum_runtime_cache_total_bytes_per_life": 1_073_741_824,
+                "maximum_runtime_cache_entries_per_life": 100_000,
+                "maximum_runtime_cache_file_bytes": 67_108_864,
+                "maximum_runtime_cache_depth": 256,
+                "runtime_cache_audit_interval_milliseconds": 500,
                 "web_action_total_timeout_milliseconds": 180_000,
                 "submit_artifact_host_timeout_milliseconds": 510_000,
                 "broker_quiescence_timeout_milliseconds": 555_000,
@@ -498,9 +522,9 @@ class LaunchFixture:
                 ),
                 "tls_ca_bundle_path": "/fixture/ca.pem",
                 "tls_ca_bundle_sha256": "6" * 64,
-                "context_capability_receipt_path": ".launch/context-capability-probe-v4.json",
-                "context_capability_attempt_path": ".launch/context-capability-probe-v4-attempt.json",
-                "context_canary_transport_audit_path": ".launch/context-canary-transport-audit-v4.jsonl",
+                "context_capability_receipt_path": ".launch/context-capability-probe-v5.json",
+                "context_capability_attempt_path": ".launch/context-capability-probe-v5-attempt.json",
+                "context_canary_transport_audit_path": ".launch/context-canary-transport-audit-v5.jsonl",
                 "context_safety_manifest_path": ".launch/context-safety.json",
                 "automatic_compaction": False,
                 "automatic_retry": False,
@@ -527,6 +551,16 @@ class LaunchFixture:
                     "authorization_path": ".launch/authorizations/M01.json",
                     "run_root": "runs/M01",
                 },
+                "M02": {
+                    "purpose": "FOUR_LIFE_SEALED_CHOICE_ACROSS_FOURTEEN_EXPERIMENTAL_ELIGIBLE_TARGETS_WITH_BOUNDED_TOOL_CONTEXT_AND_EXTERNAL_RUNTIME_CACHES",
+                    "life_ids": ["m02-a", "m02-b", "m02-c", "m02-d"],
+                    "fixed_target_id": None,
+                    "fresh_world": True,
+                    "imports_c0_world": False,
+                    "imports_m01_world": False,
+                    "authorization_path": ".launch/authorizations/M02.json",
+                    "run_root": "runs/M02",
+                },
             },
         }
         self.manifest_raw = write_json(self.root / "campaign.json", self.manifest)
@@ -549,7 +583,11 @@ class LaunchFixture:
         )
         audit_rows = [
             {"kind": "extension_loaded"},
-            {"kind": "before_provider_request"},
+            {
+                "kind": "before_provider_request",
+                "provider_reasoning_effort": "ultra",
+                "provider_reasoning_effort_validated": True,
+            },
             {
                 "kind": "raw_http_request",
                 "request_id": 1,
@@ -586,14 +624,14 @@ class LaunchFixture:
         ]
         audit_raw = b"".join(
             canonical({
-                "schema": "PMW_CANARY_TRANSPORT_AUDIT_EVENT_2",
+                "schema": "PMW_CANARY_TRANSPORT_AUDIT_EVENT_3",
                 "nonce_sha256": "7" * 64,
                 "sequence": sequence,
                 **row,
             }) + b"\n"
             for sequence, row in enumerate(audit_rows, start=1)
         )
-        audit_path = launch / "context-canary-transport-audit-v4.jsonl"
+        audit_path = launch / "context-canary-transport-audit-v5.jsonl"
         audit_path.parent.mkdir(parents=True, exist_ok=True)
         audit_path.write_bytes(audit_raw)
         os.chmod(audit_path, 0o600)
@@ -611,7 +649,7 @@ class LaunchFixture:
             )
         ]
         receipt = {
-            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_4",
+            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_5",
             "status": "PASS",
             "generated_at": "2026-08-14T00:00:00Z",
             "provider": "openai-codex",
@@ -633,12 +671,13 @@ class LaunchFixture:
             "canary_consent_sha256": "9" * 64,
             "apparatus_sha256": context_apparatus_sha256(self.root),
             "runtime_maximum_output_tokens": 128_000,
-            "probe_thinking_level": "minimal",
+            "probe_thinking_level": "max",
+            "thinking_level_mapping": "PI_MAX_TO_PROVIDER_ULTRA",
             "oauth_minimum_validity_seconds_at_preflight": (
                 OAUTH_MINIMUM_VALIDITY_SECONDS
             ),
             "oauth_refresh_during_canary": False,
-            "capability": "OAUTH_CODEX_345K_SERVER_OBSERVED_INPUT_ACCEPTED",
+            "capability": "OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_ULTRA_EFFORT",
             "generation_transport": "PI_RPC_OPENAI_CODEX_OAUTH_SSE",
             "measurement_authority": "OPENAI_CODEX_PROVIDER_REPORTED_USAGE",
             "claim_scope": "OBSERVED_ACCEPTED_INPUT_LOWER_BOUND_ONLY",
@@ -664,9 +703,11 @@ class LaunchFixture:
             "session_reuse": False,
             "isolated_owner_only_cwd": True,
             "campaign_project_pi_absent": True,
-            "transport_audit_schema": "PMW_CANARY_TRANSPORT_AUDIT_EVENT_2",
+            "transport_audit_schema": "PMW_CANARY_TRANSPORT_AUDIT_EVENT_3",
             "transport_audit_sha256": audit_sha,
             "before_provider_request_count": 1,
+            "provider_reasoning_effort": "ultra",
+            "provider_reasoning_effort_validated": True,
             "after_provider_response_count": 1,
             "raw_http_event_count": 7,
             "raw_http_request_count": 3,
@@ -694,11 +735,15 @@ class LaunchFixture:
             "manifest_sha256": hashlib.sha256(self.manifest_raw).hexdigest(),
         }
         receipt_raw = write_json(
-            launch / "context-capability-probe-v4.json", receipt, owner=True
+            launch / "context-capability-probe-v5.json", receipt, owner=True
         )
         attempt = {
-            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_ATTEMPT_4",
+            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_ATTEMPT_5",
             "status": "PASS",
+            "capability": "OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_ULTRA_EFFORT",
+            "probe_thinking_level": "max",
+            "provider_reasoning_effort": "ultra",
+            "thinking_level_mapping": "PI_MAX_TO_PROVIDER_ULTRA",
             "report_sha256": hashlib.sha256(receipt_raw).hexdigest(),
             "account_id_sha256": self.account_id_sha,
             "pi_settings_sha256": self.pi_settings_sha,
@@ -719,7 +764,7 @@ class LaunchFixture:
             "prompt_or_sentinel_material_persisted": False,
         }
         write_json(
-            launch / "context-capability-probe-v4-attempt.json", attempt, owner=True
+            launch / "context-capability-probe-v5-attempt.json", attempt, owner=True
         )
         safety = {
             "schema": "PMW_CONTEXT_SAFETY_MANIFEST_1",
@@ -729,10 +774,10 @@ class LaunchFixture:
                 "hard_stop_tokens": 325_000,
             },
             "capability_receipt": {
-                "path": "context-capability-probe-v4.json",
+                "path": "context-capability-probe-v5.json",
                 "sha256": hashlib.sha256(receipt_raw).hexdigest(),
                 "expected_capability": (
-                    "OAUTH_CODEX_345K_SERVER_OBSERVED_INPUT_ACCEPTED"
+                    "OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_ULTRA_EFFORT"
                 ),
             },
         }
@@ -882,6 +927,7 @@ class FakeConfig:
         self.provider_transport_audit_path = (
             evidence_dir / f"{life_id}.provider-transport.jsonl"
         )
+        self.workspace = evidence_dir.parent.parent / "workspaces" / life_id
         self.environment_overlay = {
             "PMW_CAMPAIGN_ID": campaign_id,
             "PMW_LIFE_ID": life_id,
@@ -893,6 +939,18 @@ class FakeConfig:
                 sort_keys=True,
             ),
             "PMW_PROVIDER_REQUEST_ATTEMPT_CAP": "516",
+            "PMW_BASH_OUTPUT_CAP": "1048576",
+            "PMW_BASH_PROJECTION_BYTES_PER_STREAM": "4096",
+            "PMW_MAXIMUM_RETAINED_TOOL_OUTPUT_BYTES_PER_LIFE": "67108864",
+            "PMW_TOOL_RESULT_CONTEXT_MAXIMUM_BYTES": "32768",
+            "PMW_TOOL_RESULT_CONTEXT_RESERVE_TOKENS": "8192",
+            "PMW_TOOL_RESULT_HARD_STOP_TOKENS": "325000",
+            "PMW_TOOL_OUTPUT_READ_MAXIMUM_BYTES": "16384",
+            "PMW_EXPECTED_PROVIDER_REASONING_EFFORT": "ultra",
+            "PMW_TOOL_OUTPUT_DIR": str(self.workspace / ".pmw-tool-output"),
+            "PMW_TOOL_OUTPUT_AUDIT_PATH": str(
+                evidence_dir / f"{life_id}.tool-output-capture.jsonl"
+            ),
             "PMW_PROVIDER_TRANSPORT_AUDIT_PATH": str(
                 self.provider_transport_audit_path
             ),
@@ -1027,6 +1085,31 @@ class FakeAssembly:
             )
             for life in lives
         }
+        for config in self.configs.values():
+            (config.workspace / ".pmw-tool-output").mkdir(parents=True)
+        cache_wave_root = self.run_root.with_name(
+            f".{self.run_root.name}.runtime-cache"
+        )
+        self.runtime_cache_roots = {
+            life: cache_wave_root / life for life in lives
+        }
+        for root in self.runtime_cache_roots.values():
+            root.mkdir(parents=True)
+        cache_limits = {
+            "maximum_total_bytes": 1_073_741_824,
+            "maximum_entries": 100_000,
+            "maximum_file_bytes": 67_108_864,
+            "maximum_depth": 256,
+            "audit_interval_seconds": 0.5,
+            "byte_semantics": "CONSERVATIVE_LOGICAL_REGULAR_FILE_SIZE_UPPER_BOUND",
+            "entry_semantics": "STABLE_AND_CHURN_OBSERVED_NON_ROOT_ENTRIES",
+            "symlink_semantics": "UNTRUSTED_EPHEMERAL_CACHE_LINKS_RECORDED_NOT_FOLLOWED",
+            "churn_semantics": "NOFOLLOW_FD_BOUND_BOUNDED_RETRY_CONSERVATIVE_ACCOUNTING",
+        }
+        self.runtime_cache_quota = SimpleNamespace(
+            limits_record=lambda: dict(cache_limits)
+        )
+        self.runtime_cache_limits = cache_limits
         workspace_limits = {
             "maximum_total_bytes": 4_294_967_296,
             "maximum_entries": 100_000,
@@ -1035,13 +1118,18 @@ class FakeAssembly:
             "audit_interval_seconds": 0.5,
             "byte_semantics": "SUM_OF_LOGICAL_REGULAR_FILE_SIZES",
             "entry_semantics": "ALL_NON_ROOT_FILESYSTEM_ENTRIES",
-            "symlink_semantics": "FROZEN_EXTERNAL_LEAN_PACKAGE_LINKS_ONLY_NOT_FOLLOWED",
+            "symlink_semantics": "EXACT_FROZEN_EXTERNAL_LEAN_PACKAGE_LINKS_ONLY_NOT_FOLLOWED",
         }
         self.workspace_quota = SimpleNamespace(
             limits=SimpleNamespace(record=lambda: dict(workspace_limits))
         )
         for config in self.configs.values():
             config.workspace_quota = self.workspace_quota
+            config.runtime_cache_quota = self.runtime_cache_quota
+            config.runtime_cache_root = self.runtime_cache_roots[config.environment_overlay["PMW_LIFE_ID"]]
+            config.environment_overlay.update(
+                runtime_cache_environment_bindings(config.runtime_cache_root)
+            )
         self.live_launch_authorized = False
         self.model_calls = 0
         self.network_calls = 0
@@ -1054,6 +1142,12 @@ class FakeAssembly:
         )
         self.long_jobs = SimpleNamespace(
             workspace_quota=self.workspace_quota,
+            runtime_cache_quota=self.runtime_cache_quota,
+            runtime_cache_roots=dict(self.runtime_cache_roots),
+            environments={
+                life: dict(self.configs[life].environment_overlay)
+                for life in lives
+            },
             limits=SimpleNamespace(
                 maximum_output_bytes=67_108_864,
                 maximum_retained_output_bytes_per_life=67_108_864,
@@ -1070,7 +1164,7 @@ class FakeAssembly:
         now = "2026-08-14T00:00:00Z"
         workspace_limits = self.workspace_quota.limits.record()
         self.resource_settlement = {
-            "schema": "PMW_FRONTIER_RETAINED_EVIDENCE_SETTLEMENT_1",
+            "schema": "PMW_FRONTIER_RETAINED_EVIDENCE_SETTLEMENT_3",
             "status": "PASS",
             "failure_codes": [],
             "artifact_retention": {
@@ -1138,6 +1232,31 @@ class FakeAssembly:
                     for life in lives
                 },
             },
+            "tool_output_retention": {
+                "schema": "PMW_FRONTIER_TOOL_OUTPUT_RETENTION_SUMMARY_1",
+                "status": "PASS",
+                "accounting_basis": "PHYSICAL_PROTECTED_WORKSPACE_FILE_BYTES",
+                "maximum_retained_output_bytes_per_life": 67_108_864,
+                "failed_life_ids": [],
+                "life_results": {
+                    life: {
+                        "status": "PASS",
+                        "failure_codes": [],
+                        "retained_output_bytes": 0,
+                        "output_file_count": 0,
+                        "maximum_retained_output_bytes": 67_108_864,
+                        "manifest_sha256": "f" * 64,
+                        "capture_audit_present": True,
+                        "capture_receipt_count": 0,
+                        "capture_receipt_bytes": 0,
+                        "capture_audit_sha256": "1" * 64,
+                        "capture_audit_chain_head": "2" * 64,
+                        "census_matches_capture_audit": True,
+                        "within_limit": True,
+                    }
+                    for life in lives
+                },
+            },
             "workspace_quota": {
                 "schema": "PMW_FRONTIER_WORKSPACE_QUOTA_WAVE_SETTLEMENT_1",
                 "settled_at": now,
@@ -1197,6 +1316,69 @@ class FakeAssembly:
                     for life in lives
                 },
                 "settlement_sha256": "e" * 64,
+            },
+            "runtime_cache_quota": {
+                "schema": "PMW_FRONTIER_RUNTIME_CACHE_QUOTA_WAVE_SETTLEMENT_1",
+                "settled_at": now,
+                "limits": self.runtime_cache_limits,
+                "life_results": {
+                    life: {
+                        "schema": "PMW_FRONTIER_RUNTIME_CACHE_QUOTA_SETTLEMENT_1",
+                        "life_id": life,
+                        "status": "PASS",
+                        "runtime_cache_root": str(
+                            self.runtime_cache_roots[life].resolve()
+                        ),
+                        "limits": self.runtime_cache_limits,
+                        "audit_count": 1,
+                        "audit_chain_head": "1" * 64,
+                        "high_water": {
+                            "total_bytes": 0,
+                            "entry_count": 0,
+                            "largest_file_bytes": 0,
+                        },
+                        "observed_churn_events": 0,
+                        "maximum_churn_events_per_audit": 0,
+                        "first_failure": None,
+                        "latest_audit": {
+                            "schema": "PMW_FRONTIER_RUNTIME_CACHE_AUDIT_1",
+                            "life_id": life,
+                            "ordinal": 1,
+                            "observed_at": now,
+                            "trigger": "SETTLEMENT_FINAL_RESCAN",
+                            "status": "PASS",
+                            "limits": self.runtime_cache_limits,
+                            "usage": {
+                                "total_bytes": 0,
+                                "entry_count": 0,
+                                "regular_file_count": 0,
+                                "directory_count": 0,
+                                "symlink_count": 0,
+                                "hardlink_entry_count": 0,
+                                "largest_file_bytes": 0,
+                                "largest_file_path": None,
+                                "churn_event_count": 0,
+                                "tree_metadata_sha256": "2" * 64,
+                            },
+                            "failure_code": None,
+                            "failure_detail": None,
+                            "previous_audit_sha256": None,
+                            "audit_sha256": "1" * 64,
+                        },
+                        "settled_at": now,
+                        "audit_chain_verification": {
+                            "schema": "PMW_FRONTIER_RUNTIME_CACHE_AUDIT_CHAIN_VERIFICATION_1",
+                            "status": "PASS",
+                            "life_id": life,
+                            "audit_count": 1,
+                            "audit_chain_head": "1" * 64,
+                            "audit_log_sha256": "3" * 64,
+                        },
+                        "settlement_sha256": "4" * 64,
+                    }
+                    for life in lives
+                },
+                "settlement_sha256": "5" * 64,
             },
         }
         if self.close_mutation == "wave":
@@ -1532,6 +1714,12 @@ class FakeCoordinator:
             ):
                 value["final_results"][first_life][field] = 1
                 value["final_results"][second_life][field] = 3
+        elif self.wave_mutation == "finite_float_measurement":
+            first_life = next(iter(self.assembly.sessions))
+            value["final_results"][first_life]["runtime_measurements"] = {
+                "cost": 0.42976400000000003,
+                "percent": 10.756720430107528,
+            }
         elif self.wave_mutation == "over_cap_provider_usage":
             failed_life = next(iter(self.assembly.sessions))
             row = value["final_results"][failed_life]
@@ -1559,6 +1747,31 @@ class FakeCoordinator:
 
 
 class LaunchBoundaryTests(unittest.TestCase):
+    def test_control_json_accepts_finite_runtime_measurements_only(self) -> None:
+        selected = _strict_json_raw(
+            b'{"cost":0.42976400000000003,"percent":10.75}',
+            label="runtime evidence",
+        )
+        self.assertEqual(selected["percent"], 10.75)
+        for raw in (
+            b'{"value":NaN}',
+            b'{"value":Infinity}',
+            b'{"value":1e9999}',
+            b'{"value":1,"value":2}',
+        ):
+            with self.subTest(raw=raw), self.assertRaises(LaunchError) as raised:
+                _strict_json_raw(raw, label="runtime evidence")
+            self.assertEqual(raised.exception.code, "INVALID_CONTROL_JSON")
+
+    def test_run_evidence_tree_hash_accepts_empty_regular_files(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="pmw-empty-evidence-") as raw:
+            root = Path(raw)
+            (root / "empty.stderr").write_bytes(b"")
+            (root / "nonempty.json").write_bytes(b"{}\n")
+            observed = _tree_sha256(root)
+            self.assertRegex(observed, r"^[0-9a-f]{64}$")
+            self.assertEqual(observed, _tree_sha256(root))
+
     def test_emergency_finish_budget_covers_bounded_cleanup_chain(self) -> None:
         self.assertEqual(EMERGENCY_FINISH_TIMEOUT_SECONDS, 150.0)
 
@@ -1663,6 +1876,10 @@ class LaunchBoundaryTests(unittest.TestCase):
             _confirmation("M01"),
             "CONSUME-M01-ONCE-UP-TO-2064-PRE-HTTP-GENERATION-REQUEST-ATTEMPTS",
         )
+        self.assertEqual(
+            _confirmation("M02"),
+            "CONSUME-M02-ONCE-UP-TO-2064-PRE-HTTP-GENERATION-REQUEST-ATTEMPTS",
+        )
 
     def test_missing_authorization_stops_before_runtime_factory(self) -> None:
         with tempfile.TemporaryDirectory(prefix="pmw-launch-") as raw:
@@ -1688,8 +1905,10 @@ class LaunchBoundaryTests(unittest.TestCase):
             fixture = LaunchFixture(Path(raw))
             c0 = fixture.authorize("C0")
             m01 = fixture.authorize("M01")
+            m02 = fixture.authorize("M02")
             c0_preflight = preflight_authorized_launch(c0)
             m01_preflight = preflight_authorized_launch(m01)
+            m02_preflight = preflight_authorized_launch(m02)
             self.assertEqual(c0_preflight["maximum_host_phase_prompts_total"], 2)
             self.assertEqual(
                 c0_preflight["maximum_provider_request_attempts_total"], 516
@@ -1720,9 +1939,21 @@ class LaunchBoundaryTests(unittest.TestCase):
                 m01_preflight["life_ids"],
                 ["m01-a", "m01-b", "m01-c", "m01-d"],
             )
-            authorization = json.loads(m01.authorization_path.read_bytes())
-            consent = json.loads(m01.billing_consent_path.read_bytes())
-            for receipt in (authorization, consent):
+            self.assertEqual(
+                m02_preflight["life_ids"],
+                ["m02-a", "m02-b", "m02-c", "m02-d"],
+            )
+            self.assertEqual(
+                m02_preflight["maximum_provider_request_attempts_total"], 2064
+            )
+            m01_authorization = json.loads(m01.authorization_path.read_bytes())
+            m01_consent = json.loads(m01.billing_consent_path.read_bytes())
+            m02_authorization = json.loads(m02.authorization_path.read_bytes())
+            m02_consent = json.loads(m02.billing_consent_path.read_bytes())
+            for receipt in (
+                m01_authorization, m01_consent,
+                m02_authorization, m02_consent,
+            ):
                 self.assertEqual(
                     receipt["budget"]["provider_request_measurement_point"],
                     "AWAITED_PRE_HTTP_DISPATCH_AFTER_CONTEXT_GATE_BEFORE_CLIENT_REQUEST",
@@ -1754,18 +1985,50 @@ class LaunchBoundaryTests(unittest.TestCase):
                     receipt["budget"]["workspace_audit_interval_milliseconds"],
                     500,
                 )
-            self.assertTrue(consent["acknowledges_openai_account_usage"])
-            self.assertTrue(consent["acknowledges_provider_request_attempt_budget"])
-            self.assertEqual(len(authorization["verifier_receipts"]), 14)
+                self.assertEqual(
+                    receipt["budget"]["maximum_retained_tool_output_bytes_per_life"],
+                    67_108_864,
+                )
+                self.assertEqual(
+                    receipt["budget"]["maximum_runtime_cache_total_bytes_per_life"],
+                    1_073_741_824,
+                )
+                self.assertEqual(
+                    receipt["provider_profile"]["thinking"], "max"
+                )
+                self.assertEqual(
+                    receipt["provider_profile"]["provider_reasoning_effort"],
+                    "ultra",
+                )
+            self.assertTrue(m01_consent["acknowledges_openai_account_usage"])
+            self.assertTrue(
+                m01_consent["acknowledges_provider_request_attempt_budget"]
+            )
+            self.assertEqual(len(m01_authorization["verifier_receipts"]), 14)
             self.assertEqual(
-                authorization["pi_credential"]["sha256"], fixture.credential_sha
+                m01_authorization["pi_credential"]["sha256"], fixture.credential_sha
             )
             self.assertEqual(
-                authorization["pi_credential"]["account_id_sha256"],
+                m01_authorization["pi_credential"]["account_id_sha256"],
                 fixture.account_id_sha,
             )
-            self.assertFalse(authorization["isolation"]["m01_imports_c0_world"])
-            self.assertRegex(authorization["authorization_ref"], r"^launch-authorization/sha256/")
+            self.assertFalse(
+                m01_authorization["isolation"]["m01_imports_c0_world"]
+            )
+            self.assertFalse(
+                m02_authorization["isolation"]["m02_imports_c0_world"]
+            )
+            self.assertFalse(
+                m02_authorization["isolation"]["m02_imports_m01_world"]
+            )
+            self.assertRegex(
+                m01_authorization["authorization_ref"],
+                r"^launch-authorization/sha256/",
+            )
+            self.assertRegex(
+                m02_authorization["authorization_ref"],
+                r"^launch-authorization/sha256/",
+            )
 
     def test_false_or_stale_billing_consent_cannot_authorize(self) -> None:
         with tempfile.TemporaryDirectory(prefix="pmw-launch-") as raw:
@@ -1935,6 +2198,32 @@ class LaunchBoundaryTests(unittest.TestCase):
                 )
             self.assertEqual(raised.exception.code, "AUTHORIZATION_ALREADY_CONSUMED")
             self.assertEqual(calls, 0)
+
+    def test_finite_float_wave_is_read_and_settled_end_to_end(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="pmw-launch-") as raw:
+            fixture = LaunchFixture(Path(raw))
+            spec = fixture.authorize("M01")
+            settlement = asyncio.run(
+                launch_authorized_treatment(
+                    spec,
+                    runtime_factory=lambda: FakeAssembly(fixture, spec),
+                    coordinator_factory=lambda selected, _auth, assembly: FakeCoordinator(
+                        selected,
+                        assembly,  # type: ignore[arg-type]
+                        wave_mutation="finite_float_measurement",
+                    ),
+                )
+            )
+            self.assertEqual(settlement["outcome"], "COMPLETED")
+            persisted = json.loads(
+                (spec.run_root / "evidence" / "wave.json").read_bytes()
+            )
+            first_life = settlement["life_ids"][0]
+            measurements = persisted["final_results"][first_life][
+                "runtime_measurements"
+            ]
+            self.assertEqual(measurements["cost"], 0.42976400000000003)
+            self.assertEqual(measurements["percent"], 10.756720430107528)
 
     def test_failure_after_consumption_is_terminal_and_settled(self) -> None:
         with tempfile.TemporaryDirectory(prefix="pmw-launch-") as raw:
@@ -2818,13 +3107,15 @@ class LaunchBoundaryTests(unittest.TestCase):
                 self.assertEqual(
                     settlement["resource_accounting"],
                     {
-                        "schema": "PMW_FRONTIER_RETAINED_EVIDENCE_SETTLEMENT_1",
+                        "schema": "PMW_FRONTIER_RETAINED_EVIDENCE_SETTLEMENT_3",
                         "status": "FAILED_CLOSED",
                         "failure_codes": ["RESOURCE_SETTLEMENT_MALFORMED"],
                         "artifact_retention": None,
                         "long_job_retention": None,
                         "verifier_retention": None,
+                        "tool_output_retention": None,
                         "workspace_quota": None,
+                        "runtime_cache_quota": None,
                     },
                 )
 
@@ -2920,6 +3211,129 @@ class LaunchBoundaryTests(unittest.TestCase):
             self.assertEqual(raised.exception.code, "RESOURCE_ACCOUNTING_FAILED")
             settlement = json.loads(spec.settlement_path.read_bytes())
             self.assertEqual(settlement["outcome"], "TERMINAL_FAILURE")
+
+    def test_tool_output_capture_accounting_is_strictly_validated(self) -> None:
+        mutations = (
+            "wrong_basis",
+            "missing_life",
+            "bad_manifest_hash",
+            "extra_field",
+            "receipt_count_mismatch",
+            "retained_bytes_over_limit",
+        )
+        for mutation in mutations:
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory(
+                prefix="pmw-launch-tool-output-"
+            ) as raw:
+                fixture = LaunchFixture(Path(raw))
+                spec = fixture.authorize("C0")
+
+                def runtime_factory() -> FakeAssembly:
+                    assembly = FakeAssembly(fixture, spec)
+                    clean_close = assembly.close
+
+                    def forged_close() -> None:
+                        clean_close()
+                        summary = assembly.resource_settlement["tool_output_retention"]
+                        rows = summary["life_results"]
+                        row = rows["c0-a"]
+                        if mutation == "wrong_basis":
+                            summary["accounting_basis"] = "UNTRUSTED"
+                        elif mutation == "missing_life":
+                            rows.clear()
+                        elif mutation == "bad_manifest_hash":
+                            row["manifest_sha256"] = "bad"
+                        elif mutation == "extra_field":
+                            row["unexpected"] = True
+                        elif mutation == "receipt_count_mismatch":
+                            row["capture_receipt_count"] = 1
+                        else:
+                            row["retained_output_bytes"] = 67_108_865
+
+                    assembly.close = forged_close  # type: ignore[method-assign]
+                    return assembly
+
+                with self.assertRaises(LaunchError) as raised:
+                    asyncio.run(
+                        launch_authorized_treatment(
+                            spec,
+                            runtime_factory=runtime_factory,
+                            coordinator_factory=lambda selected, auth, assembly: FakeCoordinator(
+                                selected,
+                                assembly,  # type: ignore[arg-type]
+                                fixed_target_id=auth.boundary.fixed_target_id,
+                            ),
+                        )
+                    )
+                self.assertEqual(
+                    raised.exception.code, "RESOURCE_ACCOUNTING_FAILED"
+                )
+                self.assert_schema_safe_terminal_settlement(spec)
+
+    def test_runtime_cache_accounting_is_strictly_validated(self) -> None:
+        mutations = (
+            "wrong_root",
+            "missing_life",
+            "float_audit_count",
+            "limit_semantics_drift",
+            "usage_over_limit",
+            "extra_field",
+        )
+        for mutation in mutations:
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory(
+                prefix="pmw-launch-runtime-cache-"
+            ) as raw:
+                fixture = LaunchFixture(Path(raw))
+                spec = fixture.authorize("C0")
+
+                def runtime_factory() -> FakeAssembly:
+                    assembly = FakeAssembly(fixture, spec)
+                    clean_close = assembly.close
+
+                    def forged_close() -> None:
+                        clean_close()
+                        summary = assembly.resource_settlement["runtime_cache_quota"]
+                        rows = summary["life_results"]
+                        row = rows["c0-a"]
+                        if mutation == "wrong_root":
+                            row["runtime_cache_root"] = str(
+                                (spec.run_root / "workspaces" / "c0-a").resolve()
+                            )
+                        elif mutation == "missing_life":
+                            rows.clear()
+                        elif mutation == "float_audit_count":
+                            row["audit_count"] = 1.0
+                        elif mutation == "limit_semantics_drift":
+                            summary["limits"] = {
+                                **summary["limits"],
+                                "symlink_semantics": "FOLLOW_LINKS",
+                            }
+                        elif mutation == "usage_over_limit":
+                            row["latest_audit"]["usage"]["total_bytes"] = (
+                                1_073_741_825
+                            )
+                        else:
+                            row["unexpected"] = True
+
+                    assembly.close = forged_close  # type: ignore[method-assign]
+                    return assembly
+
+                with self.assertRaises(LaunchError) as raised:
+                    asyncio.run(
+                        launch_authorized_treatment(
+                            spec,
+                            runtime_factory=runtime_factory,
+                            coordinator_factory=lambda selected, auth, assembly: FakeCoordinator(
+                                selected,
+                                assembly,  # type: ignore[arg-type]
+                                fixed_target_id=auth.boundary.fixed_target_id,
+                            ),
+                        )
+                    )
+                self.assertEqual(
+                    raised.exception.code, "RESOURCE_ACCOUNTING_FAILED"
+                )
+                self.assert_schema_safe_terminal_settlement(spec)
 
     def test_provider_requests_are_counted_separately_from_phase_prompts(self) -> None:
         with tempfile.TemporaryDirectory(prefix="pmw-launch-") as raw:
@@ -3057,6 +3471,77 @@ class LaunchBoundaryTests(unittest.TestCase):
                 )
             self.assertEqual(
                 raised.exception.code, "RUNTIME_ASSEMBLY_AUTHORIZATION_MISMATCH"
+            )
+            self.assertFalse(spec.consumption_path.exists())
+            self.assertFalse(spec.settlement_path.exists())
+
+    def test_runtime_cache_environment_drift_fails_before_consumption(self) -> None:
+        mutations = (
+            ("config", "CLANG_MODULE_CACHE_PATH"),
+            ("config", "PI_LEAN_TOOLS_CACHE_DIR"),
+            ("long_job", "SWIFT_MODULECACHE_PATH"),
+        )
+        for surface, variable in mutations:
+            with self.subTest(surface=surface, variable=variable), tempfile.TemporaryDirectory(
+                prefix="pmw-launch-"
+            ) as raw:
+                fixture = LaunchFixture(Path(raw))
+                spec = fixture.authorize("C0")
+
+                def runtime_factory() -> FakeAssembly:
+                    assembly = FakeAssembly(fixture, spec)
+                    workspace_value = str(assembly.configs["c0-a"].workspace)
+                    if surface == "config":
+                        assembly.configs["c0-a"].environment_overlay[variable] = (
+                            workspace_value
+                        )
+                    else:
+                        assembly.long_jobs.environments["c0-a"][variable] = (
+                            workspace_value
+                        )
+                    return assembly
+
+                with self.assertRaises(LaunchError) as raised:
+                    asyncio.run(
+                        launch_authorized_treatment(
+                            spec,
+                            runtime_factory=runtime_factory,
+                        )
+                    )
+                self.assertEqual(
+                    raised.exception.code,
+                    "RUNTIME_ASSEMBLY_AUTHORIZATION_MISMATCH",
+                )
+                self.assertFalse(spec.consumption_path.exists())
+                self.assertFalse(spec.settlement_path.exists())
+
+    def test_runtime_cache_root_cannot_be_consistently_rebound_to_workspace(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="pmw-launch-") as raw:
+            fixture = LaunchFixture(Path(raw))
+            spec = fixture.authorize("C0")
+
+            def runtime_factory() -> FakeAssembly:
+                assembly = FakeAssembly(fixture, spec)
+                life_id = "c0-a"
+                workspace = assembly.configs[life_id].workspace
+                rebound = runtime_cache_environment_bindings(workspace)
+                assembly.runtime_cache_roots[life_id] = workspace
+                assembly.configs[life_id].runtime_cache_root = workspace
+                assembly.configs[life_id].environment_overlay.update(rebound)
+                assembly.long_jobs.runtime_cache_roots[life_id] = workspace
+                assembly.long_jobs.environments[life_id].update(rebound)
+                return assembly
+
+            with self.assertRaises(LaunchError) as raised:
+                asyncio.run(
+                    launch_authorized_treatment(
+                        spec,
+                        runtime_factory=runtime_factory,
+                    )
+                )
+            self.assertEqual(
+                raised.exception.code,
+                "RUNTIME_ASSEMBLY_AUTHORIZATION_MISMATCH",
             )
             self.assertFalse(spec.consumption_path.exists())
             self.assertFalse(spec.settlement_path.exists())

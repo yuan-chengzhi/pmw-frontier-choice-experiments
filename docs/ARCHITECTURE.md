@@ -112,7 +112,12 @@ extension. The sanitized audit independently joins Pi's logical provider hooks
 to exactly one target Undici POST create/send/2xx lifecycle. Bounded exact
 `127.0.0.1:7890 -> chatgpt.com:443` CONNECT events are retained and counted as
 proxy plumbing rather than provider replays; every other origin/path fails.
-M01 revalidates the retained audit under EVENT_2 semantics.
+M01 historically revalidated the retained audit under EVENT_2 semantics. M02
+requires a fresh v5 receipt under EVENT_3: Pi's CLI-facing thinking level stays
+`max`, while the isolated model override maps it to literal provider effort
+`ultra`; the final pre-dispatch hook must observe that exact scalar before the
+sole application POST is allowed. Until that canary passes, backend support for
+`ultra` is not claimed.
 
 The OAuth adapter is not represented as having a physical refresh-disable
 switch. Preflight instead requires validity beyond the run bound, and every
@@ -120,6 +125,9 @@ context, pre-provider, and assistant-end hook rechecks the owner-held
 `auth.json` path and digest. Any rewrite fails closed; an unchanged digest is
 not an absolute wire-level proof that no refresh request was attempted.
 
-For a plain-language description of every state layer and all 33 agent tools,
-see [SYSTEM-OVERVIEW.md](SYSTEM-OVERVIEW.md) or
+For a plain-language description of every state layer and the prepared M02
+34-tool surface (M01 historically had 33), see
+[SYSTEM-OVERVIEW.md](SYSTEM-OVERVIEW.md) or
 [SYSTEM-OVERVIEW.zh-CN.md](SYSTEM-OVERVIEW.zh-CN.md).
+The observed M01 failure modes and the exact M02 apparatus changes are listed
+separately in [M01-TO-M02-APPARATUS-FIXES.md](M01-TO-M02-APPARATUS-FIXES.md).

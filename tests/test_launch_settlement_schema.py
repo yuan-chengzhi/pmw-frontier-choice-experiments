@@ -31,7 +31,7 @@ class LaunchSettlementSchemaTests(unittest.TestCase):
         )
         self.assertEqual(
             self.schema["properties"]["schema"]["const"],
-            "PMW_FRONTIER_TREATMENT_SETTLEMENT_3",
+            "PMW_FRONTIER_TREATMENT_SETTLEMENT_4",
         )
         self.assertIn("coordination_accounting", self.schema["required"])
         coordination = self.schema["properties"]["coordination_accounting"]
@@ -102,6 +102,11 @@ class LaunchSettlementSchemaTests(unittest.TestCase):
             "M01": {
                 "life_ids": ["m01-a", "m01-b", "m01-c", "m01-d"],
                 "mode": "M01_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH",
+                "fixed_target_id": None,
+            },
+            "M02": {
+                "life_ids": ["m02-a", "m02-b", "m02-c", "m02-d"],
+                "mode": "M02_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH",
                 "fixed_target_id": None,
             },
         }
@@ -181,7 +186,9 @@ class LaunchSettlementSchemaTests(unittest.TestCase):
             "artifact_retention": "PMW_FRONTIER_ARTIFACT_RETENTION_SUMMARY_1",
             "long_job_retention": "PMW_FRONTIER_LONG_JOB_RETENTION_SUMMARY_1",
             "verifier_retention": "PMW_FRONTIER_VERIFIER_RETENTION_SUMMARY_1",
+            "tool_output_retention": "PMW_FRONTIER_TOOL_OUTPUT_RETENTION_SUMMARY_1",
             "workspace_quota": "PMW_FRONTIER_WORKSPACE_QUOTA_WAVE_SETTLEMENT_1",
+            "runtime_cache_quota": "PMW_FRONTIER_RUNTIME_CACHE_QUOTA_WAVE_SETTLEMENT_1",
         }
         for field, schema in resource_schemas.items():
             self.assertEqual(resources[field]["type"], "object")
@@ -244,9 +251,17 @@ class LaunchSettlementSchemaTests(unittest.TestCase):
             "artifact_retention",
             "long_job_retention",
             "verifier_retention",
+            "tool_output_retention",
             "workspace_quota",
+            "runtime_cache_quota",
         ):
-            self.assertIn("null", resources[field]["type"])
+            contract = resources[field]
+            if "type" in contract:
+                self.assertIn("null", contract["type"])
+            else:
+                self.assertTrue(
+                    any(option.get("type") == "null" for option in contract["oneOf"])
+                )
 
         self.assertTrue(
             any(option.get("type") == "null" for option in self.schema["properties"]["wave_receipt"]["oneOf"])

@@ -9,14 +9,30 @@ import {
 } from "node:fs";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-// V2 keeps sanitized diagnostics-channel rows (query presence but never query
-// contents).  Classification into the one application POST versus local-proxy
-// CONNECT plumbing is deliberately owned by the Python receipt validator.
-const AUDIT_SCHEMA = "PMW_CANARY_TRANSPORT_AUDIT_EVENT_2";
+// V3 additionally binds the exact provider-facing reasoning effort observed at
+// Pi's last pre-dispatch hook.  The audit persists only the scalar literal (or
+// null on mismatch), never the provider payload.  Classification into the one
+// application POST versus local-proxy CONNECT plumbing remains owned by the
+// Python receipt validator.
+const AUDIT_SCHEMA = "PMW_CANARY_TRANSPORT_AUDIT_EVENT_3";
+const EXPECTED_PROVIDER_REASONING_EFFORT = "ultra";
+const BLOCKED_PROVIDER_PAYLOAD = Object.freeze({
+  model: "PMW_CONTEXT_CANARY_PROVIDER_EFFORT_BLOCKED",
+  input: Object.freeze([]),
+  stream: true,
+  store: false,
+});
 const path = process.env.PMW_CANARY_TRANSPORT_AUDIT_PATH;
 const nonceSha256 = process.env.PMW_CANARY_TRANSPORT_AUDIT_NONCE_SHA256;
+const configuredProviderReasoningEffort =
+  process.env.PMW_CANARY_EXPECTED_PROVIDER_REASONING_EFFORT;
 
-if (!path || !path.startsWith("/") || !/^[0-9a-f]{64}$/.test(nonceSha256 ?? "")) {
+if (
+  !path
+  || !path.startsWith("/")
+  || !/^[0-9a-f]{64}$/.test(nonceSha256 ?? "")
+  || configuredProviderReasoningEffort !== EXPECTED_PROVIDER_REASONING_EFFORT
+) {
   throw new Error("context canary transport audit environment is invalid");
 }
 
@@ -41,6 +57,7 @@ if (
 let sequence = 0;
 let closed = false;
 let requestSequence = 0;
+let providerRequestValidated = false;
 const requestIds = new WeakMap<object, number>();
 
 function append(kind: string, fields: Record<string, unknown> = {}): void {
@@ -58,6 +75,43 @@ function append(kind: string, fields: Record<string, unknown> = {}): void {
 }
 
 append("extension_loaded");
+
+function providerReasoningEffort(value: unknown): "ultra" | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return null;
+  }
+  const payloadDescriptor = Object.getOwnPropertyDescriptor(value, "payload");
+  if (payloadDescriptor === undefined || !("value" in payloadDescriptor)) {
+    return null;
+  }
+  const payload = payloadDescriptor.value;
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
+    return null;
+  }
+  const reasoningDescriptor = Object.getOwnPropertyDescriptor(payload, "reasoning");
+  if (reasoningDescriptor === undefined || !("value" in reasoningDescriptor)) {
+    return null;
+  }
+  const reasoning = reasoningDescriptor.value;
+  if (typeof reasoning !== "object" || reasoning === null || Array.isArray(reasoning)) {
+    return null;
+  }
+  const effortDescriptor = Object.getOwnPropertyDescriptor(reasoning, "effort");
+  return effortDescriptor !== undefined
+    && "value" in effortDescriptor
+    && effortDescriptor.value === EXPECTED_PROVIDER_REASONING_EFFORT
+    ? EXPECTED_PROVIDER_REASONING_EFFORT
+    : null;
+}
+
+function abortProviderRequest(ctx: { abort?: () => void } | null | undefined): void {
+  try {
+    ctx?.abort?.();
+  } catch {
+    // The fixed blocked payload still prevents the original request from being
+    // returned by this hook even when a test/runtime abort implementation fails.
+  }
+}
 
 subscribe("undici:request:create", (message: unknown) => {
   const request = (message as { request?: unknown } | null)?.request;
@@ -109,8 +163,25 @@ subscribe("undici:request:error", (message: unknown) => {
 });
 
 export default function registerContextCanaryAudit(pi: ExtensionAPI): void {
-  pi.on("before_provider_request", () => {
-    append("before_provider_request");
+  pi.on("before_provider_request", (event, ctx) => {
+    const effort = providerReasoningEffort(event);
+    const validated = effort === EXPECTED_PROVIDER_REASONING_EFFORT
+      && !providerRequestValidated;
+    try {
+      append("before_provider_request", {
+        provider_reasoning_effort: effort,
+        provider_reasoning_effort_validated: validated,
+      });
+    } catch {
+      abortProviderRequest(ctx);
+      return BLOCKED_PROVIDER_PAYLOAD;
+    }
+    if (!validated) {
+      abortProviderRequest(ctx);
+      return BLOCKED_PROVIDER_PAYLOAD;
+    }
+    providerRequestValidated = true;
+    return undefined;
   });
 
   pi.on("after_provider_response", (event) => {

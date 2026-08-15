@@ -11,6 +11,8 @@ from unittest import mock
 
 from host.long_jobs import LongJobError, LongJobLimits, LongJobManager
 from host.compute_kit import load_compute_kit
+from host.runtime_cache_quota import RuntimeCacheQuotaManager
+from host.sandboxing import research_environment
 from host.workspace_quota import WorkspaceQuotaLimits, WorkspaceQuotaManager
 
 
@@ -25,10 +27,12 @@ class LongJobTests(unittest.TestCase):
         self.workspace_b = self.root / "workspace-b"
         self.workspace.mkdir()
         self.workspace_b.mkdir()
-        (self.workspace / ".home").mkdir()
-        (self.workspace / ".tmp").mkdir()
-        (self.workspace_b / ".home").mkdir()
-        (self.workspace_b / ".tmp").mkdir()
+        self.runtime_cache = self.root / "runtime-cache"
+        self.runtime_cache_b = self.root / "runtime-cache-b"
+        self.runtime_cache.mkdir(mode=0o700)
+        self.runtime_cache_b.mkdir(mode=0o700)
+        os.chmod(self.runtime_cache, 0o700)
+        os.chmod(self.runtime_cache_b, 0o700)
         self.sandbox = self.root / "allow.sb"
         self.sandbox.write_text("(version 1)\n(allow default)\n", encoding="utf-8")
         self.compute_kit = load_compute_kit(ROOT, run_smoke=False)
@@ -42,39 +46,45 @@ class LongJobTests(unittest.TestCase):
                 audit_interval_seconds=0.05,
             ),
         )
+        self.cache_quota = RuntimeCacheQuotaManager(
+            audit_root=self.root / "runtime-cache-quota",
+            cache_roots={
+                "life-a": self.runtime_cache,
+                "life-b": self.runtime_cache_b,
+            },
+            limits=WorkspaceQuotaLimits(
+                maximum_total_bytes=1_048_576,
+                maximum_entries=1_000,
+                maximum_file_bytes=524_288,
+                audit_interval_seconds=0.05,
+            ),
+        )
         self.manager = LongJobManager(
             jobs_root=self.root / "host-jobs",
             workspaces={"life-a": self.workspace, "life-b": self.workspace_b},
             sandbox_exec=Path("/usr/bin/sandbox-exec"),
             sandbox_profiles={"life-a": self.sandbox, "life-b": self.sandbox},
             environments={
-                life_id: {
-                    "HOME": str(
-                        (self.workspace if life_id == "life-a" else self.workspace_b)
-                        / ".home"
-                    ),
-                    "PATH": f"{self.compute_kit.bin_path}:/usr/bin:/bin",
-                    "PYTHONPATH": str(self.compute_kit.site_packages),
-                    "PYTHONNOUSERSITE": "1",
-                    "PYTHONSAFEPATH": "1",
-                    "PMW_COMPUTE_KIT_ROOT": str(self.compute_kit.root),
-                    "TMPDIR": str(
-                        (self.workspace if life_id == "life-a" else self.workspace_b)
-                        / ".tmp"
-                    ),
-                    "ELAN_HOME": str(self.root / "elan"),
-                    "LANG": "C.UTF-8",
-                    "LC_ALL": "C.UTF-8",
-                    "WORKSPACE": str(
+                life_id: research_environment(
+                    workspace=(
                         self.workspace if life_id == "life-a" else self.workspace_b
                     ),
-                    "LEAN_PROJECT": str(
-                        self.workspace if life_id == "life-a" else self.workspace_b
+                    runtime_cache=(
+                        self.runtime_cache
+                        if life_id == "life-a"
+                        else self.runtime_cache_b
                     ),
-                }
+                    compute_kit_root=self.compute_kit.root,
+                    compute_kit_site_packages=self.compute_kit.site_packages,
+                )
                 for life_id in ("life-a", "life-b")
             },
             workspace_quota=self.quota,
+            runtime_cache_roots={
+                "life-a": self.runtime_cache,
+                "life-b": self.runtime_cache_b,
+            },
+            runtime_cache_quota=self.cache_quota,
             limits=LongJobLimits(
                 maximum_concurrent_total=2,
                 maximum_concurrent_per_life=1,
@@ -89,6 +99,7 @@ class LongJobTests(unittest.TestCase):
 
     def tearDown(self) -> None:
         self.manager.shutdown()
+        self.cache_quota.close()
         self.quota.close()
         self.temporary.cleanup()
 
@@ -358,32 +369,101 @@ class LongJobTests(unittest.TestCase):
             audit_root=self.root / "forbidden-quota",
             workspaces={"life-a": self.workspace},
         )
+        cache_root = self.root / "forbidden-runtime-cache"
+        cache_root.mkdir(mode=0o700)
+        os.chmod(cache_root, 0o700)
+        cache_quota = RuntimeCacheQuotaManager(
+            audit_root=self.root / "forbidden-runtime-cache-quota",
+            cache_roots={"life-a": cache_root},
+            limits=WorkspaceQuotaLimits(),
+        )
+        forbidden_environment = research_environment(
+            workspace=self.workspace,
+            runtime_cache=cache_root,
+        )
+        forbidden_environment["OPENAI_API_KEY"] = "secret"
         with self.assertRaisesRegex(LongJobError, "authentication material"):
             LongJobManager(
                 jobs_root=self.root / "forbidden-jobs",
                 workspaces={"life-a": self.workspace},
                 sandbox_exec=Path("/usr/bin/sandbox-exec"),
                 sandbox_profiles={"life-a": self.sandbox},
-                environments={
-                    "life-a": {
-                        "HOME": str(self.workspace / ".home"),
-                        "TMPDIR": str(self.workspace / ".tmp"),
-                        "PATH": "/usr/bin:/bin",
-                        "ELAN_HOME": str(self.root / "elan"),
-                        "LANG": "C.UTF-8",
-                        "LC_ALL": "C.UTF-8",
-                        "WORKSPACE": str(self.workspace),
-                        "LEAN_PROJECT": str(self.workspace),
-                        "OPENAI_API_KEY": "secret",
-                    }
-                },
+                environments={"life-a": forbidden_environment},
                 workspace_quota=quota,
+                runtime_cache_roots={"life-a": cache_root},
+                runtime_cache_quota=cache_quota,
                 limits=LongJobLimits(),
             )
+        cache_quota.close()
         quota.close()
 
+    def test_cache_environment_drift_is_rejected(self) -> None:
+        for index, variable in enumerate(
+            ("CLANG_MODULE_CACHE_PATH", "SWIFT_MODULECACHE_PATH")
+        ):
+            with self.subTest(variable=variable):
+                environment = research_environment(
+                    workspace=self.workspace,
+                    runtime_cache=self.runtime_cache,
+                )
+                environment[variable] = str(self.workspace)
+                with self.assertRaisesRegex(LongJobError, "INVALID_CONFIG"):
+                    LongJobManager(
+                        jobs_root=self.root / f"drift-jobs-{index}",
+                        workspaces={"life-a": self.workspace},
+                        sandbox_exec=Path("/usr/bin/sandbox-exec"),
+                        sandbox_profiles={"life-a": self.sandbox},
+                        environments={"life-a": environment},
+                        workspace_quota=self.quota,
+                        runtime_cache_roots={"life-a": self.runtime_cache},
+                        runtime_cache_quota=self.cache_quota,
+                        limits=LongJobLimits(),
+                    )
+
+    def test_runtime_cache_root_must_not_overlap_workspace(self) -> None:
+        child = self.workspace / "cache-child"
+        child.mkdir()
+        for index, cache_root in enumerate((self.workspace, child, self.root)):
+            with self.subTest(cache_root=cache_root):
+                environment = research_environment(
+                    workspace=self.workspace,
+                    runtime_cache=self.runtime_cache,
+                )
+                with self.assertRaisesRegex(LongJobError, "isolated from workspace"):
+                    LongJobManager(
+                        jobs_root=self.root / f"overlap-jobs-{index}",
+                        workspaces={"life-a": self.workspace},
+                        sandbox_exec=Path("/usr/bin/sandbox-exec"),
+                        sandbox_profiles={"life-a": self.sandbox},
+                        environments={"life-a": environment},
+                        workspace_quota=self.quota,
+                        runtime_cache_roots={"life-a": cache_root},
+                        runtime_cache_quota=self.cache_quota,
+                        limits=LongJobLimits(),
+                    )
+
+    def test_runtime_cache_symlink_loop_is_rejected_with_typed_error(self) -> None:
+        loop = self.root / "cache-loop"
+        loop.symlink_to(loop.name)
+        environment = research_environment(
+            workspace=self.workspace,
+            runtime_cache=self.runtime_cache,
+        )
+        with self.assertRaisesRegex(LongJobError, "runtime cache root is unavailable"):
+            LongJobManager(
+                jobs_root=self.root / "loop-jobs",
+                workspaces={"life-a": self.workspace},
+                sandbox_exec=Path("/usr/bin/sandbox-exec"),
+                sandbox_profiles={"life-a": self.sandbox},
+                environments={"life-a": environment},
+                workspace_quota=self.quota,
+                runtime_cache_roots={"life-a": loop},
+                runtime_cache_quota=self.cache_quota,
+                limits=LongJobLimits(),
+            )
+
     def test_uses_non_login_shell_and_per_life_home(self) -> None:
-        marker = self.workspace / ".home" / ".zshenv"
+        marker = self.runtime_cache / "home" / ".zshenv"
         marker.write_text("print SHOULD_NOT_BE_READ\n", encoding="utf-8")
         started = self.manager.start(
             life_id="life-a",
@@ -393,7 +473,7 @@ class LongJobTests(unittest.TestCase):
         result = self.wait("life-a", str(started["job_id"]))
         self.assertEqual(result["state"], "COMPLETED")
         self.assertNotIn("SHOULD_NOT_BE_READ", result["tail"])
-        self.assertIn(str(self.workspace / ".home"), result["tail"])
+        self.assertIn(str(self.runtime_cache / "home"), result["tail"])
         self.assertIn(str(self.workspace), result["tail"])
 
     def test_workspace_quota_violation_kills_job_group_and_is_persisted(self) -> None:
@@ -407,14 +487,37 @@ class LongJobTests(unittest.TestCase):
         )
         result = self.wait("life-a", str(started["job_id"]))
         self.assertEqual(result["state"], "WORKSPACE_QUOTA_EXCEEDED")
-        self.assertIn(
+        self.assertEqual(
             result["workspace_quota_failure_code"],
-            {"WORKSPACE_FILE_SIZE_EXCEEDED", "WORKSPACE_QUOTA_LATCHED"},
+            "WORKSPACE_FILE_SIZE_EXCEEDED",
         )
         self.assertIsNotNone(result["workspace_quota_audit_sha256"])
         state_path = next((self.root / "host-jobs" / "life-a").glob("*.json"))
         state = state_path.read_text(encoding="utf-8")
         self.assertIn('"state":"WORKSPACE_QUOTA_EXCEEDED"', state)
+
+    def test_runtime_cache_quota_violation_kills_job_group_and_is_persisted(self) -> None:
+        started = self.manager.start(
+            life_id="life-a",
+            command=(
+                "/usr/bin/python3 -c 'from pathlib import Path; import os,time; "
+                "Path(os.environ[\"PMW_RUNTIME_CACHE_ROOT\"],\"oversize.bin\")"
+                ".write_bytes(b\"x\"*600000); time.sleep(3)'"
+            ),
+            timeout_seconds=4,
+        )
+        result = self.wait("life-a", str(started["job_id"]))
+        self.assertEqual(result["state"], "RUNTIME_CACHE_QUOTA_EXCEEDED")
+        self.assertEqual(
+            result["runtime_cache_quota_failure_code"],
+            "RUNTIME_CACHE_FILE_SIZE_EXCEEDED",
+        )
+        self.assertIsNotNone(result["runtime_cache_quota_audit_sha256"])
+        state_path = sorted(
+            (self.root / "host-jobs" / "life-a").glob("*.json")
+        )[-1]
+        state = state_path.read_text(encoding="utf-8")
+        self.assertIn('"state":"RUNTIME_CACHE_QUOTA_EXCEEDED"', state)
 
 
 if __name__ == "__main__":

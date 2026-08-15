@@ -26,9 +26,9 @@
     "blockers"
   ],
   "properties": {
-    "schema": {"const": "PMW_FRONTIER_CHOICE_READINESS_3"},
+    "schema": {"const": "PMW_FRONTIER_CHOICE_READINESS_4"},
     "experiment_id": {"type": "string", "minLength": 1, "maxLength": 160},
-    "treatment": {"type": ["string", "null"], "enum": ["C0", "M01", null]},
+    "treatment": {"type": ["string", "null"], "enum": ["C0", "M01", "M02", null]},
     "status": {"enum": ["READY", "BLOCKED"]},
     "zero_model_calls": {"const": true},
     "zero_network_calls": {"const": true},

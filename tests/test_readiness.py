@@ -50,7 +50,7 @@ class ReadinessTests(unittest.TestCase):
         self.assertEqual(report["status"], "BLOCKED")
         self.assertTrue(report["zero_model_calls"])
         self.assertTrue(report["zero_network_calls"])
-        self.assertEqual(report["treatment"], "C0")
+        self.assertEqual(report["treatment"], "M02")
         self.assertEqual(report["eligible_target_count"], 14)
         self.assertEqual(
             report["portfolio_role_counts"],
@@ -100,7 +100,7 @@ class ReadinessTests(unittest.TestCase):
             "session_reuse": False,
         }
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "context-capability-probe-v4.json"
+            path = Path(directory) / "context-capability-probe-v5.json"
             path.write_text(json.dumps(forged), encoding="utf-8")
             manifest = readiness.load_json(ROOT / "campaign.json")
             manifest["runtime"]["context_capability_receipt_path"] = str(path)

@@ -12,11 +12,11 @@
     "authorization_ref"
   ],
   "properties": {
-    "schema": {"const": "PMW_FRONTIER_LAUNCH_AUTHORIZATION_3"},
+    "schema": {"const": "PMW_FRONTIER_LAUNCH_AUTHORIZATION_4"},
     "status": {"const": "AUTHORIZED"},
     "campaign_id": {"type": "string", "minLength": 1, "maxLength": 160},
-    "treatment": {"enum": ["C0", "M01"]},
-    "mode": {"enum": ["C0_ONE_LIFE_FIXED_TARGET_APPARATUS_CANARY", "M01_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH"]},
+    "treatment": {"enum": ["C0", "M01", "M02"]},
+    "mode": {"enum": ["C0_ONE_LIFE_FIXED_TARGET_APPARATUS_CANARY", "M01_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH", "M02_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH"]},
     "purpose": {"type": "string", "minLength": 1, "maxLength": 300},
     "campaign_git_head": {"$ref": "#/$defs/commit"},
     "campaign_git_tree": {"$ref": "#/$defs/commit"},
@@ -81,7 +81,7 @@
     "providerProfile": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["provider", "model", "api", "base_url", "auth_type", "transport", "thinking"],
+      "required": ["provider", "model", "api", "base_url", "auth_type", "transport", "thinking", "provider_reasoning_effort", "thinking_level_mapping"],
       "properties": {
         "provider": {"const": "openai-codex"},
         "model": {"const": "gpt-5.6-sol"},
@@ -89,7 +89,9 @@
         "base_url": {"const": "https://chatgpt.com/backend-api"},
         "auth_type": {"const": "oauth"},
         "transport": {"const": "sse"},
-        "thinking": {"const": "max"}
+        "thinking": {"const": "max"},
+        "provider_reasoning_effort": {"const": "ultra"},
+        "thinking_level_mapping": {"const": "PI_MAX_TO_PROVIDER_ULTRA"}
       }
     },
     "budget": {
@@ -118,10 +120,24 @@
         "maximum_retained_long_job_output_bytes_per_life",
         "maximum_verifier_output_bytes_per_call",
         "maximum_retained_verifier_output_bytes_per_life",
+        "maximum_bash_retained_output_bytes_per_call",
+        "maximum_retained_tool_output_bytes_per_life",
+        "maximum_bash_tool_result_bytes",
+        "bash_projection_bytes_per_stream",
+        "maximum_output_read_slice_bytes",
+        "maximum_output_read_tool_result_bytes",
+        "tool_result_context_reserve_tokens", "tool_result_hard_stop_tokens",
+        "tool_result_projection_stage", "tool_output_retention_scope",
+        "tool_output_capture_audit",
         "maximum_workspace_total_bytes_per_life",
         "maximum_workspace_entries_per_life",
         "maximum_workspace_file_bytes", "maximum_workspace_depth",
         "workspace_audit_interval_milliseconds",
+        "runtime_cache_root_scope", "runtime_cache_churn_policy",
+        "maximum_runtime_cache_total_bytes_per_life",
+        "maximum_runtime_cache_entries_per_life",
+        "maximum_runtime_cache_file_bytes", "maximum_runtime_cache_depth",
+        "runtime_cache_audit_interval_milliseconds",
         "retry_count", "replacement_count",
         "automatic_compaction", "host_summary"
       ],
@@ -155,11 +171,29 @@
         "maximum_retained_long_job_output_bytes_per_life": {"const": 67108864},
         "maximum_verifier_output_bytes_per_call": {"const": 4194304},
         "maximum_retained_verifier_output_bytes_per_life": {"const": 33554432},
+        "maximum_bash_retained_output_bytes_per_call": {"const": 1048576},
+        "maximum_retained_tool_output_bytes_per_life": {"const": 67108864},
+        "maximum_bash_tool_result_bytes": {"const": 32768},
+        "bash_projection_bytes_per_stream": {"const": 4096},
+        "maximum_output_read_slice_bytes": {"const": 16384},
+        "maximum_output_read_tool_result_bytes": {"const": 32768},
+        "tool_result_context_reserve_tokens": {"const": 8192},
+        "tool_result_hard_stop_tokens": {"const": 325000},
+        "tool_result_projection_stage": {"const": "BEFORE_SESSION_PERSISTENCE"},
+        "tool_output_retention_scope": {"const": "LIFE_LOCAL_PROTECTED_WORKSPACE"},
+        "tool_output_capture_audit": {"const": "APPEND_ONLY_HASH_CHAIN_OUTSIDE_WORKSPACE_EXACT_TERMINAL_RECONCILIATION"},
         "maximum_workspace_total_bytes_per_life": {"const": 4294967296},
         "maximum_workspace_entries_per_life": {"const": 100000},
         "maximum_workspace_file_bytes": {"const": 67108864},
         "maximum_workspace_depth": {"const": 256},
         "workspace_audit_interval_milliseconds": {"const": 500},
+        "runtime_cache_root_scope": {"const": "LIFE_LOCAL_EXTERNAL_TO_AUDITED_WORKSPACE_AND_RUN_EVIDENCE"},
+        "runtime_cache_churn_policy": {"const": "NOFOLLOW_FD_BOUND_BOUNDED_RETRY_CONSERVATIVE_ACCOUNTING"},
+        "maximum_runtime_cache_total_bytes_per_life": {"const": 1073741824},
+        "maximum_runtime_cache_entries_per_life": {"const": 100000},
+        "maximum_runtime_cache_file_bytes": {"const": 67108864},
+        "maximum_runtime_cache_depth": {"const": 256},
+        "runtime_cache_audit_interval_milliseconds": {"const": 500},
         "retry_count": {"const": 0},
         "replacement_count": {"const": 0},
         "automatic_compaction": {"const": false},
@@ -169,14 +203,16 @@
     "isolation": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["fresh_world", "frankl_world_imported", "predecessor_snapshot_refs", "predecessor_admission_refs", "c0_may_seed_m01", "m01_imports_c0_world"],
+      "required": ["fresh_world", "frankl_world_imported", "predecessor_snapshot_refs", "predecessor_admission_refs", "c0_may_seed_m01", "m01_imports_c0_world", "m02_imports_c0_world", "m02_imports_m01_world"],
       "properties": {
         "fresh_world": {"const": true},
         "frankl_world_imported": {"const": false},
         "predecessor_snapshot_refs": {"const": []},
         "predecessor_admission_refs": {"const": []},
         "c0_may_seed_m01": {"const": false},
-        "m01_imports_c0_world": {"const": false}
+        "m01_imports_c0_world": {"const": false},
+        "m02_imports_c0_world": {"const": false},
+        "m02_imports_m01_world": {"const": false}
       }
     },
     "verifierReceipt": {

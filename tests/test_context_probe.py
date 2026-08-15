@@ -18,6 +18,8 @@ from host.context_probe import (
     CANARY_MAXIMUM_INPUT_TOKENS,
     CANARY_MINIMUM_INPUT_TOKENS,
     CANARY_POSTHOC_OUTPUT_TOKEN_LIMIT,
+    CANARY_PROBE_THINKING_LEVEL,
+    CANARY_PROVIDER_REASONING_EFFORT,
     CANARY_TRANSPORT,
     CONFIGURED_CONTEXT_WINDOW_TOKENS,
     MEASUREMENT_AUTHORITY,
@@ -149,7 +151,7 @@ def observation(
             "context_window_tokens": CONFIGURED_CONTEXT_WINDOW_TOKENS,
             "operational_input_cap_tokens": OPERATIONAL_INPUT_CAP_TOKENS,
             "runtime_maximum_output_tokens": 128_000,
-            "probe_thinking_level": "minimal",
+            "probe_thinking_level": CANARY_PROBE_THINKING_LEVEL,
             "posthoc_output_token_limit": CANARY_POSTHOC_OUTPUT_TOKEN_LIMIT,
             "automatic_compaction": False,
             "automatic_retry": False,
@@ -178,7 +180,7 @@ def _state(selected: ContextProbeSpec, count: int) -> dict[str, object]:
             "contextWindow": selected.context_window_tokens,
             "maxTokens": selected.runtime_maximum_output_tokens,
         },
-        "thinkingLevel": "minimal",
+        "thinkingLevel": CANARY_PROBE_THINKING_LEVEL,
         "isStreaming": False,
         "isCompacting": False,
         "autoCompactionEnabled": False,
@@ -316,6 +318,7 @@ const appSocket = process.argv[3];
 const proxySocket = process.argv[4];
 const mode = process.argv[5];
 let serverReceived = 0;
+let abortCalls = 0;
 const app = createServer((request, response) => {
   serverReceived += 1;
   request.resume();
@@ -352,36 +355,51 @@ async function post(origin, path) {
     await client.destroy();
   }
 }
-await hooks.get("before_provider_request")({}, {});
-await post("https://chatgpt.com", "/backend-api/codex/responses");
-if (mode === "retry") {
+const providerPayload = mode === "effort-mismatch"
+  ? {reasoning: {effort: "max"}, secret: "DO_NOT_PERSIST_FULL_PAYLOAD"}
+  : {reasoning: {effort: "ultra"}};
+const hookResult = await hooks.get("before_provider_request")(
+  {type: "before_provider_request", payload: providerPayload},
+  {abort() { abortCalls += 1; }},
+);
+if (abortCalls === 0) {
   await post("https://chatgpt.com", "/backend-api/codex/responses");
-}
-if (mode === "refresh") {
-  await post("https://auth.openai.com", "/oauth/token?refresh_secret=DO_NOT_PERSIST");
-}
-for (let index = 0; index < 2; index += 1) {
-  const client = new Client("http://127.0.0.1:7890", {
-    connect: connector(proxySocket),
-  });
-  try {
-    await client.connect({ path: "chatgpt.com:443" });
-  } catch (_error) {
-    // The local fixture intentionally closes the established tunnel.
-  } finally {
-    await client.destroy();
+  if (mode === "retry") {
+    await post("https://chatgpt.com", "/backend-api/codex/responses");
   }
+  if (mode === "refresh") {
+    await post("https://auth.openai.com", "/oauth/token?refresh_secret=DO_NOT_PERSIST");
+  }
+  for (let index = 0; index < 2; index += 1) {
+    const client = new Client("http://127.0.0.1:7890", {
+      connect: connector(proxySocket),
+    });
+    try {
+      await client.connect({ path: "chatgpt.com:443" });
+    } catch (_error) {
+      // The local fixture intentionally closes the established tunnel.
+    } finally {
+      await client.destroy();
+    }
+  }
+  await hooks.get("after_provider_response")({ status: 200 }, {});
 }
-await hooks.get("after_provider_response")({ status: 200 }, {});
 await new Promise((resolve) => app.close(resolve));
 await new Promise((resolve) => proxy.close(resolve));
 await hooks.get("session_shutdown")({}, {});
-process.stdout.write(JSON.stringify({ server_received: serverReceived }));
+process.stdout.write(JSON.stringify({
+  server_received: serverReceived,
+  abort_calls: abortCalls,
+  hook_result: hookResult ?? null,
+}));
 '''
             environment = {
                 **os.environ,
                 "PMW_CANARY_TRANSPORT_AUDIT_PATH": str(audit),
                 "PMW_CANARY_TRANSPORT_AUDIT_NONCE_SHA256": "f" * 64,
+                "PMW_CANARY_EXPECTED_PROVIDER_REASONING_EFFORT": (
+                    CANARY_PROVIDER_REASONING_EFFORT
+                ),
             }
             completed = subprocess.run(
                 [
@@ -420,9 +438,38 @@ process.stdout.write(JSON.stringify({ server_received: serverReceived }));
         self.assertEqual(facts["provider_application_request_count"], 1)
         self.assertEqual(facts["provider_application_send_headers_count"], 1)
         self.assertEqual(facts["provider_application_response_headers_count"], 1)
+        self.assertEqual(
+            facts["provider_reasoning_effort"],
+            CANARY_PROVIDER_REASONING_EFFORT,
+        )
+        self.assertIs(facts["provider_reasoning_effort_validated"], True)
         self.assertEqual(facts["proxy_connect_request_count"], 2)
         self.assertEqual(facts["proxy_connect_send_headers_count"], 2)
         self.assertEqual(facts["disallowed_raw_http_request_count"], 0)
+
+    def test_transport_audit_aborts_effort_mismatch_without_payload_persistence(self) -> None:
+        raw, fixture = self._undici_proxy_fixture("effort-mismatch")
+        self.assertEqual(fixture["server_received"], 0)
+        self.assertEqual(fixture["abort_calls"], 1)
+        self.assertEqual(
+            fixture["hook_result"]["model"],
+            "PMW_CONTEXT_CANARY_PROVIDER_EFFORT_BLOCKED",
+        )
+        self.assertNotIn(b"DO_NOT_PERSIST_FULL_PAYLOAD", raw)
+        self.assertNotIn(b'"effort":"max"', raw)
+        rows = [json.loads(line) for line in raw.splitlines()]
+        before = next(row for row in rows if row["kind"] == "before_provider_request")
+        self.assertIsNone(before["provider_reasoning_effort"])
+        self.assertIs(before["provider_reasoning_effort_validated"], False)
+        with tempfile.TemporaryDirectory() as temporary:
+            audit = Path(temporary) / "audit.jsonl"
+            audit.write_bytes(raw)
+            os.chmod(audit, 0o600)
+            with self.assertRaises(ContextProbeError):
+                validate_persisted_transport_audit(
+                    audit,
+                    expected_sha256=hashlib.sha256(raw).hexdigest(),
+                )
 
     def test_transport_audit_rejects_two_provider_posts_as_retry(self) -> None:
         raw, fixture = self._undici_proxy_fixture("retry")
@@ -648,7 +695,10 @@ process.stdout.write(JSON.stringify({ server_received: serverReceived }));
             argv[argv.index("--extension") + 1],
             "/not-read/audit.ts",
         )
-        self.assertEqual(argv[argv.index("--thinking") + 1], "minimal")
+        self.assertEqual(
+            argv[argv.index("--thinking") + 1],
+            CANARY_PROBE_THINKING_LEVEL,
+        )
         self.assertEqual(
             argv[argv.index("--provider") + 1],
             "openai-codex",
@@ -660,10 +710,16 @@ process.stdout.write(JSON.stringify({ server_received: serverReceived }));
             rpc.environment["PMW_CANARY_TRANSPORT_AUDIT_PATH"],
             "/not-read/audit.jsonl",
         )
+        self.assertEqual(
+            rpc.environment["PMW_CANARY_EXPECTED_PROVIDER_REASONING_EFFORT"],
+            CANARY_PROVIDER_REASONING_EFFORT,
+        )
 
     def test_spec_rejects_direct_api_or_one_million_catalog_claim(self) -> None:
         with self.assertRaises(ValueError):
             spec(provider="openai", api="openai-responses")
+        with self.assertRaises(ValueError):
+            spec(model="gpt-5.6-luna")
         with self.assertRaises(ValueError):
             spec(context_window_tokens=1_050_000)
         with self.assertRaises(ValueError):

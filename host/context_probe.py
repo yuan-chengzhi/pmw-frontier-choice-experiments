@@ -28,16 +28,19 @@ from typing import Any, Mapping, Protocol
 
 
 OPENAI_CODEX_BASE_URL = "https://chatgpt.com/backend-api"
-CANARY_CAPABILITY = "OAUTH_CODEX_345K_SERVER_OBSERVED_INPUT_ACCEPTED"
+CANARY_CAPABILITY = "OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_ULTRA_EFFORT"
 CANARY_TRANSPORT = "PI_RPC_OPENAI_CODEX_OAUTH_SSE"
 MEASUREMENT_AUTHORITY = "OPENAI_CODEX_PROVIDER_REPORTED_USAGE"
+CANARY_PROBE_THINKING_LEVEL = "max"
+CANARY_PROVIDER_REASONING_EFFORT = "ultra"
+CANARY_THINKING_LEVEL_MAPPING = "PI_MAX_TO_PROVIDER_ULTRA"
 CONFIGURED_CONTEXT_WINDOW_TOKENS = 372_000
 OPERATIONAL_INPUT_CAP_TOKENS = 325_000
 CANARY_MINIMUM_INPUT_TOKENS = 345_000
 CANARY_MAXIMUM_INPUT_TOKENS = 355_000
 CANARY_FILLER_TOKEN_UNITS = 348_000
 CANARY_POSTHOC_OUTPUT_TOKEN_LIMIT = 512
-CANARY_TRANSPORT_AUDIT_SCHEMA = "PMW_CANARY_TRANSPORT_AUDIT_EVENT_2"
+CANARY_TRANSPORT_AUDIT_SCHEMA = "PMW_CANARY_TRANSPORT_AUDIT_EVENT_3"
 CANARY_PROVIDER_APPLICATION_METHOD = "POST"
 CANARY_PROVIDER_APPLICATION_ORIGIN = "https://chatgpt.com"
 CANARY_PROVIDER_APPLICATION_PATH = "/backend-api/codex/responses"
@@ -424,10 +427,13 @@ class ContextProbeSpec:
     def __post_init__(self) -> None:
         if (
             self.provider != "openai-codex"
+            or self.model != "gpt-5.6-sol"
             or self.api != "openai-codex-responses"
             or self.base_url.rstrip("/") != OPENAI_CODEX_BASE_URL
         ):
-            raise ValueError("the capability probe requires OpenAI Codex OAuth")
+            raise ValueError(
+                "the capability probe requires gpt-5.6-sol over OpenAI Codex OAuth"
+            )
         if self.context_window_tokens != CONFIGURED_CONTEXT_WINDOW_TOKENS:
             raise ValueError("OAuth Codex configured context window drift")
         if self.operational_input_cap_tokens != OPERATIONAL_INPUT_CAP_TOKENS:
@@ -539,11 +545,15 @@ def _validate_transport_audit_raw(
             expected = common | {"request_id"}
         elif kind == "raw_http_response_headers":
             expected = common | {"request_id", "status"}
+        elif kind == "before_provider_request":
+            expected = common | {
+                "provider_reasoning_effort",
+                "provider_reasoning_effort_validated",
+            }
         elif kind == "after_provider_response":
             expected = common | {"status"}
         elif kind not in {
             "extension_loaded",
-            "before_provider_request",
             "session_shutdown",
         }:
             raise ContextProbeError("canary transport audit event kind is invalid")
@@ -575,6 +585,14 @@ def _validate_transport_audit_raw(
             or (
                 kind == "raw_http_response_headers"
                 and type(row.get("status")) is not int
+            )
+            or (
+                kind == "before_provider_request"
+                and (
+                    row.get("provider_reasoning_effort")
+                    != CANARY_PROVIDER_REASONING_EFFORT
+                    or row.get("provider_reasoning_effort_validated") is not True
+                )
             )
         ):
             raise ContextProbeError("canary transport audit event binding is invalid")
@@ -727,6 +745,8 @@ def _validate_transport_audit_raw(
         "transport_audit_schema": CANARY_TRANSPORT_AUDIT_SCHEMA,
         "transport_audit_sha256": hashlib.sha256(raw).hexdigest(),
         "before_provider_request_count": 1,
+        "provider_reasoning_effort": CANARY_PROVIDER_REASONING_EFFORT,
+        "provider_reasoning_effort_validated": True,
         "after_provider_response_count": 1,
         "raw_http_event_count": len(lifecycle_rows) + len(raw_requests),
         "raw_http_request_count": len(raw_requests),
@@ -855,7 +875,7 @@ def validate_probe_observation(
         != spec.operational_input_cap_tokens
         or profile.get("runtime_maximum_output_tokens")
         != spec.runtime_maximum_output_tokens
-        or profile.get("probe_thinking_level") != "minimal"
+        or profile.get("probe_thinking_level") != CANARY_PROBE_THINKING_LEVEL
         or profile.get("posthoc_output_token_limit")
         != spec.posthoc_output_token_limit
         or profile.get("automatic_compaction") is not False
@@ -956,7 +976,7 @@ class _CanaryRpc:
             "--name", "pmw-oauth-context-canary",
             "--provider", self.spec.provider,
             "--model", self.spec.model,
-            "--thinking", "minimal",
+            "--thinking", CANARY_PROBE_THINKING_LEVEL,
             "--no-tools",
             "--no-extensions",
             "--extension", str(self.spec.transport_audit_extension_path),
@@ -982,6 +1002,9 @@ class _CanaryRpc:
             ),
             "PMW_CANARY_TRANSPORT_AUDIT_NONCE_SHA256": (
                 self.spec.transport_audit_nonce_sha256
+            ),
+            "PMW_CANARY_EXPECTED_PROVIDER_REASONING_EFFORT": (
+                CANARY_PROVIDER_REASONING_EFFORT
             ),
             "HTTP_PROXY": self.spec.http_proxy,
             "HTTPS_PROXY": self.spec.https_proxy,
@@ -1124,7 +1147,7 @@ def _validate_state(
         or str(model.get("baseUrl", "")).rstrip("/") != spec.base_url.rstrip("/")
         or model.get("contextWindow") != spec.context_window_tokens
         or model.get("maxTokens") != spec.runtime_maximum_output_tokens
-        or state.get("thinkingLevel") != "minimal"
+        or state.get("thinkingLevel") != CANARY_PROBE_THINKING_LEVEL
         or state.get("autoCompactionEnabled") is not False
         or state.get("isStreaming") is not False
         or state.get("isCompacting") is not False
@@ -1281,7 +1304,7 @@ class PiOAuthContextProbeTransport:
                 "context_window_tokens": spec.context_window_tokens,
                 "operational_input_cap_tokens": spec.operational_input_cap_tokens,
                 "runtime_maximum_output_tokens": spec.runtime_maximum_output_tokens,
-                "probe_thinking_level": "minimal",
+                "probe_thinking_level": CANARY_PROBE_THINKING_LEVEL,
                 "posthoc_output_token_limit": spec.posthoc_output_token_limit,
                 "automatic_compaction": False,
                 "automatic_retry": False,
@@ -1358,6 +1381,9 @@ __all__ = [
     "CANARY_MAXIMUM_INPUT_TOKENS",
     "CANARY_MINIMUM_INPUT_TOKENS",
     "CANARY_POSTHOC_OUTPUT_TOKEN_LIMIT",
+    "CANARY_PROBE_THINKING_LEVEL",
+    "CANARY_PROVIDER_REASONING_EFFORT",
+    "CANARY_THINKING_LEVEL_MAPPING",
     "CANARY_TIMEOUT_SECONDS",
     "CANARY_TRANSPORT",
     "CONFIGURED_CONTEXT_WINDOW_TOKENS",

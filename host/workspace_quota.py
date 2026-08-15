@@ -343,6 +343,7 @@ class WorkspaceQuotaManager:
             "largest_file_bytes": 0,
             "largest_file_path": None,
         }
+        seen_frozen_symlinks: set[str] = set()
         digest = hashlib.sha256(b"PMW_FRONTIER_WORKSPACE_TREE_1\0")
 
         def usage() -> dict[str, object]:
@@ -461,10 +462,41 @@ class WorkspaceQuotaManager:
                         target = os.readlink(name, dir_fd=directory_fd)
                     except OSError as exc:
                         fail("WORKSPACE_SCAN_RACE", f"{relative}: {exc!r}")
-                    if state.allowed_symlinks.get(relative) != target:
+                    frozen = relative in state.allowed_symlinks
+                    if frozen:
+                        if state.allowed_symlinks[relative] != target:
+                            fail("WORKSPACE_UNSAFE_SYMLINK", relative)
+                    else:
                         fail("WORKSPACE_UNSAFE_SYMLINK", relative)
+                    try:
+                        confirmed = os.stat(
+                            name, dir_fd=directory_fd, follow_symlinks=False
+                        )
+                        confirmed_target = os.readlink(
+                            name, dir_fd=directory_fd
+                        )
+                    except OSError as exc:
+                        fail("WORKSPACE_SCAN_RACE", f"{relative}: {exc!r}")
+                    if (
+                        not stat.S_ISLNK(confirmed.st_mode)
+                        or confirmed.st_dev != metadata.st_dev
+                        or confirmed.st_ino != metadata.st_ino
+                        or confirmed_target != target
+                    ):
+                        fail("WORKSPACE_SCAN_RACE", relative)
                     totals["symlinks"] += 1
-                    digest_entry(b"L", relative, metadata, target.encode("utf-8"))
+                    if frozen:
+                        seen_frozen_symlinks.add(relative)
+                    try:
+                        target_bytes = target.encode("utf-8", errors="strict")
+                    except UnicodeError:
+                        fail("WORKSPACE_PATH_ENCODING_INVALID", relative)
+                    digest_entry(
+                        b"L",
+                        relative,
+                        metadata,
+                        b"FROZEN\0" + target_bytes,
+                    )
                 else:
                     fail("WORKSPACE_SPECIAL_FILE_REJECTED", relative)
 
@@ -477,6 +509,8 @@ class WorkspaceQuotaManager:
             ):
                 fail("WORKSPACE_ROOT_DRIFT", life_id)
             walk(root_fd, (), 0)
+            if seen_frozen_symlinks != set(state.allowed_symlinks):
+                fail("WORKSPACE_FROZEN_SYMLINK_MISSING", life_id)
             final_root = os.fstat(root_fd)
             if (
                 final_root.st_dev != opened_root.st_dev

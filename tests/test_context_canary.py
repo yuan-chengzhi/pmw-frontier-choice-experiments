@@ -30,14 +30,17 @@ from host.context_probe import (
     CANARY_CAPABILITY,
     CANARY_MAXIMUM_PROXY_CONNECT_REQUESTS,
     CANARY_POSTHOC_OUTPUT_TOKEN_LIMIT,
+    CANARY_PROBE_THINKING_LEVEL,
     CANARY_PROVIDER_APPLICATION_METHOD,
     CANARY_PROVIDER_APPLICATION_ORIGIN,
     CANARY_PROVIDER_APPLICATION_PATH,
+    CANARY_PROVIDER_REASONING_EFFORT,
     CANARY_PROXY_CONNECT_METHOD,
     CANARY_PROXY_CONNECT_ORIGIN,
     CANARY_PROXY_CONNECT_PATH,
     CANARY_TRANSPORT_AUDIT_SCHEMA,
     CANARY_TRANSPORT,
+    CANARY_THINKING_LEVEL_MAPPING,
     MEASUREMENT_AUTHORITY,
     OAUTH_MINIMUM_VALIDITY_SECONDS,
     ContextProbeError,
@@ -76,6 +79,7 @@ class FakeTransport:
         mutate_auth: Path | None = None,
         mutate_node: Path | None = None,
         extra_raw_request: bool = False,
+        provider_reasoning_effort: str = CANARY_PROVIDER_REASONING_EFFORT,
     ) -> None:
         self.calls = 0
         self.fail = fail
@@ -83,6 +87,7 @@ class FakeTransport:
         self.mutate_auth = mutate_auth
         self.mutate_node = mutate_node
         self.extra_raw_request = extra_raw_request
+        self.provider_reasoning_effort = provider_reasoning_effort
         self.working_directories: list[Path] = []
 
     async def run(self, spec, prompt):  # noqa: ANN001
@@ -104,7 +109,14 @@ class FakeTransport:
             self.mutate_node.write_bytes(b"mutated-node\n")
         rows = [
             {"kind": "extension_loaded"},
-            {"kind": "before_provider_request"},
+            {
+                "kind": "before_provider_request",
+                "provider_reasoning_effort": self.provider_reasoning_effort,
+                "provider_reasoning_effort_validated": (
+                    self.provider_reasoning_effort
+                    == CANARY_PROVIDER_REASONING_EFFORT
+                ),
+            },
             {
                 "kind": "raw_http_request",
                 "request_id": 1,
@@ -187,7 +199,7 @@ class FakeTransport:
                 "context_window_tokens": spec.context_window_tokens,
                 "operational_input_cap_tokens": spec.operational_input_cap_tokens,
                 "runtime_maximum_output_tokens": spec.runtime_maximum_output_tokens,
-                "probe_thinking_level": "minimal",
+                "probe_thinking_level": CANARY_PROBE_THINKING_LEVEL,
                 "posthoc_output_token_limit": spec.posthoc_output_token_limit,
                 "automatic_compaction": False,
                 "automatic_retry": False,
@@ -343,6 +355,9 @@ class ContextCanaryControllerTests(unittest.TestCase):
             "base_url": "https://chatgpt.com/backend-api",
             "generation_transport": CANARY_TRANSPORT,
             "measurement_authority": MEASUREMENT_AUTHORITY,
+            "probe_thinking_level": CANARY_PROBE_THINKING_LEVEL,
+            "provider_reasoning_effort": CANARY_PROVIDER_REASONING_EFFORT,
+            "thinking_level_mapping": CANARY_THINKING_LEVEL_MAPPING,
             "campaign_git_head": self._git("rev-parse", "HEAD"),
             "campaign_git_tree": self._git("rev-parse", "HEAD^{tree}"),
             "manifest_sha256": hashlib.sha256(self.manifest.read_bytes()).hexdigest(),
@@ -409,12 +424,12 @@ class ContextCanaryControllerTests(unittest.TestCase):
         self.assertFalse(self.spec.attempt_path.exists())
         self.assertFalse(self.spec.report_path.exists())
 
-    def test_legacy_v3_evidence_is_ignored_and_left_byte_exact(self) -> None:
+    def test_legacy_v4_evidence_is_ignored_and_left_byte_exact(self) -> None:
         legacy = {
-            "context-canary-consent-v3.json": b"legacy-consent\n",
-            "context-capability-probe-v3-attempt.json": b"legacy-attempt\n",
-            "context-canary-transport-audit-v3.jsonl": b"legacy-audit\n",
-            "context-capability-probe-v3.json": b"legacy-receipt\n",
+            "context-canary-consent-v4.json": b"legacy-consent\n",
+            "context-capability-probe-v4-attempt.json": b"legacy-attempt\n",
+            "context-canary-transport-audit-v4.jsonl": b"legacy-audit\n",
+            "context-capability-probe-v4.json": b"legacy-receipt\n",
         }
         for name, raw in legacy.items():
             path = self.spec.consent_path.parent / name
@@ -467,6 +482,19 @@ class ContextCanaryControllerTests(unittest.TestCase):
         self.assertEqual(report["proxy_connect_request_count"], 2)
         self.assertEqual(report["proxy_connect_send_headers_count"], 2)
         self.assertEqual(report["before_provider_request_count"], 1)
+        self.assertEqual(
+            report["provider_reasoning_effort"],
+            CANARY_PROVIDER_REASONING_EFFORT,
+        )
+        self.assertIs(report["provider_reasoning_effort_validated"], True)
+        self.assertEqual(
+            report["probe_thinking_level"],
+            CANARY_PROBE_THINKING_LEVEL,
+        )
+        self.assertEqual(
+            report["thinking_level_mapping"],
+            CANARY_THINKING_LEVEL_MAPPING,
+        )
         self.assertEqual(report["after_provider_response_count"], 1)
         self.assertNotEqual(transport.working_directories, [self.root])
         self.assertTrue(all(path != self.root for path in transport.working_directories))
@@ -490,6 +518,11 @@ class ContextCanaryControllerTests(unittest.TestCase):
         attempt = json.loads(self.spec.attempt_path.read_text(encoding="utf-8"))
         self.assertEqual(set(attempt), PASS_ATTEMPT_FIELDS)
         self.assertEqual(attempt["status"], "PASS")
+        self.assertEqual(attempt["capability"], CANARY_CAPABILITY)
+        self.assertEqual(
+            attempt["provider_reasoning_effort"],
+            CANARY_PROVIDER_REASONING_EFFORT,
+        )
         self.assertEqual(
             attempt["report_sha256"],
             hashlib.sha256(self.spec.report_path.read_bytes()).hexdigest(),
@@ -527,6 +560,15 @@ class ContextCanaryControllerTests(unittest.TestCase):
             attempt["failure_transport_audit_sha256"],
             hashlib.sha256(self.spec.transport_audit_path.read_bytes()).hexdigest(),
         )
+        self.assertFalse(self.spec.report_path.exists())
+
+    def test_provider_effort_mismatch_cannot_form_pass_receipt(self) -> None:
+        transport = FakeTransport(provider_reasoning_effort="max")
+        with self.assertRaises(ContextCanaryError):
+            self._run(transport)
+        attempt = json.loads(self.spec.attempt_path.read_text(encoding="utf-8"))
+        self.assertEqual(attempt["status"], "FAIL")
+        self.assertEqual(attempt["failure_stage"], "TRANSPORT_AUDIT_FAILURE")
         self.assertFalse(self.spec.report_path.exists())
 
     def test_node_runtime_drift_after_provider_fails_receipt(self) -> None:

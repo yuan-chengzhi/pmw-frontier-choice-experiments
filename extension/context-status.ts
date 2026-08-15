@@ -6,8 +6,8 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
 const SAFETY_SCHEMA = "PMW_CONTEXT_SAFETY_MANIFEST_1";
-const CAMPAIGN_SCHEMA = "PMW_FRONTIER_CHOICE_CAMPAIGN_3";
-const RECEIPT_SCHEMA = "PMW_PI_CONTEXT_CAPABILITY_PROBE_4";
+const CAMPAIGN_SCHEMA = "PMW_FRONTIER_CHOICE_CAMPAIGN_4";
+const RECEIPT_SCHEMA = "PMW_PI_CONTEXT_CAPABILITY_PROBE_5";
 const STATUS_SCHEMA = "PMW_CONTEXT_STATUS_1";
 const HARD_GATE_SCHEMA = "PMW_CONTEXT_INPUT_HARD_GATE_1";
 const HARD_GATE_ENTRY_TYPE = "pmw-context-input-hard-gate";
@@ -16,7 +16,10 @@ const INPUT_ESTIMATE_ENTRY_TYPE = "pmw-context-input-proof";
 const PROVIDER_USAGE_SCHEMA = "PMW_CONTEXT_PROVIDER_USAGE_PROOF_1";
 const PROVIDER_USAGE_ENTRY_TYPE = "pmw-context-provider-usage-proof";
 
-const OAUTH_CAPABILITY = "OAUTH_CODEX_345K_SERVER_OBSERVED_INPUT_ACCEPTED";
+const OAUTH_CAPABILITY = "OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_ULTRA_EFFORT";
+const CANARY_PROBE_THINKING_LEVEL = "max";
+const CANARY_PROVIDER_REASONING_EFFORT = "ultra";
+const CANARY_THINKING_LEVEL_MAPPING = "PI_MAX_TO_PROVIDER_ULTRA";
 const PINNED_PROVIDER = "openai-codex";
 const PINNED_API = "openai-codex-responses";
 const PINNED_BASE_URL = "https://chatgpt.com/backend-api";
@@ -414,6 +417,8 @@ function verifyReceipt(
     || receipt.auth_type !== "oauth"
     || receipt.configured_context_window_tokens !== PINNED_CONTEXT_WINDOW_TOKENS
     || receipt.operational_input_cap_tokens !== PINNED_THRESHOLDS.hard_stop_tokens
+    || receipt.probe_thinking_level !== CANARY_PROBE_THINKING_LEVEL
+    || receipt.thinking_level_mapping !== CANARY_THINKING_LEVEL_MAPPING
     || receipt.generation_transport !== CANARY_GENERATION_TRANSPORT
     || receipt.measurement_authority !== PROVIDER_USAGE_AUTHORITY
     || receipt.capability !== OAUTH_CAPABILITY
@@ -442,7 +447,7 @@ function verifyReceipt(
     || receipt.session_reuse !== false
     || receipt.isolated_owner_only_cwd !== true
     || receipt.campaign_project_pi_absent !== true
-    || receipt.transport_audit_schema !== "PMW_CANARY_TRANSPORT_AUDIT_EVENT_2"
+    || receipt.transport_audit_schema !== "PMW_CANARY_TRANSPORT_AUDIT_EVENT_3"
     || !DIGEST_RE.test(String(receipt.node_file_sha256 ?? ""))
     || !DIGEST_RE.test(String(receipt.pi_installation_tree_sha256 ?? ""))
     || !DIGEST_RE.test(String(receipt.pi_models_sha256 ?? ""))
@@ -450,6 +455,8 @@ function verifyReceipt(
     || !DIGEST_RE.test(String(receipt.transport_audit_extension_sha256 ?? ""))
     || !DIGEST_RE.test(String(receipt.transport_audit_sha256 ?? ""))
     || receipt.before_provider_request_count !== 1
+    || receipt.provider_reasoning_effort !== CANARY_PROVIDER_REASONING_EFFORT
+    || receipt.provider_reasoning_effort_validated !== true
     || receipt.after_provider_response_count !== 1
     || typeof receipt.raw_http_event_count !== "number"
     || !Number.isSafeInteger(receipt.raw_http_event_count)

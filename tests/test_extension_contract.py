@@ -57,7 +57,7 @@ LEAN_TOOLS = {
     "lean_scout_loogle",
     "lean_scout_try_tactics",
 }
-EXPECTED_TOOLS = REMOTE_TOOLS | {"bash", "context_status"} | LEAN_TOOLS
+EXPECTED_TOOLS = REMOTE_TOOLS | {"bash", "context_status", "output_read"} | LEAN_TOOLS
 
 
 class FrontierExtensionContractTests(unittest.TestCase):
@@ -68,6 +68,11 @@ class FrontierExtensionContractTests(unittest.TestCase):
             root = Path(raw).resolve()
             workspace = root / "workspace"
             workspace.mkdir()
+            runtime_cache = root / "runtime-cache"
+            runtime_cache.mkdir()
+            for name in ("home", "tmp"):
+                (runtime_cache / name).mkdir()
+            (workspace / ".pmw-tool-output").mkdir()
             profile = root / "sandbox.sb"
             profile.write_text("(version 1)\n(allow default)\n", encoding="utf-8")
             counts = {"pmw_search": 0, "submit_artifact": 0}
@@ -103,9 +108,10 @@ class FrontierExtensionContractTests(unittest.TestCase):
                     [
                         "/usr/local/bin/node", "--input-type=module", "-",
                         str(EXTENSION), str(PI_PACKAGE), str(workspace),
+                        str(runtime_cache),
                         str(profile), str(token), str(endpoint.socket_path),
                         endpoint.channel_ref,
-                        ",".join(sorted(REMOTE_TOOLS | {"bash"})),
+                        ",".join(sorted(REMOTE_TOOLS | {"bash", "output_read"})),
                         json.dumps(deadlines, separators=(",", ":"), sort_keys=True),
                     ],
                     cwd=ROOT,
@@ -114,7 +120,7 @@ class FrontierExtensionContractTests(unittest.TestCase):
 import {openSync} from "node:fs";
 import {join} from "node:path";
 import {pathToFileURL} from "node:url";
-const [extensionPath, piPackage, workspace, profile, tokenPath, socketPath, channelRef, allowlist, deadlines] = process.argv.slice(2);
+const [extensionPath, piPackage, workspace, runtimeCache, profile, tokenPath, socketPath, channelRef, allowlist, deadlines] = process.argv.slice(2);
 Object.assign(process.env, {
   PMW_TOOL_TOKEN_FD: String(openSync(tokenPath, "r")),
   PMW_TOOL_SOCKET: socketPath,
@@ -123,18 +129,29 @@ Object.assign(process.env, {
   PMW_REMOTE_ACTION_DEADLINES_JSON: deadlines,
   PMW_WORKSPACE_ROOT: workspace,
   PMW_SANDBOX_PROFILE: profile,
-  PMW_BASH_HOME: workspace,
-  PMW_BASH_TMPDIR: workspace,
+  PMW_BASH_HOME: join(runtimeCache, "home"),
+  PMW_BASH_TMPDIR: join(runtimeCache, "tmp"),
+  PMW_RUNTIME_CACHE_ROOT: runtimeCache,
   PMW_LEAN_PROJECT: workspace,
   PMW_COMPUTE_KIT_BIN: "/usr/bin",
   PMW_COMPUTE_KIT_SITE_PACKAGES: "/usr/lib",
   PMW_BASH_TIMEOUT_DEFAULT_MS: "1000",
   PMW_BASH_TIMEOUT_MAX_MS: "1000",
   PMW_BASH_OUTPUT_CAP: "1048576",
+  PMW_MAXIMUM_RETAINED_TOOL_OUTPUT_BYTES_PER_LIFE: "67108864",
+  PMW_BASH_PROJECTION_BYTES_PER_STREAM: "4096",
+  PMW_TOOL_OUTPUT_READ_MAXIMUM_BYTES: "16384",
+  PMW_TOOL_RESULT_CONTEXT_MAXIMUM_BYTES: "32768",
+  PMW_TOOL_RESULT_CONTEXT_RESERVE_TOKENS: "8192",
+  PMW_TOOL_RESULT_HARD_STOP_TOKENS: "325000",
+  PMW_WORKSPACE_MAXIMUM_FILE_BYTES: "67108864",
+  PMW_TOOL_OUTPUT_DIR: join(workspace, ".pmw-tool-output"),
+  PMW_TOOL_OUTPUT_AUDIT_PATH: join(workspace, "..", "tool-output-capture.jsonl"),
   PMW_LIFE_ID: "life-a",
   PMW_CAMPAIGN_ID: "deadline-integration",
   PMW_PROVIDER_TRANSPORT_AUDIT_PATH: join(workspace, "provider.jsonl"),
   PMW_PROVIDER_REQUEST_ATTEMPT_CAP: "10",
+  PMW_EXPECTED_PROVIDER_REASONING_EFFORT: "ultra",
 });
 const loader = await import(pathToFileURL(join(piPackage, "dist", "core", "extensions", "loader.js")).href);
 const loaded = await loader.loadExtensions([extensionPath], workspace);
@@ -169,7 +186,16 @@ process.stdout.write(JSON.stringify({ordinaryError, first:JSON.parse(first.conte
         self.assertTrue((PI_PACKAGE / "dist/core/extensions/loader.js").is_file())
         compute_kit = load_compute_kit(ROOT, run_smoke=True)
         with tempfile.TemporaryDirectory() as temporary:
-            workspace = Path(temporary)
+            workspace = Path(temporary) / "workspace"
+            workspace.mkdir()
+            runtime_cache = Path(temporary) / "runtime-cache"
+            runtime_cache.mkdir()
+            for name in (
+                "home", "tmp", "xdg", "clang-module-cache",
+                "swift-module-cache", "swiftpm-module-cache", "pi-lean-tools",
+            ):
+                (runtime_cache / name).mkdir()
+            (workspace / ".pmw-tool-output").mkdir()
             profile = workspace / "sandbox.sb"
             profile.write_text(
                 '(version 1)\n(allow default)\n(deny network*)\n',
@@ -190,6 +216,7 @@ process.stdout.write(JSON.stringify({ordinaryError, first:JSON.parse(first.conte
                     str(LEAN_EXTENSION),
                     str(PI_PACKAGE),
                     str(workspace),
+                    str(runtime_cache),
                     str(token),
                     ",".join(sorted(EXPECTED_TOOLS)),
                 ],
@@ -215,13 +242,13 @@ import { fstatSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const [extensionPath, contextExtensionPath, leanExtensionPath, piPackage, workspace, tokenPath, allowlist] = process.argv.slice(2);
+const [extensionPath, contextExtensionPath, leanExtensionPath, piPackage, workspace, runtimeCache, tokenPath, allowlist] = process.argv.slice(2);
 const tokenFd = openSync(tokenPath, "r");
 const contextReceiptPath = join(workspace, "context-receipt.json");
 const contextReceipt = JSON.stringify({
-  schema: "PMW_PI_CONTEXT_CAPABILITY_PROBE_4",
+  schema: "PMW_PI_CONTEXT_CAPABILITY_PROBE_5",
   status: "PASS",
-  capability: "OAUTH_CODEX_345K_SERVER_OBSERVED_INPUT_ACCEPTED",
+  capability: "OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_ULTRA_EFFORT",
   provider: "openai-codex",
   model: "gpt-5.6-sol",
   api: "openai-codex-responses",
@@ -229,6 +256,8 @@ const contextReceipt = JSON.stringify({
   auth_type: "oauth",
   configured_context_window_tokens: 372000,
   operational_input_cap_tokens: 325000,
+  probe_thinking_level: "max",
+  thinking_level_mapping: "PI_MAX_TO_PROVIDER_ULTRA",
   observed_input_tokens: 350000,
   provider_reported_output_tokens: 3,
   provider_reported_total_tokens: 350003,
@@ -250,7 +279,7 @@ const contextReceipt = JSON.stringify({
   session_reuse: false,
   isolated_owner_only_cwd: true,
   campaign_project_pi_absent: true,
-  transport_audit_schema: "PMW_CANARY_TRANSPORT_AUDIT_EVENT_2",
+  transport_audit_schema: "PMW_CANARY_TRANSPORT_AUDIT_EVENT_3",
   node_file_sha256: "a".repeat(64),
   pi_installation_tree_sha256: "b".repeat(64),
   pi_models_sha256: "c".repeat(64),
@@ -258,6 +287,8 @@ const contextReceipt = JSON.stringify({
   transport_audit_extension_sha256: "e".repeat(64),
   transport_audit_sha256: "f".repeat(64),
   before_provider_request_count: 1,
+  provider_reasoning_effort: "ultra",
+  provider_reasoning_effort_validated: true,
   after_provider_response_count: 1,
   raw_http_event_count: 7,
   raw_http_request_count: 3,
@@ -299,25 +330,36 @@ Object.assign(process.env, {
   PMW_TOOL_ALLOWLIST: allowlist,
   PMW_WORKSPACE_ROOT: workspace,
   PMW_SANDBOX_PROFILE: join(workspace, "sandbox.sb"),
-  PMW_BASH_HOME: workspace,
-  PMW_BASH_TMPDIR: workspace,
+  PMW_BASH_HOME: join(runtimeCache, "home"),
+  PMW_BASH_TMPDIR: join(runtimeCache, "tmp"),
+  PMW_RUNTIME_CACHE_ROOT: runtimeCache,
   PMW_LEAN_PROJECT: workspace,
   PMW_COMPUTE_KIT_BIN: process.env.PMW_TEST_COMPUTE_KIT_BIN,
   PMW_COMPUTE_KIT_SITE_PACKAGES: process.env.PMW_TEST_COMPUTE_KIT_SITE_PACKAGES,
   PMW_BASH_TIMEOUT_DEFAULT_MS: "120000",
   PMW_BASH_TIMEOUT_MAX_MS: "900000",
   PMW_BASH_OUTPUT_CAP: "1048576",
+  PMW_MAXIMUM_RETAINED_TOOL_OUTPUT_BYTES_PER_LIFE: "67108864",
+  PMW_BASH_PROJECTION_BYTES_PER_STREAM: "4096",
+  PMW_TOOL_OUTPUT_READ_MAXIMUM_BYTES: "16384",
+  PMW_TOOL_RESULT_CONTEXT_MAXIMUM_BYTES: "32768",
+  PMW_TOOL_RESULT_CONTEXT_RESERVE_TOKENS: "8192",
+  PMW_TOOL_RESULT_HARD_STOP_TOKENS: "325000",
+  PMW_WORKSPACE_MAXIMUM_FILE_BYTES: "67108864",
+  PMW_TOOL_OUTPUT_DIR: join(workspace, ".pmw-tool-output"),
+  PMW_TOOL_OUTPUT_AUDIT_PATH: join(workspace, "..", "tool-output-capture.jsonl"),
   PMW_REMOTE_ACTION_DEADLINES_JSON: process.env.PMW_TEST_REMOTE_DEADLINES,
   PMW_CONTEXT_CHECKPOINT_TOKENS: "280000",
   PMW_CONTEXT_FINALIZE_TOKENS: "300000",
   PMW_CONTEXT_HARD_STOP_TOKENS: "325000",
   PMW_CONTEXT_CAPABILITY_RECEIPT_PATH: contextReceiptPath,
   PMW_CONTEXT_CAPABILITY_RECEIPT_SHA256: contextReceiptSha256,
-  PMW_CONTEXT_EXPECTED_CAPABILITY: "OAUTH_CODEX_345K_SERVER_OBSERVED_INPUT_ACCEPTED",
+  PMW_CONTEXT_EXPECTED_CAPABILITY: "OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_ULTRA_EFFORT",
   PMW_LIFE_ID: "contract-life",
   PMW_CAMPAIGN_ID: "contract-campaign",
   PMW_PROVIDER_TRANSPORT_AUDIT_PATH: join(workspace, "provider-transport.jsonl"),
   PMW_PROVIDER_REQUEST_ATTEMPT_CAP: process.env.PMW_TEST_PROVIDER_CAP,
+  PMW_EXPECTED_PROVIDER_REASONING_EFFORT: "ultra",
   PI_LEAN_TOOLS_ROUTE_NEUTRAL: "1",
   PI_LEAN_TOOLS_STRIP_HOST_CONTROL_ENV: "1",
   PI_LEAN_TOOLS_PROJECT_ROOT: workspace,
@@ -364,16 +406,29 @@ const contextBlockedResult = await invokeHook("before_provider_request", {
   type: "before_provider_request",
   payload: {model: "PMW_CONTEXT_INPUT_HARD_GATE_BLOCKED", input: [], stream: true, store: false},
 });
+const reasoningBlockedResult = await invokeHook("before_provider_request", {
+  type: "before_provider_request",
+  payload: {
+    model: "gpt-5.6-sol", input: [], stream: true, store: false,
+    reasoning: {effort: "max", summary: "auto"},
+  },
+});
 await invokeHook("before_provider_request", {
   type: "before_provider_request",
-  payload: {model: "gpt-5.6-sol", input: [], stream: true, store: false},
+  payload: {
+    model: "gpt-5.6-sol", input: [], stream: true, store: false,
+    reasoning: {effort: "ultra", summary: "auto"},
+  },
 });
 await invokeHook("after_provider_response", {type: "after_provider_response", status: 200, headers: {}});
 let capBlockedResult = null;
 if (process.env.PMW_TEST_FORCE_OVER_CAP === "1") {
   capBlockedResult = await invokeHook("before_provider_request", {
     type: "before_provider_request",
-    payload: {model: "gpt-5.6-sol", input: [], stream: true, store: false},
+    payload: {
+      model: "gpt-5.6-sol", input: [], stream: true, store: false,
+      reasoning: {effort: "ultra", summary: "auto"},
+    },
   });
 }
 await invokeHook("agent_end", {type: "agent_end", messages: []});
@@ -500,6 +555,13 @@ const bashEnvelope = await bash.execute(
   undefined,
 );
 const bashResult = JSON.parse(bashEnvelope.content[0].text);
+const outputRead = tools.get("output_read").definition;
+const outputReadEnvelope = await outputRead.execute(
+  "output-read-call",
+  {output_ref: bashResult.stdout_ref, offset_bytes: 0, maximum_bytes: 16384, encoding: "utf8"},
+  undefined,
+);
+const outputReadResult = JSON.parse(outputReadEnvelope.content[0].text);
 const executionModes = Object.fromEntries(
   [...tools.entries()].map(([name, value]) => [name, value.definition.executionMode ?? null]),
 );
@@ -590,6 +652,8 @@ process.stdout.write(JSON.stringify({
   },
   brokerError,
   bashResult,
+  bashToolResultBytes: Buffer.byteLength(bashEnvelope.content[0].text, "utf8"),
+  outputReadResult,
   executionModes,
   sequentialScheduler: {
     providerCalls: faux.state.callCount,
@@ -600,10 +664,12 @@ process.stdout.write(JSON.stringify({
   providerAudit: {
     hookNames: [...frontierExtension.handlers.keys()].filter((name) => [
       "agent_start", "agent_end", "before_provider_request", "after_provider_response",
+      "message_end", "tool_result",
     ].includes(name)).sort(),
     rows: providerAudit,
     providerAbortCount,
     contextBlockedResult,
+    reasoningBlockedResult,
     capBlockedResult,
     contextFrontierChain: {
       extensionOrder: extensionRunner.getExtensionPaths(),
@@ -653,7 +719,7 @@ process.stdout.write(JSON.stringify({
     def test_exact_surface_and_zero_model_load_contract(self) -> None:
         context_source = CONTEXT_EXTENSION.read_text(encoding="utf-8")
         self.assertIn(
-            'const CAMPAIGN_SCHEMA = "PMW_FRONTIER_CHOICE_CAMPAIGN_3";',
+            'const CAMPAIGN_SCHEMA = "PMW_FRONTIER_CHOICE_CAMPAIGN_4";',
             context_source,
         )
         self.assertNotIn("PMW_FRONTIER_CHOICE_CAMPAIGN_1", context_source)
@@ -674,6 +740,8 @@ process.stdout.write(JSON.stringify({
                 "agent_end",
                 "agent_start",
                 "before_provider_request",
+                "message_end",
+                "tool_result",
             ],
         )
         self.assertEqual(
@@ -683,10 +751,19 @@ process.stdout.write(JSON.stringify({
         self.assertEqual(result["providerAudit"]["rows"][1]["phase"], "S0")
         self.assertEqual(result["providerAudit"]["rows"][2]["http_status"], 200)
         self.assert_provider_audit_chain(result["providerAudit"]["rows"])
-        self.assertEqual(result["providerAudit"]["providerAbortCount"], 1)
+        self.assertEqual(result["providerAudit"]["providerAbortCount"], 2)
         self.assertEqual(
             result["providerAudit"]["contextBlockedResult"]["model"],
             "PMW_CONTEXT_INPUT_HARD_GATE_BLOCKED",
+        )
+        self.assertEqual(
+            result["providerAudit"]["reasoningBlockedResult"],
+            {
+                "model": "PMW_CONTEXT_INPUT_HARD_GATE_BLOCKED",
+                "input": [],
+                "stream": True,
+                "store": False,
+            },
         )
         chain = result["providerAudit"]["contextFrontierChain"]
         self.assertEqual(
@@ -714,6 +791,15 @@ process.stdout.write(JSON.stringify({
         self.assertEqual(result["bashResult"]["state"], "COMPLETED", result)
         self.assertEqual(result["bashResult"]["exit_code"], 0, result)
         self.assertIn("3.6.1 1.14.0 false", result["bashResult"]["stdout"].lower())
+        self.assertLessEqual(result["bashToolResultBytes"], 32_768)
+        self.assertEqual(result["outputReadResult"]["state"], "SLICE")
+        self.assertEqual(
+            result["outputReadResult"]["sha256"],
+            result["bashResult"]["stdout_sha256"],
+        )
+        self.assertIn(
+            "3.6.1 1.14.0 false", result["outputReadResult"]["data"].lower()
+        )
         self.assertEqual(
             result["executionModes"],
             {name: "sequential" for name in EXPECTED_TOOLS},
@@ -743,7 +829,7 @@ process.stdout.write(JSON.stringify({
         )
         self.assertEqual(rows[-1]["request_ordinal"], 2)
         self.assertEqual(rows[-1]["request_cap"], 1)
-        self.assertEqual(result["providerAudit"]["providerAbortCount"], 2)
+        self.assertEqual(result["providerAudit"]["providerAbortCount"], 3)
         self.assertEqual(
             result["providerAudit"]["capBlockedResult"]["model"],
             "PMW_CONTEXT_INPUT_HARD_GATE_BLOCKED",

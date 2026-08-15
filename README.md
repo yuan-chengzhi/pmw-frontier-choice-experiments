@@ -14,8 +14,11 @@ repository is pinned only as a runtime-engineering reference.
 
 ## Current status
 
-The runner and full 33-tool surface are implemented. The M01 eligible pool is
-the complete 14-target experimental portfolio: 6 targets bind fixed Lean
+The original M01 runner used a 33-tool surface. The prepared M02 apparatus
+revision has 34 tools: it adds `output_read` and bounds every tool result before
+Pi persists it in the session. This is an apparatus revision, not a retroactive
+description of M01 and not launch authority. The eligible pool remains the
+complete 14-target experimental portfolio: 6 targets bind fixed Lean
 statements and 8 bind executable specifications. Its three `audited_active`
 targets are:
 
@@ -37,7 +40,7 @@ The cards also span `FULL_PROBLEM`, `RECORD_IMPROVEMENT`,
 scopes. A PASS in one scope is not silently upgraded to another.
 
 Repository preparation and offline checks do not themselves call a research
-model, provider canary, C0 life, or M01 life. Every eligible target has a frozen
+model, provider canary, C0/M01 life, or M02 life. Every eligible target has a frozen
 offline verifier path. The three audited targets additionally retain their
 independent verifier/red-team apparatus receipts; passing the other eleven
 paths does not upgrade them to that tier.
@@ -50,7 +53,9 @@ The canary itself uses a fresh owner-only empty cwd, rejects campaign-local
 `.pi`, and pins the actual Node binary, Pi installation tree, `models.json`,
 and `models-store.json`. A dedicated no-tool audit extension records exactly
 one logical provider request/response and every raw Undici dispatch; its
-query-redacted 0600 JSONL is retained and revalidated before M01. Admission
+query-redacted 0600 JSONL is retained and revalidated before launch. For M02,
+the v5 audit additionally requires literal `reasoning.effort=ultra` on the
+actual final pre-dispatch payload. Admission
 requires exactly one target POST create/send/2xx lifecycle. One to eight exact
 `127.0.0.1:7890 -> chatgpt.com:443` CONNECT requests are counted separately as
 proxy plumbing; any other application request, including OAuth refresh, fails.
@@ -65,8 +70,8 @@ estimate plus a first-request UTF-8-byte upper bound for the outgoing system
 prompt/tool surface. After each response it
 records the `openai-codex` provider-reported usage and binds it to the same
 request. Generation attempts have a durable 516-per-life pre-dispatch ledger
-and no retries: C0 authorizes at most 516 attempts, while M01 authorizes at most
-2,064 total. A successful 345k--355k canary establishes only an observed lower
+and no retries: C0 authorizes at most 516 attempts, while either four-life M01
+or M02 authorizes at most 2,064 total. A successful 345k--355k canary establishes only an observed lower
 bound; neither that result nor the 372k configured catalog value is represented
 as a stable backend hard limit. The configured 128k maximum-output value is
 runtime/catalog identity only: the OAuth adapter does not guarantee it as a
@@ -74,6 +79,43 @@ provider request cap, and output usage is checked post-response. Workspace
 limits are authorization-bound, and
 clean settlement also requires intact artifact, long-job, verifier, workspace,
 OAuth-usage, and detached-process cleanup evidence.
+
+For M02, foreground `bash` retains stdout and stderr as separate, hashed files
+inside the life-local protected workspace, while returning only bounded tail
+projections and opaque references. `output_read` loads a deliberate byte slice
+from one such reference. The frozen limits are 1 MiB of combined captured bash
+output per call, 64 MiB of retained tool output per life, 4 KiB of tail per bash
+stream, a 16 KiB `output_read` slice, and at most 32 KiB in any persisted tool
+result message (possibly less near the context gate). Both the ordinary
+post-tool hook and a final pre-persistence message hook enforce the boundary, so
+Pi-generated argument/unknown-tool failure paths cannot bypass it. “Retained
+output” means every byte
+successfully captured within those limits. If a bash command exceeds its 1 MiB
+capture budget, its process group is terminated, the retained prefix is marked
+incomplete, and bytes emitted beyond the cap are not claimed as retained. The
+protected files remain workspace/audit evidence; an output reference is not a
+PMW admission, target-verifier receipt, or cross-life publication.
+
+M02 also places each life's `HOME`, `TMPDIR`, Clang and Swift module caches, and
+pi-lean-tools cache in a private sibling runtime-cache root outside both the
+strict research workspace and immutable run-evidence tree. The sandbox permits
+only that life to write it. A separate no-follow, churn-tolerant quota scanner
+accounts for cache bytes and entries, while the ordinary workspace scanner
+continues to reject every non-frozen symlink. Thus compiler lock-link churn is
+not reclassified as research evidence and cannot weaken workspace policy.
+
+Because this changes the extension tree, tool surface, runtime manifest and
+authorization schema, the receipt used for M01—including its v4 OAuth canary
+receipt—cannot authorize M02. M02 keeps Pi's public thinking setting at `max`
+and maps it in the isolated profile to provider effort `ultra`; that mapping is
+not treated as a backend capability claim. A launch requires a clean committed
+M02 apparatus, a separately consented fresh v5 OAuth canary whose actual
+pre-dispatch payload is observed with literal `reasoning.effort=ultra`, a new
+PASS receipt, and newly derived safety and treatment authorization. None is
+generated automatically by the implementation or its offline tests.
+
+The concrete M01 failure modes and the non-retroactive M02 repairs are recorded
+in [docs/M01-TO-M02-APPARATUS-FIXES.md](docs/M01-TO-M02-APPARATUS-FIXES.md).
 
 OAuth refresh is not expected within the authorized wall interval because
 preflight requires a longer remaining validity window, but the adapter's refresh
@@ -101,7 +143,7 @@ but cannot be reported as target closure in this treatment.
 
 Read [the English system overview](docs/SYSTEM-OVERVIEW.md) or its
 [Chinese translation](docs/SYSTEM-OVERVIEW.zh-CN.md) for the graph/database
-boundary, all tools, evidence levels, and the C0/M01 lifecycle.
+boundary, all tools, evidence levels, and the C0/M01/M02 lifecycle.
 
 ## Offline checks
 
@@ -133,15 +175,21 @@ one-shot confirmation. There is no retry or replacement command.
   rejected nor covered by this wave. `portfolio_list` uses a host-recorded
   deterministic rotation per life: the set and card bytes are identical, only
   the listing start changes, and order is never a ranking.
+- `M02`: a separately authorized four-life rerun on the same neutral 14-card
+  design, with bounded tool-result projection, external private compiler
+  caches, strict finite-number settlement parsing, and the `max` to literal
+  provider-`ultra` mapping. It starts a new world and imports neither C0 nor the
+  settlement-unbound M01 runtime snapshot.
 
-C0 and M01 have different fresh worlds, account-use consent, authorizations,
-consumption markers, and settlements. C0 is optional, is not a prerequisite for
-M01, and cannot seed or automatically authorize it.
+C0, M01 and M02 have different fresh worlds, account-use consent,
+authorizations, consumption markers, and settlements. Neither earlier
+treatment can seed or automatically authorize M02.
 
-M01 records are deliberately written for later successors, but this treatment launches
-only C0 and M01. It does not yet implement automatic successor enrollment or a
-versioned post-M01 wave launcher; any continuation must be designed and
-authorized as a separate treatment that explicitly imports the settled world.
+M01 records were written for later successors, but its outer settlement bound
+no predecessor snapshot. M02 is therefore an apparatus-repaired fresh
+treatment, not a continuation that silently imports M01. Any future world
+continuation still needs an explicit settled predecessor and separate
+authorization.
 
 ## Frozen inputs
 

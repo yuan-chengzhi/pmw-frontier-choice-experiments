@@ -1,4 +1,4 @@
-"""One-shot authorization, launch, and settlement boundary for C0 and M01.
+"""One-shot authorization, launch, and settlement boundary for C0/M01/M02.
 
 Nothing in this module performs provider or network I/O while an authorization
 is built or inspected.  A charged action is reachable only through
@@ -6,9 +6,10 @@ is built or inspected.  A charged action is reachable only through
 owner-held billing consent, immutable authorization receipt, dormant runtime
 assembly, and exclusive consumption marker all agree.
 
-The C0 and M01 authorities are deliberately separate.  C0 is a fixed-target
-apparatus canary and cannot seed M01.  Its production coordinator and runtime
-expose exactly the fixed card; M01 uses the neutral full-portfolio coordinator.
+The C0, M01, and M02 authorities are deliberately separate. C0 is a fixed-target
+apparatus canary and cannot seed either research treatment. M01 and M02 use the
+neutral full-portfolio coordinator; M02 starts a fresh world and does not import
+the settlement-unbound M01 runtime world.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import inspect
 import json
+import math
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -35,6 +37,7 @@ from host.context_canary import (
     context_apparatus_sha256,
 )
 from host.context_probe import (
+    CANARY_CAPABILITY,
     CANARY_MAXIMUM_PROXY_CONNECT_REQUESTS,
     CANARY_PROVIDER_APPLICATION_METHOD,
     CANARY_PROVIDER_APPLICATION_ORIGIN,
@@ -42,6 +45,9 @@ from host.context_probe import (
     CANARY_PROXY_CONNECT_METHOD,
     CANARY_PROXY_CONNECT_ORIGIN,
     CANARY_PROXY_CONNECT_PATH,
+    CANARY_PROBE_THINKING_LEVEL,
+    CANARY_PROVIDER_REASONING_EFFORT,
+    CANARY_THINKING_LEVEL_MAPPING,
     CANARY_TRANSPORT_AUDIT_SCHEMA,
     OAUTH_MINIMUM_VALIDITY_SECONDS,
     CanaryRuntimePins,
@@ -56,13 +62,14 @@ from host.pi_session import (
     PROVIDER_REQUEST_CAP_ENFORCEMENT,
     PROVIDER_REQUEST_MEASUREMENT_POINT,
 )
+from host.sandboxing import runtime_cache_environment_bindings
 from host.tool_authority import REMOTE_ACTIONS
 
 
-AUTHORIZATION_SCHEMA = "PMW_FRONTIER_LAUNCH_AUTHORIZATION_3"
-CONSENT_SCHEMA = "PMW_FRONTIER_RESEARCH_ACCOUNT_CONSENT_3"
-CONSUMPTION_SCHEMA = "PMW_FRONTIER_LAUNCH_CONSUMPTION_3"
-SETTLEMENT_SCHEMA = "PMW_FRONTIER_TREATMENT_SETTLEMENT_3"
+AUTHORIZATION_SCHEMA = "PMW_FRONTIER_LAUNCH_AUTHORIZATION_4"
+CONSENT_SCHEMA = "PMW_FRONTIER_RESEARCH_ACCOUNT_CONSENT_4"
+CONSUMPTION_SCHEMA = "PMW_FRONTIER_LAUNCH_CONSUMPTION_4"
+SETTLEMENT_SCHEMA = "PMW_FRONTIER_TREATMENT_SETTLEMENT_4"
 EMERGENCY_FINISH_TIMEOUT_SECONDS = 150.0
 
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -89,11 +96,24 @@ FROZEN_MAXIMUM_LONG_JOB_OUTPUT_BYTES_PER_JOB = 67_108_864
 FROZEN_MAXIMUM_RETAINED_LONG_JOB_OUTPUT_BYTES_PER_LIFE = 67_108_864
 FROZEN_MAXIMUM_VERIFIER_OUTPUT_BYTES_PER_CALL = 4_194_304
 FROZEN_MAXIMUM_RETAINED_VERIFIER_OUTPUT_BYTES_PER_LIFE = 33_554_432
+FROZEN_MAXIMUM_BASH_RETAINED_OUTPUT_BYTES_PER_CALL = 1_048_576
+FROZEN_MAXIMUM_RETAINED_TOOL_OUTPUT_BYTES_PER_LIFE = 67_108_864
+FROZEN_MAXIMUM_BASH_TOOL_RESULT_BYTES = 32_768
+FROZEN_BASH_PROJECTION_BYTES_PER_STREAM = 4_096
+FROZEN_MAXIMUM_OUTPUT_READ_SLICE_BYTES = 16_384
+FROZEN_MAXIMUM_OUTPUT_READ_TOOL_RESULT_BYTES = 32_768
+FROZEN_TOOL_RESULT_CONTEXT_RESERVE_TOKENS = 8_192
+FROZEN_TOOL_RESULT_HARD_STOP_TOKENS = 325_000
 FROZEN_MAXIMUM_WORKSPACE_TOTAL_BYTES_PER_LIFE = 4_294_967_296
 FROZEN_MAXIMUM_WORKSPACE_ENTRIES_PER_LIFE = 100_000
 FROZEN_MAXIMUM_WORKSPACE_FILE_BYTES = 67_108_864
 FROZEN_MAXIMUM_WORKSPACE_DEPTH = 256
 FROZEN_WORKSPACE_AUDIT_INTERVAL_MILLISECONDS = 500
+FROZEN_MAXIMUM_RUNTIME_CACHE_TOTAL_BYTES_PER_LIFE = 1_073_741_824
+FROZEN_MAXIMUM_RUNTIME_CACHE_ENTRIES_PER_LIFE = 100_000
+FROZEN_MAXIMUM_RUNTIME_CACHE_FILE_BYTES = 67_108_864
+FROZEN_MAXIMUM_RUNTIME_CACHE_DEPTH = 256
+FROZEN_RUNTIME_CACHE_AUDIT_INTERVAL_MILLISECONDS = 500
 FROZEN_WEB_ACTION_TOTAL_TIMEOUT_MILLISECONDS = 180_000
 FROZEN_SUBMIT_ARTIFACT_HOST_TIMEOUT_MILLISECONDS = 510_000
 FROZEN_BROKER_QUIESCENCE_TIMEOUT_MILLISECONDS = 555_000
@@ -115,7 +135,18 @@ FROZEN_WORKSPACE_LIMIT_RECORD = {
     "audit_interval_seconds": 0.5,
     "byte_semantics": "SUM_OF_LOGICAL_REGULAR_FILE_SIZES",
     "entry_semantics": "ALL_NON_ROOT_FILESYSTEM_ENTRIES",
-    "symlink_semantics": "FROZEN_EXTERNAL_LEAN_PACKAGE_LINKS_ONLY_NOT_FOLLOWED",
+    "symlink_semantics": "EXACT_FROZEN_EXTERNAL_LEAN_PACKAGE_LINKS_ONLY_NOT_FOLLOWED",
+}
+FROZEN_RUNTIME_CACHE_LIMIT_RECORD = {
+    "maximum_total_bytes": FROZEN_MAXIMUM_RUNTIME_CACHE_TOTAL_BYTES_PER_LIFE,
+    "maximum_entries": FROZEN_MAXIMUM_RUNTIME_CACHE_ENTRIES_PER_LIFE,
+    "maximum_file_bytes": FROZEN_MAXIMUM_RUNTIME_CACHE_FILE_BYTES,
+    "maximum_depth": FROZEN_MAXIMUM_RUNTIME_CACHE_DEPTH,
+    "audit_interval_seconds": 0.5,
+    "byte_semantics": "CONSERVATIVE_LOGICAL_REGULAR_FILE_SIZE_UPPER_BOUND",
+    "entry_semantics": "STABLE_AND_CHURN_OBSERVED_NON_ROOT_ENTRIES",
+    "symlink_semantics": "UNTRUSTED_EPHEMERAL_CACHE_LINKS_RECORDED_NOT_FOLLOWED",
+    "churn_semantics": "NOFOLLOW_FD_BOUND_BOUNDED_RETRY_CONSERVATIVE_ACCOUNTING",
 }
 FROZEN_PHASE_WALL_MS = {"S0": 1_200_000, "S1": 14_400_000}
 FROZEN_HOST_PHASE_PROMPTS_PER_LIFE = FROZEN_LIMITS["host_phase_prompts"]
@@ -131,6 +162,8 @@ FROZEN_PROVIDER_PROFILE = {
     "auth_type": "oauth",
     "transport": "sse",
     "thinking": "max",
+    "provider_reasoning_effort": "ultra",
+    "thinking_level_mapping": "PI_MAX_TO_PROVIDER_ULTRA",
 }
 CONTEXT_INPUT_GATE_METHOD = (
     "TRUSTED_PI_ESTIMATE_PLUS_INITIAL_PROVIDER_STATIC_UTF8_UPPER_BOUND"
@@ -198,6 +231,14 @@ TREATMENT_CONTRACTS: dict[str, dict[str, object]] = {
         "fixed_target_id": None,
         "authorization_path": ".launch/authorizations/M01.json",
         "run_root": "runs/M01",
+    },
+    "M02": {
+        "mode": "M02_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH",
+        "purpose": "FOUR_LIFE_SEALED_CHOICE_ACROSS_FOURTEEN_EXPERIMENTAL_ELIGIBLE_TARGETS_WITH_BOUNDED_TOOL_CONTEXT_AND_EXTERNAL_RUNTIME_CACHES",
+        "life_ids": ("m02-a", "m02-b", "m02-c", "m02-d"),
+        "fixed_target_id": None,
+        "authorization_path": ".launch/authorizations/M02.json",
+        "run_root": "runs/M02",
     },
 }
 WAVE_RECEIPT_FIELDS = frozenset({
@@ -283,11 +324,17 @@ def _strict_json_raw(raw: bytes, *, label: str) -> dict[str, Any]:
             result[key] = value
         return result
 
+    def finite_float(encoded: str) -> float:
+        selected = float(encoded)
+        if not math.isfinite(selected):
+            raise ValueError("non-finite float")
+        return selected
+
     try:
         value = json.loads(
             raw.decode("utf-8", errors="strict"),
             object_pairs_hook=pairs,
-            parse_float=lambda _value: (_ for _ in ()).throw(ValueError("float")),
+            parse_float=finite_float,
             parse_constant=lambda _value: (_ for _ in ()).throw(ValueError("constant")),
         )
     except LaunchError:
@@ -687,6 +734,8 @@ class RuntimeAssemblyLike(Protocol):
     authority: object
     broker: object
     workspace_quota: object
+    runtime_cache_roots: Mapping[str, Path]
+    runtime_cache_quota: object
     sessions: Mapping[str, object]
     configs: Mapping[str, object]
     live_launch_authorized: bool
@@ -754,7 +803,7 @@ def _validate_campaign_treatment(
     spec: LaunchSpec, manifest: Mapping[str, object]
 ) -> tuple[str, str, tuple[str, ...], str | None]:
     expected = TREATMENT_CONTRACTS[spec.treatment]
-    if manifest.get("schema") != "PMW_FRONTIER_CHOICE_CAMPAIGN_3":
+    if manifest.get("schema") != "PMW_FRONTIER_CHOICE_CAMPAIGN_4":
         _fail("CAMPAIGN_LAUNCH_CONTRACT_INVALID", "schema")
     campaign_id = manifest.get("experiment_id")
     runtime = manifest.get("runtime")
@@ -788,8 +837,11 @@ def _validate_campaign_treatment(
     if spec.treatment == "C0":
         if row.get("may_seed_m01") is not False:
             _fail("C0_M01_ISOLATION_INVALID")
-    elif row.get("imports_c0_world") is not False:
-        _fail("C0_M01_ISOLATION_INVALID")
+    else:
+        if row.get("imports_c0_world") is not False:
+            _fail("C0_M01_ISOLATION_INVALID")
+        if spec.treatment == "M02" and row.get("imports_m01_world") is not False:
+            _fail("M01_M02_ISOLATION_INVALID")
     if not (
         lineage.get("new_campaign") is True
         and lineage.get("frankl_campaign_continuation") is False
@@ -803,7 +855,8 @@ def _validate_campaign_treatment(
     observed_profile = {
         key: runtime.get(key)
         for key in (
-            "provider", "model", "api", "base_url", "auth_type", "transport"
+            "provider", "model", "api", "base_url", "auth_type", "transport",
+            "provider_reasoning_effort", "thinking_level_mapping",
         )
     }
     observed_profile["thinking"] = runtime.get("thinking", "max")
@@ -841,6 +894,28 @@ def _validate_campaign_treatment(
         != FROZEN_MAXIMUM_VERIFIER_OUTPUT_BYTES_PER_CALL
         or runtime.get("maximum_retained_verifier_output_bytes_per_life")
         != FROZEN_MAXIMUM_RETAINED_VERIFIER_OUTPUT_BYTES_PER_LIFE
+        or runtime.get("maximum_bash_retained_output_bytes_per_call")
+        != FROZEN_MAXIMUM_BASH_RETAINED_OUTPUT_BYTES_PER_CALL
+        or runtime.get("maximum_retained_tool_output_bytes_per_life")
+        != FROZEN_MAXIMUM_RETAINED_TOOL_OUTPUT_BYTES_PER_LIFE
+        or runtime.get("maximum_bash_tool_result_bytes")
+        != FROZEN_MAXIMUM_BASH_TOOL_RESULT_BYTES
+        or runtime.get("bash_projection_bytes_per_stream")
+        != FROZEN_BASH_PROJECTION_BYTES_PER_STREAM
+        or runtime.get("maximum_output_read_slice_bytes")
+        != FROZEN_MAXIMUM_OUTPUT_READ_SLICE_BYTES
+        or runtime.get("maximum_output_read_tool_result_bytes")
+        != FROZEN_MAXIMUM_OUTPUT_READ_TOOL_RESULT_BYTES
+        or runtime.get("tool_result_context_reserve_tokens")
+        != FROZEN_TOOL_RESULT_CONTEXT_RESERVE_TOKENS
+        or runtime.get("tool_result_hard_stop_tokens")
+        != FROZEN_TOOL_RESULT_HARD_STOP_TOKENS
+        or runtime.get("tool_result_projection_stage")
+        != "BEFORE_SESSION_PERSISTENCE"
+        or runtime.get("tool_output_retention_scope")
+        != "LIFE_LOCAL_PROTECTED_WORKSPACE"
+        or runtime.get("tool_output_capture_audit")
+        != "APPEND_ONLY_HASH_CHAIN_OUTSIDE_WORKSPACE_EXACT_TERMINAL_RECONCILIATION"
         or runtime.get("maximum_workspace_total_bytes_per_life")
         != FROZEN_MAXIMUM_WORKSPACE_TOTAL_BYTES_PER_LIFE
         or runtime.get("maximum_workspace_entries_per_life")
@@ -851,6 +926,22 @@ def _validate_campaign_treatment(
         != FROZEN_MAXIMUM_WORKSPACE_DEPTH
         or runtime.get("workspace_audit_interval_milliseconds")
         != FROZEN_WORKSPACE_AUDIT_INTERVAL_MILLISECONDS
+        or runtime.get("runtime_cache_root_scope")
+        != "LIFE_LOCAL_EXTERNAL_TO_AUDITED_WORKSPACE_AND_RUN_EVIDENCE"
+        or runtime.get("runtime_cache_churn_policy")
+        != "NOFOLLOW_FD_BOUND_BOUNDED_RETRY_CONSERVATIVE_ACCOUNTING"
+        or runtime.get("maximum_runtime_cache_total_bytes_per_life")
+        != FROZEN_MAXIMUM_RUNTIME_CACHE_TOTAL_BYTES_PER_LIFE
+        or runtime.get("maximum_runtime_cache_entries_per_life")
+        != FROZEN_MAXIMUM_RUNTIME_CACHE_ENTRIES_PER_LIFE
+        or runtime.get("maximum_runtime_cache_file_bytes")
+        != FROZEN_MAXIMUM_RUNTIME_CACHE_FILE_BYTES
+        or runtime.get("maximum_runtime_cache_depth")
+        != FROZEN_MAXIMUM_RUNTIME_CACHE_DEPTH
+        or runtime.get("runtime_cache_audit_interval_milliseconds")
+        != FROZEN_RUNTIME_CACHE_AUDIT_INTERVAL_MILLISECONDS
+        or runtime.get("provider_effort_capability")
+        != "FRESH_PAYLOAD_BOUND_OAUTH_CANARY_REQUIRED"
         or runtime.get("web_action_total_timeout_milliseconds")
         != FROZEN_WEB_ACTION_TOTAL_TIMEOUT_MILLISECONDS
         or runtime.get("submit_artifact_host_timeout_milliseconds")
@@ -1053,8 +1144,7 @@ def _validate_context(
         or str(receipt.get("base_url", "")).rstrip("/")
         != FROZEN_PROVIDER_PROFILE["base_url"]
         or receipt.get("auth_type") != "oauth"
-        or receipt.get("capability")
-        != "OAUTH_CODEX_345K_SERVER_OBSERVED_INPUT_ACCEPTED"
+        or receipt.get("capability") != CANARY_CAPABILITY
         or receipt.get("generation_transport")
         != "PI_RPC_OPENAI_CODEX_OAUTH_SSE"
         or receipt.get("measurement_authority")
@@ -1068,7 +1158,13 @@ def _validate_context(
         != FROZEN_LIMITS["input_tokens_per_provider_request"]
         or receipt.get("runtime_maximum_output_tokens")
         != FROZEN_LIMITS["output_tokens_per_provider_request"]
-        or receipt.get("probe_thinking_level") != "minimal"
+        or receipt.get("probe_thinking_level")
+        != CANARY_PROBE_THINKING_LEVEL
+        or receipt.get("provider_reasoning_effort")
+        != CANARY_PROVIDER_REASONING_EFFORT
+        or receipt.get("provider_reasoning_effort_validated") is not True
+        or receipt.get("thinking_level_mapping")
+        != CANARY_THINKING_LEVEL_MAPPING
         or receipt.get("oauth_minimum_validity_seconds_at_preflight")
         != OAUTH_MINIMUM_VALIDITY_SECONDS
         or receipt.get("oauth_refresh_during_canary") is not False
@@ -1158,6 +1254,13 @@ def _validate_context(
         set(attempt) != PASS_ATTEMPT_FIELDS
         or attempt.get("schema") != CONTEXT_ATTEMPT_SCHEMA
         or attempt.get("status") != "PASS"
+        or attempt.get("capability") != CANARY_CAPABILITY
+        or attempt.get("probe_thinking_level")
+        != CANARY_PROBE_THINKING_LEVEL
+        or attempt.get("provider_reasoning_effort")
+        != CANARY_PROVIDER_REASONING_EFFORT
+        or attempt.get("thinking_level_mapping")
+        != CANARY_THINKING_LEVEL_MAPPING
         or attempt.get("report_sha256") != _sha256(receipt_raw)
         or attempt.get("account_id_sha256") != account_id_sha256
         or attempt.get("pi_settings_sha256") != pi_settings_sha256
@@ -1195,8 +1298,7 @@ def _validate_context(
         or type(binding) is not dict
         or set(binding) != {"path", "sha256", "expected_capability"}
         or binding.get("sha256") != _sha256(receipt_raw)
-        or binding.get("expected_capability")
-        != "OAUTH_CODEX_345K_SERVER_OBSERVED_INPUT_ACCEPTED"
+        or binding.get("expected_capability") != CANARY_CAPABILITY
     ):
         _fail("CONTEXT_SAFETY_INVALID")
     bound_receipt = Path(str(binding["path"]))
@@ -1494,6 +1596,30 @@ def _derive_boundary(spec: LaunchSpec) -> AuthorizationBoundary:
         "maximum_retained_verifier_output_bytes_per_life": (
             FROZEN_MAXIMUM_RETAINED_VERIFIER_OUTPUT_BYTES_PER_LIFE
         ),
+        "maximum_bash_retained_output_bytes_per_call": (
+            FROZEN_MAXIMUM_BASH_RETAINED_OUTPUT_BYTES_PER_CALL
+        ),
+        "maximum_retained_tool_output_bytes_per_life": (
+            FROZEN_MAXIMUM_RETAINED_TOOL_OUTPUT_BYTES_PER_LIFE
+        ),
+        "maximum_bash_tool_result_bytes": FROZEN_MAXIMUM_BASH_TOOL_RESULT_BYTES,
+        "bash_projection_bytes_per_stream": (
+            FROZEN_BASH_PROJECTION_BYTES_PER_STREAM
+        ),
+        "maximum_output_read_slice_bytes": FROZEN_MAXIMUM_OUTPUT_READ_SLICE_BYTES,
+        "maximum_output_read_tool_result_bytes": (
+            FROZEN_MAXIMUM_OUTPUT_READ_TOOL_RESULT_BYTES
+        ),
+        "tool_result_context_reserve_tokens": (
+            FROZEN_TOOL_RESULT_CONTEXT_RESERVE_TOKENS
+        ),
+        "tool_result_hard_stop_tokens": FROZEN_TOOL_RESULT_HARD_STOP_TOKENS,
+        "tool_result_projection_stage": "BEFORE_SESSION_PERSISTENCE",
+        "tool_output_retention_scope": "LIFE_LOCAL_PROTECTED_WORKSPACE",
+        "tool_output_capture_audit": (
+            "APPEND_ONLY_HASH_CHAIN_OUTSIDE_WORKSPACE_"
+            "EXACT_TERMINAL_RECONCILIATION"
+        ),
         "maximum_workspace_total_bytes_per_life": (
             FROZEN_MAXIMUM_WORKSPACE_TOTAL_BYTES_PER_LIFE
         ),
@@ -1504,6 +1630,25 @@ def _derive_boundary(spec: LaunchSpec) -> AuthorizationBoundary:
         "maximum_workspace_depth": FROZEN_MAXIMUM_WORKSPACE_DEPTH,
         "workspace_audit_interval_milliseconds": (
             FROZEN_WORKSPACE_AUDIT_INTERVAL_MILLISECONDS
+        ),
+        "runtime_cache_root_scope": (
+            "LIFE_LOCAL_EXTERNAL_TO_AUDITED_WORKSPACE_AND_RUN_EVIDENCE"
+        ),
+        "runtime_cache_churn_policy": (
+            "NOFOLLOW_FD_BOUND_BOUNDED_RETRY_CONSERVATIVE_ACCOUNTING"
+        ),
+        "maximum_runtime_cache_total_bytes_per_life": (
+            FROZEN_MAXIMUM_RUNTIME_CACHE_TOTAL_BYTES_PER_LIFE
+        ),
+        "maximum_runtime_cache_entries_per_life": (
+            FROZEN_MAXIMUM_RUNTIME_CACHE_ENTRIES_PER_LIFE
+        ),
+        "maximum_runtime_cache_file_bytes": (
+            FROZEN_MAXIMUM_RUNTIME_CACHE_FILE_BYTES
+        ),
+        "maximum_runtime_cache_depth": FROZEN_MAXIMUM_RUNTIME_CACHE_DEPTH,
+        "runtime_cache_audit_interval_milliseconds": (
+            FROZEN_RUNTIME_CACHE_AUDIT_INTERVAL_MILLISECONDS
         ),
         "retry_count": 0,
         "replacement_count": 0,
@@ -1517,6 +1662,8 @@ def _derive_boundary(spec: LaunchSpec) -> AuthorizationBoundary:
         "predecessor_admission_refs": [],
         "c0_may_seed_m01": False,
         "m01_imports_c0_world": False,
+        "m02_imports_c0_world": False,
+        "m02_imports_m01_world": False,
     }
     source = projection["source"]
     assert type(source) is dict
@@ -1737,7 +1884,7 @@ def preflight_authorized_launch(spec: LaunchSpec) -> dict[str, object]:
     authorized = _inspect_authorization(spec, require_run_absent=True)
     boundary = authorized.boundary
     return {
-        "schema": "PMW_FRONTIER_AUTHORIZED_LAUNCH_PREFLIGHT_3",
+        "schema": "PMW_FRONTIER_AUTHORIZED_LAUNCH_PREFLIGHT_4",
         "status": "AUTHORIZED_UNCONSUMED",
         "zero_model_calls": True,
         "zero_network_calls": True,
@@ -1783,6 +1930,11 @@ def _validate_assembly(
         campaign_pin = assembly.campaign_pin
         runtime_inputs = assembly.runtime_inputs
         configs = assembly.configs
+        runtime_cache_roots = getattr(assembly, "runtime_cache_roots", None)
+        long_job_environments = getattr(assembly.long_jobs, "environments", None)
+        long_job_cache_roots = getattr(
+            assembly.long_jobs, "runtime_cache_roots", None
+        )
         world = assembly.world
         phase_gate = assembly.phase_gate
         authority = assembly.authority
@@ -1796,8 +1948,14 @@ def _validate_assembly(
             or assembly.context_safety_manifest.sha256
             != boundary.context_safety_binding["sha256"]
             or runtime_inputs.credential.sha256 != boundary.credential_sha256
-            or tuple(sorted(configs)) != boundary.life_ids
-            or tuple(sorted(assembly.sessions)) != boundary.life_ids
+            or set(configs) != set(boundary.life_ids)
+            or not isinstance(runtime_cache_roots, Mapping)
+            or set(runtime_cache_roots) != set(boundary.life_ids)
+            or not isinstance(long_job_environments, Mapping)
+            or set(long_job_environments) != set(boundary.life_ids)
+            or not isinstance(long_job_cache_roots, Mapping)
+            or set(long_job_cache_roots) != set(boundary.life_ids)
+            or set(assembly.sessions) != set(boundary.life_ids)
             or tuple(world.life_ids) != boundary.life_ids
             or Path(world.root).resolve() != (spec.run_root / "world").resolve()
             or getattr(world, "phase", None) != "S0_SEALED_SELECTION"
@@ -1848,12 +2006,64 @@ def _validate_assembly(
             ) is None
             or assembly.workspace_quota.limits.record()
             != FROZEN_WORKSPACE_LIMIT_RECORD
+            or getattr(assembly.long_jobs, "runtime_cache_quota", None)
+            is not getattr(assembly, "runtime_cache_quota", None)
+            or not callable(
+                getattr(getattr(assembly, "runtime_cache_quota", None), "limits_record", None)
+            )
+            or assembly.runtime_cache_quota.limits_record()
+            != FROZEN_RUNTIME_CACHE_LIMIT_RECORD
         ):
             _fail("RUNTIME_ASSEMBLY_AUTHORIZATION_MISMATCH")
         for life_id in boundary.life_ids:
             config = configs[life_id]
+            try:
+                raw_runtime_cache_root = Path(runtime_cache_roots[life_id])
+                expected_runtime_cache_wave_root = spec.run_root.with_name(
+                    f".{spec.run_root.name}.runtime-cache"
+                )
+                expected_runtime_cache_root = (
+                    expected_runtime_cache_wave_root / life_id
+                )
+                wave_cache_metadata = expected_runtime_cache_wave_root.lstat()
+                life_cache_metadata = expected_runtime_cache_root.lstat()
+                selected_runtime_cache_root = raw_runtime_cache_root.resolve(
+                    strict=True
+                )
+                selected_config_cache_root = Path(
+                    getattr(config, "runtime_cache_root", "")
+                ).resolve(strict=True)
+                selected_workspace_root = Path(config.workspace).resolve(
+                    strict=True
+                )
+                expected_workspace_root = (
+                    spec.run_root / "workspaces" / life_id
+                ).resolve(strict=True)
+                selected_run_root = spec.run_root.resolve(strict=True)
+                expected_cache_environment = runtime_cache_environment_bindings(
+                    selected_runtime_cache_root
+                )
+                selected_long_job_cache_root = Path(
+                    long_job_cache_roots[life_id]
+                ).resolve(strict=True)
+            except (KeyError, OSError, RuntimeError, TypeError, ValueError):
+                _fail("RUNTIME_ASSEMBLY_AUTHORIZATION_MISMATCH", life_id)
+            long_job_environment = long_job_environments.get(life_id)
             if (
-                config.credential.sha256 != boundary.credential_sha256
+                not raw_runtime_cache_root.is_absolute()
+                or raw_runtime_cache_root != expected_runtime_cache_root
+                or stat.S_ISLNK(wave_cache_metadata.st_mode)
+                or not stat.S_ISDIR(wave_cache_metadata.st_mode)
+                or stat.S_ISLNK(life_cache_metadata.st_mode)
+                or not stat.S_ISDIR(life_cache_metadata.st_mode)
+                or selected_workspace_root != expected_workspace_root
+                or selected_runtime_cache_root == selected_run_root
+                or selected_runtime_cache_root.is_relative_to(selected_run_root)
+                or selected_run_root.is_relative_to(selected_runtime_cache_root)
+                or selected_runtime_cache_root == selected_workspace_root
+                or selected_runtime_cache_root.is_relative_to(selected_workspace_root)
+                or selected_workspace_root.is_relative_to(selected_runtime_cache_root)
+                or config.credential.sha256 != boundary.credential_sha256
                 or getattr(config.credential, "path", None) != spec.credential_path
                 or config.provider != FROZEN_PROVIDER_PROFILE["provider"]
                 or config.model != FROZEN_PROVIDER_PROFILE["model"]
@@ -1874,12 +2084,23 @@ def _validate_assembly(
                 != boundary.budget["maximum_tool_calls_per_life"]
                 or getattr(config, "workspace_quota", None)
                 is not assembly.workspace_quota
+                or getattr(config, "runtime_cache_quota", None)
+                is not assembly.runtime_cache_quota
+                or selected_config_cache_root != selected_runtime_cache_root
                 or type(config.life_wall_timeout_seconds) not in {int, float}
                 or int(round(config.life_wall_timeout_seconds * 1_000))
                 != boundary.budget["maximum_wall_ms_per_life"]
                 or tuple(pin.path.name for pin in config.extensions)
                 != ("context-status.ts", "frontier-tools.ts", "lean-tools.ts")
                 or not isinstance(config.environment_overlay, Mapping)
+                or not isinstance(long_job_environment, Mapping)
+                or selected_long_job_cache_root
+                != selected_runtime_cache_root
+                or any(
+                    config.environment_overlay.get(key) != value
+                    or long_job_environment.get(key) != value
+                    for key, value in expected_cache_environment.items()
+                )
                 or config.environment_overlay.get("PMW_CAMPAIGN_ID")
                 != boundary.campaign_id
                 or config.environment_overlay.get("PMW_LIFE_ID") != life_id
@@ -1907,6 +2128,45 @@ def _validate_assembly(
                     "PMW_PROVIDER_REQUEST_ATTEMPT_CAP"
                 )
                 != str(boundary.budget["maximum_provider_request_attempts_per_life"])
+                or config.environment_overlay.get("PMW_BASH_OUTPUT_CAP")
+                != str(boundary.budget["maximum_bash_retained_output_bytes_per_call"])
+                or config.environment_overlay.get(
+                    "PMW_BASH_PROJECTION_BYTES_PER_STREAM"
+                )
+                != str(boundary.budget["bash_projection_bytes_per_stream"])
+                or config.environment_overlay.get(
+                    "PMW_MAXIMUM_RETAINED_TOOL_OUTPUT_BYTES_PER_LIFE"
+                )
+                != str(boundary.budget["maximum_retained_tool_output_bytes_per_life"])
+                or config.environment_overlay.get(
+                    "PMW_TOOL_RESULT_CONTEXT_MAXIMUM_BYTES"
+                )
+                != str(boundary.budget["maximum_bash_tool_result_bytes"])
+                or config.environment_overlay.get(
+                    "PMW_TOOL_OUTPUT_READ_MAXIMUM_BYTES"
+                )
+                != str(boundary.budget["maximum_output_read_slice_bytes"])
+                or config.environment_overlay.get(
+                    "PMW_TOOL_RESULT_CONTEXT_RESERVE_TOKENS"
+                )
+                != str(boundary.budget["tool_result_context_reserve_tokens"])
+                or config.environment_overlay.get(
+                    "PMW_TOOL_RESULT_HARD_STOP_TOKENS"
+                )
+                != str(boundary.budget["tool_result_hard_stop_tokens"])
+                or config.environment_overlay.get(
+                    "PMW_EXPECTED_PROVIDER_REASONING_EFFORT"
+                )
+                != FROZEN_PROVIDER_PROFILE["provider_reasoning_effort"]
+                or config.environment_overlay.get("PMW_RUNTIME_CACHE_ROOT")
+                != str(selected_runtime_cache_root)
+                or config.environment_overlay.get("PMW_TOOL_OUTPUT_DIR")
+                != str(config.workspace / ".pmw-tool-output")
+                or config.environment_overlay.get("PMW_TOOL_OUTPUT_AUDIT_PATH")
+                != str(
+                    spec.run_root / "evidence" / life_id
+                    / f"{life_id}.tool-output-capture.jsonl"
+                )
                 or Path(config.provider_transport_audit_path).resolve()
                 != (
                     spec.run_root
@@ -2038,10 +2298,10 @@ def _validate_coordinator(
         ):
             _fail("C0_FIXED_TARGET_COORDINATOR_REQUIRED")
         if (
-            spec.treatment == "M01"
+            spec.treatment in {"M01", "M02"}
             and getattr(coordinator, "fixed_target_id", None) is not None
         ):
-            _fail("M01_COORDINATOR_NOT_NEUTRAL")
+            _fail("RESEARCH_COORDINATOR_NOT_NEUTRAL")
     except LaunchError:
         raise
     except BaseException as exc:
@@ -2200,7 +2460,12 @@ def _tree_sha256(root: Path) -> str:
         metadata = path.lstat()
         if stat.S_ISREG(metadata.st_mode):
             kind = b"F"
-            payload = _read_regular(path, label="run evidence", maximum_bytes=1 << 30)
+            payload = _read_regular(
+                path,
+                label="run evidence",
+                maximum_bytes=1 << 30,
+                allow_empty=True,
+            )
         elif stat.S_ISDIR(metadata.st_mode):
             kind = b"D"
             payload = b""
@@ -2550,13 +2815,15 @@ def _validate_clean_life_accounting(
 
 def _failed_closed_resource_accounting(code: str) -> dict[str, object]:
     return {
-        "schema": "PMW_FRONTIER_RETAINED_EVIDENCE_SETTLEMENT_1",
+        "schema": "PMW_FRONTIER_RETAINED_EVIDENCE_SETTLEMENT_3",
         "status": "FAILED_CLOSED",
         "failure_codes": [code],
         "artifact_retention": None,
         "long_job_retention": None,
         "verifier_retention": None,
+        "tool_output_retention": None,
         "workspace_quota": None,
+        "runtime_cache_quota": None,
     }
 
 
@@ -2574,13 +2841,15 @@ def _resource_accounting_record(assembly: RuntimeAssemblyLike) -> dict[str, obje
             "artifact_retention",
             "long_job_retention",
             "verifier_retention",
+            "tool_output_retention",
             "workspace_quota",
+            "runtime_cache_quota",
         }
         failures = normalized.get("failure_codes")
         if (
             set(normalized) != fields
             or normalized.get("schema")
-            != "PMW_FRONTIER_RETAINED_EVIDENCE_SETTLEMENT_1"
+            != "PMW_FRONTIER_RETAINED_EVIDENCE_SETTLEMENT_3"
             or normalized.get("status") not in {"PASS", "FAILED_CLOSED"}
             or type(failures) is not list
             or len(failures) > 32
@@ -2596,7 +2865,9 @@ def _resource_accounting_record(assembly: RuntimeAssemblyLike) -> dict[str, obje
                     "artifact_retention",
                     "long_job_retention",
                     "verifier_retention",
+                    "tool_output_retention",
                     "workspace_quota",
+                    "runtime_cache_quota",
                 )
             )
         ):
@@ -2787,10 +3058,11 @@ def _validate_resource_accounting(
     if (
         set(value) != {
             "schema", "status", "failure_codes", "artifact_retention",
-            "long_job_retention", "verifier_retention", "workspace_quota",
+            "long_job_retention", "verifier_retention",
+            "tool_output_retention", "workspace_quota", "runtime_cache_quota",
         }
         or value.get("schema")
-        != "PMW_FRONTIER_RETAINED_EVIDENCE_SETTLEMENT_1"
+        != "PMW_FRONTIER_RETAINED_EVIDENCE_SETTLEMENT_3"
         or value.get("status") != "PASS"
         or value.get("failure_codes") != []
     ):
@@ -2956,6 +3228,67 @@ def _validate_resource_accounting(
     ):
         _fail("RESOURCE_ACCOUNTING_FAILED", "verifiers")
 
+    tool_output = value.get("tool_output_retention")
+    tool_output_lives = (
+        tool_output.get("life_results") if type(tool_output) is dict else None
+    )
+    if (
+        type(tool_output) is not dict
+        or set(tool_output) != {
+            "schema", "status", "accounting_basis",
+            "maximum_retained_output_bytes_per_life", "failed_life_ids",
+            "life_results",
+        }
+        or tool_output.get("schema")
+        != "PMW_FRONTIER_TOOL_OUTPUT_RETENTION_SUMMARY_1"
+        or tool_output.get("status") != "PASS"
+        or tool_output.get("accounting_basis")
+        != "PHYSICAL_PROTECTED_WORKSPACE_FILE_BYTES"
+        or tool_output.get("maximum_retained_output_bytes_per_life")
+        != boundary.budget["maximum_retained_tool_output_bytes_per_life"]
+        or tool_output.get("failed_life_ids") != []
+        or type(tool_output_lives) is not dict
+        or set(tool_output_lives) != expected_lives
+        or any(
+            type(row) is not dict
+            or set(row) != {
+                "status", "failure_codes", "retained_output_bytes",
+                "output_file_count", "maximum_retained_output_bytes",
+                "manifest_sha256", "capture_audit_present",
+                "capture_receipt_count", "capture_receipt_bytes",
+                "capture_audit_sha256", "capture_audit_chain_head",
+                "census_matches_capture_audit", "within_limit",
+            }
+            or row.get("status") != "PASS"
+            or row.get("failure_codes") != []
+            or type(row.get("retained_output_bytes")) is not int
+            or not 0 <= row["retained_output_bytes"]
+            <= boundary.budget["maximum_retained_tool_output_bytes_per_life"]
+            or type(row.get("output_file_count")) is not int
+            or row.get("output_file_count") < 0
+            or row.get("maximum_retained_output_bytes")
+            != boundary.budget["maximum_retained_tool_output_bytes_per_life"]
+            or type(row.get("manifest_sha256")) is not str
+            or SHA256_RE.fullmatch(row["manifest_sha256"]) is None
+            or row.get("capture_audit_present") is not True
+            or type(row.get("capture_receipt_count")) is not int
+            or row["capture_receipt_count"] < 0
+            or type(row.get("capture_receipt_bytes")) is not int
+            or row["capture_receipt_bytes"] < 0
+            or row.get("capture_receipt_count") != row.get("output_file_count")
+            or row.get("capture_receipt_bytes")
+            != row.get("retained_output_bytes")
+            or type(row.get("capture_audit_sha256")) is not str
+            or SHA256_RE.fullmatch(row["capture_audit_sha256"]) is None
+            or type(row.get("capture_audit_chain_head")) is not str
+            or SHA256_RE.fullmatch(row["capture_audit_chain_head"]) is None
+            or row.get("census_matches_capture_audit") is not True
+            or row.get("within_limit") is not True
+            for row in tool_output_lives.values()
+        )
+    ):
+        _fail("RESOURCE_ACCOUNTING_FAILED", "tool output")
+
     workspace = value.get("workspace_quota")
     workspace_lives = (
         workspace.get("life_results") if type(workspace) is dict else None
@@ -3088,6 +3421,157 @@ def _validate_resource_accounting(
         ):
             _fail("RESOURCE_ACCOUNTING_FAILED", f"workspace audit:{life_id}")
         _timestamp(latest.get("observed_at"), label=f"workspace audit time:{life_id}")
+
+    runtime_cache = value.get("runtime_cache_quota")
+    cache_lives = (
+        runtime_cache.get("life_results")
+        if type(runtime_cache) is dict else None
+    )
+    if (
+        type(runtime_cache) is not dict
+        or set(runtime_cache) != {
+            "schema", "settled_at", "limits", "life_results",
+            "settlement_sha256",
+        }
+        or runtime_cache.get("schema")
+        != "PMW_FRONTIER_RUNTIME_CACHE_QUOTA_WAVE_SETTLEMENT_1"
+        or runtime_cache.get("limits") != FROZEN_RUNTIME_CACHE_LIMIT_RECORD
+        or type(runtime_cache.get("settlement_sha256")) is not str
+        or SHA256_RE.fullmatch(runtime_cache["settlement_sha256"]) is None
+        or type(cache_lives) is not dict
+        or set(cache_lives) != expected_lives
+    ):
+        _fail("RESOURCE_ACCOUNTING_FAILED", "runtime cache")
+    _timestamp(
+        runtime_cache.get("settled_at"), label="runtime cache settled_at"
+    )
+    assert type(cache_lives) is dict
+    for life_id, row in cache_lives.items():
+        if type(row) is not dict or set(row) != {
+            "schema", "life_id", "status", "runtime_cache_root", "limits",
+            "audit_count", "audit_chain_head", "high_water",
+            "observed_churn_events", "maximum_churn_events_per_audit",
+            "first_failure", "latest_audit", "settled_at",
+            "audit_chain_verification", "settlement_sha256",
+        }:
+            _fail("RESOURCE_ACCOUNTING_FAILED", f"runtime cache row:{life_id}")
+        verification = row.get("audit_chain_verification")
+        high_water = row.get("high_water")
+        latest = row.get("latest_audit")
+        count = row.get("audit_count")
+        chain_head = row.get("audit_chain_head")
+        expected_root = str((
+            spec.run_root.with_name(f".{spec.run_root.name}.runtime-cache")
+            / life_id
+        ).resolve())
+        if (
+            row.get("schema")
+            != "PMW_FRONTIER_RUNTIME_CACHE_QUOTA_SETTLEMENT_1"
+            or row.get("life_id") != life_id
+            or row.get("status") != "PASS"
+            or row.get("runtime_cache_root") != expected_root
+            or row.get("limits") != FROZEN_RUNTIME_CACHE_LIMIT_RECORD
+            or type(count) is not int
+            or count <= 0
+            or type(chain_head) is not str
+            or SHA256_RE.fullmatch(chain_head) is None
+            or row.get("first_failure") is not None
+            or type(row.get("settlement_sha256")) is not str
+            or SHA256_RE.fullmatch(row["settlement_sha256"]) is None
+            or type(row.get("observed_churn_events")) is not int
+            or row["observed_churn_events"] < 0
+            or type(row.get("maximum_churn_events_per_audit")) is not int
+            or row["maximum_churn_events_per_audit"] < 0
+            or type(verification) is not dict
+            or set(verification) != {
+                "schema", "status", "life_id", "audit_count",
+                "audit_chain_head", "audit_log_sha256",
+            }
+            or verification.get("schema")
+            != "PMW_FRONTIER_RUNTIME_CACHE_AUDIT_CHAIN_VERIFICATION_1"
+            or verification.get("status") != "PASS"
+            or verification.get("life_id") != life_id
+            or verification.get("audit_count") != count
+            or verification.get("audit_chain_head") != chain_head
+            or type(verification.get("audit_log_sha256")) is not str
+            or SHA256_RE.fullmatch(verification["audit_log_sha256"]) is None
+            or type(high_water) is not dict
+            or set(high_water) != {
+                "total_bytes", "entry_count", "largest_file_bytes"
+            }
+            or any(type(high_water.get(key)) is not int for key in high_water)
+            or not 0 <= high_water["total_bytes"]
+            <= boundary.budget["maximum_runtime_cache_total_bytes_per_life"]
+            or not 0 <= high_water["entry_count"]
+            <= boundary.budget["maximum_runtime_cache_entries_per_life"]
+            or not 0 <= high_water["largest_file_bytes"]
+            <= boundary.budget["maximum_runtime_cache_file_bytes"]
+        ):
+            _fail(
+                "RESOURCE_ACCOUNTING_FAILED",
+                f"runtime cache semantics:{life_id}",
+            )
+        _timestamp(
+            row.get("settled_at"),
+            label=f"runtime cache life settled_at:{life_id}",
+        )
+        if type(latest) is not dict or set(latest) != {
+            "schema", "life_id", "ordinal", "observed_at", "trigger",
+            "status", "limits", "usage", "failure_code", "failure_detail",
+            "previous_audit_sha256", "audit_sha256",
+        }:
+            _fail("RESOURCE_ACCOUNTING_FAILED", f"runtime cache latest:{life_id}")
+        usage = latest.get("usage")
+        previous = latest.get("previous_audit_sha256")
+        if (
+            latest.get("schema") != "PMW_FRONTIER_RUNTIME_CACHE_AUDIT_1"
+            or latest.get("life_id") != life_id
+            or latest.get("ordinal") != count
+            or latest.get("status") != "PASS"
+            or latest.get("limits") != FROZEN_RUNTIME_CACHE_LIMIT_RECORD
+            or latest.get("failure_code") is not None
+            or latest.get("failure_detail") is not None
+            or latest.get("audit_sha256") != chain_head
+            or (count == 1 and previous is not None)
+            or (
+                count > 1
+                and (
+                    type(previous) is not str
+                    or SHA256_RE.fullmatch(previous) is None
+                )
+            )
+            or type(usage) is not dict
+            or set(usage) != {
+                "total_bytes", "entry_count", "regular_file_count",
+                "directory_count", "symlink_count", "hardlink_entry_count",
+                "largest_file_bytes", "largest_file_path",
+                "churn_event_count", "tree_metadata_sha256",
+            }
+            or any(
+                type(usage.get(key)) is not int or usage[key] < 0
+                for key in (
+                    "total_bytes", "entry_count", "regular_file_count",
+                    "directory_count", "symlink_count", "hardlink_entry_count",
+                    "largest_file_bytes", "churn_event_count",
+                )
+            )
+            or usage["total_bytes"] > high_water["total_bytes"]
+            or usage["entry_count"] > high_water["entry_count"]
+            or usage["largest_file_bytes"] > high_water["largest_file_bytes"]
+            or usage["churn_event_count"]
+            > row["maximum_churn_events_per_audit"]
+            or type(usage.get("tree_metadata_sha256")) is not str
+            or SHA256_RE.fullmatch(usage["tree_metadata_sha256"]) is None
+            or (
+                usage.get("largest_file_path") is not None
+                and type(usage.get("largest_file_path")) is not str
+            )
+        ):
+            _fail("RESOURCE_ACCOUNTING_FAILED", f"runtime cache audit:{life_id}")
+        _timestamp(
+            latest.get("observed_at"),
+            label=f"runtime cache audit time:{life_id}",
+        )
 
 
 def _validate_clean_life_wall_clock(

@@ -22,6 +22,11 @@ import threading
 import time
 from typing import Mapping
 
+from host.runtime_cache_quota import (
+    RuntimeCacheQuotaError,
+    RuntimeCacheQuotaManager,
+)
+from host.sandboxing import runtime_cache_environment_bindings
 from host.workspace_quota import WorkspaceQuotaError, WorkspaceQuotaManager
 
 
@@ -169,6 +174,8 @@ class _Job:
     cleanup_failure: str | None = None
     workspace_quota_failure_code: str | None = None
     workspace_quota_audit_sha256: str | None = None
+    runtime_cache_quota_failure_code: str | None = None
+    runtime_cache_quota_audit_sha256: str | None = None
     monitor_thread: threading.Thread | None = None
     lock: threading.RLock = field(default_factory=threading.RLock)
 
@@ -195,6 +202,8 @@ class LongJobManager:
         sandbox_profiles: Mapping[str, Path],
         environments: Mapping[str, Mapping[str, str]],
         workspace_quota: WorkspaceQuotaManager,
+        runtime_cache_roots: Mapping[str, Path],
+        runtime_cache_quota: RuntimeCacheQuotaManager,
         limits: LongJobLimits = LongJobLimits(),
     ) -> None:
         self.jobs_root = Path(jobs_root)
@@ -208,6 +217,7 @@ class LongJobManager:
             not workspaces
             or set(workspaces) != set(sandbox_profiles)
             or set(workspaces) != set(environments)
+            or set(workspaces) != set(runtime_cache_roots)
         ):
             raise LongJobError(
                 "INVALID_CONFIG", "workspace/profile/environment life sets differ"
@@ -223,9 +233,35 @@ class LongJobManager:
                 Path(sandbox_profiles[life_id]), "sandbox profile"
             )
         self.environments: dict[str, dict[str, str]] = {}
+        self.runtime_cache_roots: dict[str, Path] = {}
+        for life_id in workspaces:
+            try:
+                raw_cache_root = Path(runtime_cache_roots[life_id])
+                cache_metadata = raw_cache_root.lstat()
+                selected_cache_root = raw_cache_root.resolve(strict=True)
+            except (OSError, RuntimeError, TypeError, ValueError) as exc:
+                raise LongJobError(
+                    "INVALID_CONFIG", "runtime cache root is unavailable"
+                ) from exc
+            selected_workspace = self.workspaces[life_id]
+            if (
+                not raw_cache_root.is_absolute()
+                or stat.S_ISLNK(cache_metadata.st_mode)
+                or not stat.S_ISDIR(cache_metadata.st_mode)
+                or selected_cache_root == selected_workspace
+                or selected_cache_root.is_relative_to(selected_workspace)
+                or selected_workspace.is_relative_to(selected_cache_root)
+            ):
+                raise LongJobError(
+                    "INVALID_CONFIG", "runtime cache must be isolated from workspace"
+                )
+            self.runtime_cache_roots[life_id] = selected_cache_root
         required_environment = {
             "HOME", "TMPDIR", "PATH", "ELAN_HOME", "LANG", "LC_ALL",
-            "WORKSPACE", "LEAN_PROJECT",
+            "WORKSPACE", "LEAN_PROJECT", "PMW_RUNTIME_CACHE_ROOT",
+            "XDG_CACHE_HOME", "CLANG_MODULE_CACHE_PATH",
+            "SWIFT_MODULECACHE_PATH", "SWIFTPM_MODULECACHE_OVERRIDE",
+            "PI_LEAN_TOOLS_CACHE_DIR", "PMW_BASH_HOME", "PMW_BASH_TMPDIR",
         }
         for life_id, supplied in environments.items():
             selected = dict(supplied)
@@ -238,7 +274,13 @@ class LongJobManager:
                 )
                 selected_home = Path(selected.get("HOME", "")).resolve(strict=True)
                 selected_tmp = Path(selected.get("TMPDIR", "")).resolve(strict=True)
-            except OSError as exc:
+                selected_cache = Path(
+                    selected.get("PMW_RUNTIME_CACHE_ROOT", "")
+                ).resolve(strict=True)
+                expected_cache_environment = runtime_cache_environment_bindings(
+                    self.runtime_cache_roots[life_id]
+                )
+            except (OSError, RuntimeError, TypeError, ValueError) as exc:
                 raise LongJobError(
                     "INVALID_CONFIG", "job environment path is unavailable"
                 ) from exc
@@ -250,8 +292,13 @@ class LongJobManager:
                 or not required_environment <= set(selected)
                 or selected_workspace != self.workspaces[life_id]
                 or selected_project != self.workspaces[life_id]
-                or selected_home != (self.workspaces[life_id] / ".home").resolve(strict=True)
-                or selected_tmp != (self.workspaces[life_id] / ".tmp").resolve(strict=True)
+                or selected_cache != self.runtime_cache_roots[life_id]
+                or selected_home != (selected_cache / "home").resolve(strict=True)
+                or selected_tmp != (selected_cache / "tmp").resolve(strict=True)
+                or any(
+                    selected.get(key) != value
+                    for key, value in expected_cache_environment.items()
+                )
             ):
                 raise LongJobError(
                     "INVALID_CONFIG", "job environment is not the per-life research environment"
@@ -275,6 +322,14 @@ class LongJobManager:
                 "INVALID_CONFIG", "workspace quota authority does not own every life"
             )
         self.workspace_quota = workspace_quota
+        if not isinstance(runtime_cache_quota, RuntimeCacheQuotaManager) or any(
+            not runtime_cache_quota.owns(life_id, cache_root)
+            for life_id, cache_root in self.runtime_cache_roots.items()
+        ):
+            raise LongJobError(
+                "INVALID_CONFIG", "runtime cache quota authority does not own every life"
+            )
+        self.runtime_cache_quota = runtime_cache_quota
         self.limits = limits
         self._lock = threading.RLock()
         self._sequence = 0
@@ -318,22 +373,64 @@ class LongJobManager:
         trigger: str,
         job: _Job | None = None,
     ) -> dict[str, object]:
-        try:
-            return self.workspace_quota.audit(life_id=life_id, trigger=trigger)
-        except WorkspaceQuotaError as exc:
-            if job is not None:
-                with job.lock:
-                    job.workspace_quota_failure_code = exc.code
-                    if exc.audit is not None:
-                        digest = exc.audit.get("audit_sha256")
-                        if type(digest) is str:
-                            job.workspace_quota_audit_sha256 = digest
-            raise LongJobError(
-                "WORKSPACE_QUOTA_EXCEEDED"
-                if exc.is_limit_exceeded or exc.code == "WORKSPACE_QUOTA_LATCHED"
-                else "WORKSPACE_AUDIT_FAILED",
-                exc.code,
-            ) from exc
+        workspace_row: dict[str, object] | None = None
+        for resource, quota in (
+            ("WORKSPACE", self.workspace_quota),
+            ("RUNTIME_CACHE", self.runtime_cache_quota),
+        ):
+            try:
+                row = quota.audit(
+                    life_id=life_id,
+                    trigger=(trigger if resource == "WORKSPACE" else f"CACHE:{trigger}"),
+                )
+            except (WorkspaceQuotaError, RuntimeCacheQuotaError) as exc:
+                if job is not None:
+                    with job.lock:
+                        if resource == "WORKSPACE":
+                            if job.workspace_quota_failure_code is None:
+                                job.workspace_quota_failure_code = exc.code
+                        else:
+                            if job.runtime_cache_quota_failure_code is None:
+                                job.runtime_cache_quota_failure_code = exc.code
+                        if exc.audit is not None:
+                            digest = exc.audit.get("audit_sha256")
+                            if type(digest) is str:
+                                if (
+                                    resource == "WORKSPACE"
+                                    and job.workspace_quota_audit_sha256 is None
+                                ):
+                                    job.workspace_quota_audit_sha256 = digest
+                                elif (
+                                    resource == "RUNTIME_CACHE"
+                                    and job.runtime_cache_quota_audit_sha256 is None
+                                ):
+                                    job.runtime_cache_quota_audit_sha256 = digest
+                is_limit = exc.is_limit_exceeded
+                if (
+                    isinstance(exc, WorkspaceQuotaError)
+                    and exc.code == "WORKSPACE_QUOTA_LATCHED"
+                    and exc.audit is not None
+                ):
+                    is_limit = exc.audit.get("code") in {
+                        "WORKSPACE_DEPTH_LIMIT_EXCEEDED",
+                        "WORKSPACE_ENTRY_LIMIT_EXCEEDED",
+                        "WORKSPACE_FILE_SIZE_EXCEEDED",
+                        "WORKSPACE_TOTAL_BYTES_EXCEEDED",
+                    }
+                if resource == "RUNTIME_CACHE":
+                    limit_code = "RUNTIME_CACHE_QUOTA_EXCEEDED"
+                    audit_code = "RUNTIME_CACHE_AUDIT_FAILED"
+                else:
+                    limit_code = "WORKSPACE_QUOTA_EXCEEDED"
+                    audit_code = "WORKSPACE_AUDIT_FAILED"
+                raise LongJobError(
+                    limit_code if is_limit else audit_code,
+                    f"{resource}:{exc.code}",
+                ) from exc
+            if resource == "WORKSPACE":
+                workspace_row = row
+        assert workspace_row is not None
+        return workspace_row
 
     def start(
         self,
@@ -652,7 +749,10 @@ class LongJobManager:
                             terminal_reason = cleanup_exc.code
                     next_workspace_audit = (
                         time.monotonic()
-                        + self.workspace_quota.audit_interval_seconds
+                        + min(
+                            self.workspace_quota.audit_interval_seconds,
+                            self.runtime_cache_quota.audit_interval_seconds,
+                        )
                     )
 
                 for _key, _mask in selector.select(timeout=0.05):
@@ -782,6 +882,12 @@ class LongJobManager:
             "cleanup_failure": job.cleanup_failure,
             "workspace_quota_failure_code": job.workspace_quota_failure_code,
             "workspace_quota_audit_sha256": job.workspace_quota_audit_sha256,
+            "runtime_cache_quota_failure_code": (
+                job.runtime_cache_quota_failure_code
+            ),
+            "runtime_cache_quota_audit_sha256": (
+                job.runtime_cache_quota_audit_sha256
+            ),
         }
 
     def _validate_terminal_evidence(self, job: _Job) -> bool:

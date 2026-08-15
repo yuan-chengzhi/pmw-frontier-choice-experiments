@@ -33,13 +33,16 @@ from host.context_probe import (
     CANARY_MINIMUM_INPUT_TOKENS,
     CANARY_NO_PROXY,
     CANARY_POSTHOC_OUTPUT_TOKEN_LIMIT,
+    CANARY_PROBE_THINKING_LEVEL,
     CANARY_PROVIDER_APPLICATION_METHOD,
     CANARY_PROVIDER_APPLICATION_ORIGIN,
     CANARY_PROVIDER_APPLICATION_PATH,
+    CANARY_PROVIDER_REASONING_EFFORT,
     CANARY_PROXY_CONNECT_METHOD,
     CANARY_PROXY_CONNECT_ORIGIN,
     CANARY_PROXY_CONNECT_PATH,
     CANARY_TRANSPORT,
+    CANARY_THINKING_LEVEL_MAPPING,
     CONFIGURED_CONTEXT_WINDOW_TOKENS,
     MEASUREMENT_AUTHORITY,
     M01_MAXIMUM_WALL_SECONDS,
@@ -70,22 +73,26 @@ APPARATUS_PATHS = (
     "scripts/context_canary.py",
     "scripts/readiness.py",
 )
-CONSENT_SCHEMA = "PMW_OPENAI_CODEX_OAUTH_CONTEXT_CANARY_CONSENT_4"
-ATTEMPT_SCHEMA = "PMW_PI_CONTEXT_CAPABILITY_PROBE_ATTEMPT_4"
-REPORT_SCHEMA = "PMW_PI_CONTEXT_CAPABILITY_PROBE_4"
+CONSENT_SCHEMA = "PMW_OPENAI_CODEX_OAUTH_CONTEXT_CANARY_CONSENT_5"
+ATTEMPT_SCHEMA = "PMW_PI_CONTEXT_CAPABILITY_PROBE_ATTEMPT_5"
+REPORT_SCHEMA = "PMW_PI_CONTEXT_CAPABILITY_PROBE_5"
 FAILURE_STAGES = frozenset({
     "TRANSPORT_EXECUTION_FAILURE",
     "OBSERVATION_CONTRACT_FAILURE",
     "TRANSPORT_AUDIT_FAILURE",
     "RECEIPT_BOUNDARY_FAILURE",
 })
-# A failed/malformed trace is not constrained by the valid EVENT_2 maximum of
+# A failed/malformed trace is not constrained by the valid EVENT_3 maximum of
 # 40 rows.  This larger cap applies only to best-effort failure metadata; the
 # raw owner-held file remains authoritative and no malformed trace is admitted.
 MAXIMUM_FAILURE_AUDIT_EVENT_COUNT = 264
 PASS_ATTEMPT_FIELDS = frozenset({
     "schema",
     "status",
+    "capability",
+    "probe_thinking_level",
+    "provider_reasoning_effort",
+    "thinking_level_mapping",
     "report_sha256",
     "account_id_sha256",
     "pi_settings_sha256",
@@ -121,6 +128,7 @@ PASS_REPORT_FIELDS = frozenset({
     "apparatus_sha256",
     "runtime_maximum_output_tokens",
     "probe_thinking_level",
+    "thinking_level_mapping",
     "oauth_minimum_validity_seconds_at_preflight",
     "oauth_refresh_during_canary",
     "capability",
@@ -153,6 +161,8 @@ PASS_REPORT_FIELDS = frozenset({
     "transport_audit_schema",
     "transport_audit_sha256",
     "before_provider_request_count",
+    "provider_reasoning_effort",
+    "provider_reasoning_effort_validated",
     "after_provider_response_count",
     "raw_http_event_count",
     "raw_http_request_count",
@@ -485,8 +495,14 @@ class ContextCanarySpec:
             self.transport_audit_path,
         }) != 4:
             raise ValueError("canary control paths must be distinct")
-        if self.provider != "openai-codex" or self.api != "openai-codex-responses":
-            raise ValueError("canary requires OpenAI Codex OAuth Responses")
+        if (
+            self.provider != "openai-codex"
+            or self.model != "gpt-5.6-sol"
+            or self.api != "openai-codex-responses"
+        ):
+            raise ValueError(
+                "canary requires gpt-5.6-sol over OpenAI Codex OAuth Responses"
+            )
         if self.base_url.rstrip("/") != OPENAI_CODEX_BASE_URL:
             raise ValueError("canary base URL drift")
         if self.context_window_tokens != CONFIGURED_CONTEXT_WINDOW_TOKENS:
@@ -532,6 +548,9 @@ class ContextCanarySpec:
             "http_proxy",
             "https_proxy",
             "no_proxy",
+            "thinking",
+            "provider_reasoning_effort",
+            "thinking_level_mapping",
             "context_capability_receipt_path",
             "context_capability_attempt_path",
             "context_canary_consent_path",
@@ -539,6 +558,14 @@ class ContextCanarySpec:
         }
         if not required <= set(runtime):
             raise ContextCanaryError("campaign runtime lacks OAuth canary fields")
+        if (
+            runtime.get("thinking") != CANARY_PROBE_THINKING_LEVEL
+            or runtime.get("provider_reasoning_effort")
+            != CANARY_PROVIDER_REASONING_EFFORT
+            or runtime.get("thinking_level_mapping")
+            != CANARY_THINKING_LEVEL_MAPPING
+        ):
+            raise ContextCanaryError("campaign runtime reasoning mapping drifted")
         projection_value = portfolio.get("projection_path")
         if type(projection_value) is not str or not projection_value:
             raise ContextCanaryError("campaign portfolio projection is malformed")
@@ -744,6 +771,9 @@ def context_canary_consent_template(
         "base_url": spec.base_url.rstrip("/"),
         "generation_transport": CANARY_TRANSPORT,
         "measurement_authority": MEASUREMENT_AUTHORITY,
+        "probe_thinking_level": CANARY_PROBE_THINKING_LEVEL,
+        "provider_reasoning_effort": CANARY_PROVIDER_REASONING_EFFORT,
+        "thinking_level_mapping": CANARY_THINKING_LEVEL_MAPPING,
         "campaign_git_head": boundary.git_head,
         "campaign_git_tree": boundary.git_tree,
         "manifest_sha256": boundary.manifest_sha256,
@@ -816,6 +846,9 @@ def _validate_consent(
         "base_url",
         "generation_transport",
         "measurement_authority",
+        "probe_thinking_level",
+        "provider_reasoning_effort",
+        "thinking_level_mapping",
         "campaign_git_head",
         "campaign_git_tree",
         "manifest_sha256",
@@ -867,6 +900,11 @@ def _validate_consent(
         or consent.get("base_url") != spec.base_url.rstrip("/")
         or consent.get("generation_transport") != CANARY_TRANSPORT
         or consent.get("measurement_authority") != MEASUREMENT_AUTHORITY
+        or consent.get("probe_thinking_level") != CANARY_PROBE_THINKING_LEVEL
+        or consent.get("provider_reasoning_effort")
+        != CANARY_PROVIDER_REASONING_EFFORT
+        or consent.get("thinking_level_mapping")
+        != CANARY_THINKING_LEVEL_MAPPING
         or consent.get("campaign_git_head") != boundary.git_head
         or consent.get("campaign_git_tree") != boundary.git_tree
         or consent.get("manifest_sha256") != boundary.manifest_sha256
@@ -965,6 +1003,9 @@ def preflight_context_canary(spec: ContextCanarySpec) -> dict[str, object]:
         "input_token_count_request_cap": 0,
         "model_call_cap": 1,
         "retry_count_cap": 0,
+        "probe_thinking_level": CANARY_PROBE_THINKING_LEVEL,
+        "provider_reasoning_effort": CANARY_PROVIDER_REASONING_EFFORT,
+        "thinking_level_mapping": CANARY_THINKING_LEVEL_MAPPING,
         "claim_scope": "OBSERVED_ACCEPTED_INPUT_LOWER_BOUND_ONLY",
         "one_million_context_claimed": False,
     }
@@ -998,6 +1039,10 @@ def _attempt(
     value: dict[str, object] = {
         "schema": ATTEMPT_SCHEMA,
         "status": status,
+        "capability": CANARY_CAPABILITY,
+        "probe_thinking_level": CANARY_PROBE_THINKING_LEVEL,
+        "provider_reasoning_effort": CANARY_PROVIDER_REASONING_EFFORT,
+        "thinking_level_mapping": CANARY_THINKING_LEVEL_MAPPING,
         "account_id_sha256": boundary.account_id_sha256,
         "pi_settings_sha256": boundary.pi_settings_sha256,
         "node_file_sha256": boundary.node_file_sha256,
@@ -1209,7 +1254,8 @@ async def run_context_canary_async(
             "canary_consent_sha256": boundary.canary_consent_sha256,
             "apparatus_sha256": boundary.apparatus_sha256,
             "runtime_maximum_output_tokens": spec.runtime_maximum_output_tokens,
-            "probe_thinking_level": "minimal",
+            "probe_thinking_level": CANARY_PROBE_THINKING_LEVEL,
+            "thinking_level_mapping": CANARY_THINKING_LEVEL_MAPPING,
             "oauth_minimum_validity_seconds_at_preflight": (
                 OAUTH_MINIMUM_VALIDITY_SECONDS
             ),

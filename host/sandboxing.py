@@ -6,12 +6,33 @@ import json
 import os
 from pathlib import Path
 import signal
+import stat
 import subprocess
 from typing import Iterable, Mapping, Sequence
 
 
 class SandboxError(RuntimeError):
     pass
+
+
+def runtime_cache_environment_bindings(runtime_cache: Path) -> dict[str, str]:
+    """Return the one frozen environment projection of a life-local cache root."""
+
+    selected = Path(runtime_cache).resolve(strict=True)
+    home = selected / "home"
+    temporary = selected / "tmp"
+    return {
+        "HOME": str(home),
+        "TMPDIR": str(temporary),
+        "XDG_CACHE_HOME": str(selected / "xdg"),
+        "CLANG_MODULE_CACHE_PATH": str(selected / "clang-module-cache"),
+        "SWIFT_MODULECACHE_PATH": str(selected / "swift-module-cache"),
+        "SWIFTPM_MODULECACHE_OVERRIDE": str(selected / "swiftpm-module-cache"),
+        "PI_LEAN_TOOLS_CACHE_DIR": str(selected / "pi-lean-tools"),
+        "PMW_RUNTIME_CACHE_ROOT": str(selected),
+        "PMW_BASH_HOME": str(home),
+        "PMW_BASH_TMPDIR": str(temporary),
+    }
 
 
 def _literal(value: Path | str) -> str:
@@ -21,12 +42,16 @@ def _literal(value: Path | str) -> str:
 def seatbelt_profile(
     *,
     write_roots: Iterable[Path],
+    denied_write_roots: Iterable[Path] = (),
     denied_read_roots: Iterable[Path],
     protected_read_roots: Iterable[Path] = (),
     allowed_read_roots: Iterable[Path] = (),
     network: bool,
 ) -> str:
     writes = tuple(dict.fromkeys(Path(item).resolve(strict=True) for item in write_roots))
+    denied_writes = tuple(dict.fromkeys(
+        Path(item).resolve(strict=True) for item in denied_write_roots
+    ))
     denied = tuple(dict.fromkeys(Path(item).resolve(strict=False) for item in denied_read_roots))
     protected = tuple(dict.fromkeys(
         Path(item).resolve(strict=True) for item in protected_read_roots
@@ -37,6 +62,9 @@ def seatbelt_profile(
     if not writes:
         raise ValueError("at least one write root is required")
     write_rules = "\n".join(f"      (subpath {_literal(item)})" for item in writes)
+    denied_write_rules = "\n".join(
+        f"(deny file-write* (subpath {_literal(item)}))" for item in denied_writes
+    )
     read_rules = "\n".join(f"(deny file-read* (subpath {_literal(item)}))" for item in denied)
     allowed_rules = "\n".join(
         f"        (subpath {_literal(item)})" for item in allowed
@@ -61,6 +89,7 @@ def seatbelt_profile(
 (deny signal (require-not (target same-sandbox)))
 {read_rules}
 {protected_read_rules}
+{denied_write_rules}
 (deny file-write*
   (require-not
     (require-any
@@ -76,6 +105,7 @@ def write_profile(
     path: Path,
     *,
     write_roots: Iterable[Path],
+    denied_write_roots: Iterable[Path] = (),
     denied_read_roots: Iterable[Path],
     protected_read_roots: Iterable[Path] = (),
     allowed_read_roots: Iterable[Path] = (),
@@ -87,6 +117,7 @@ def write_profile(
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     body = seatbelt_profile(
         write_roots=write_roots,
+        denied_write_roots=denied_write_roots,
         denied_read_roots=denied_read_roots,
         protected_read_roots=protected_read_roots,
         allowed_read_roots=allowed_read_roots,
@@ -114,14 +145,35 @@ def write_profile(
 def research_environment(
     *,
     workspace: Path,
+    runtime_cache: Path,
     compute_kit_root: Path | None = None,
     compute_kit_site_packages: Path | None = None,
 ) -> dict[str, str]:
     workspace = Path(workspace).resolve(strict=True)
-    home = workspace / ".home"
-    temporary = workspace / ".tmp"
-    cache = workspace / ".pi-lean-tools-cache"
-    for selected in (home, temporary, cache):
+    raw_cache_root = Path(runtime_cache)
+    try:
+        cache_metadata = raw_cache_root.lstat()
+        selected_cache_root = raw_cache_root.resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise SandboxError("runtime cache root is unavailable") from exc
+    if (
+        not raw_cache_root.is_absolute()
+        or stat.S_ISLNK(cache_metadata.st_mode)
+        or not stat.S_ISDIR(cache_metadata.st_mode)
+        or cache_metadata.st_uid != os.getuid()
+        or stat.S_IMODE(cache_metadata.st_mode) != 0o700
+        or selected_cache_root == workspace
+        or selected_cache_root.is_relative_to(workspace)
+        or workspace.is_relative_to(selected_cache_root)
+    ):
+        raise SandboxError("runtime cache must be isolated from workspace")
+    cache_environment = runtime_cache_environment_bindings(selected_cache_root)
+    for key in (
+        "HOME", "TMPDIR", "PI_LEAN_TOOLS_CACHE_DIR", "XDG_CACHE_HOME",
+        "CLANG_MODULE_CACHE_PATH", "SWIFT_MODULECACHE_PATH",
+        "SWIFTPM_MODULECACHE_OVERRIDE",
+    ):
+        selected = Path(cache_environment[key])
         selected.mkdir(mode=0o700, exist_ok=True)
         os.chmod(selected, 0o700)
     if (compute_kit_root is None) != (compute_kit_site_packages is None):
@@ -148,8 +200,7 @@ def research_environment(
             "PMW_COMPUTE_KIT_ROOT": str(kit),
         }
     return {
-        "HOME": str(home),
-        "TMPDIR": str(temporary),
+        **cache_environment,
         "PATH": path,
         "ELAN_HOME": "/Users/ycz/.elan",
         "LANG": "C.UTF-8",
@@ -157,7 +208,6 @@ def research_environment(
         "GIT_TERMINAL_PROMPT": "0",
         "PIP_DISABLE_PIP_VERSION_CHECK": "1",
         "PYTHONDONTWRITEBYTECODE": "1",
-        "PI_LEAN_TOOLS_CACHE_DIR": str(cache),
         "PI_LEAN_TOOLS_LOOGLE_BIN": "/Users/ycz/Documents/loogle/.lake/build/bin/loogle",
         "PI_LEAN_TOOLS_LOOGLE_REMOTE": "off",
         "WORKSPACE": str(workspace),

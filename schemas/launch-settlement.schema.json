@@ -58,15 +58,198 @@
         "filtered_delta_poll_count": {"type": "integer", "minimum": 0, "maximum": 100000},
         "delta_read_in_progress": {"const": false}
       }
+    },
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "nonnegativeInteger": {"type": "integer", "minimum": 0},
+    "runtimeCacheLimits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "maximum_total_bytes", "maximum_entries", "maximum_file_bytes",
+        "maximum_depth", "audit_interval_seconds", "byte_semantics",
+        "entry_semantics", "symlink_semantics", "churn_semantics"
+      ],
+      "properties": {
+        "maximum_total_bytes": {"const": 1073741824},
+        "maximum_entries": {"const": 100000},
+        "maximum_file_bytes": {"const": 67108864},
+        "maximum_depth": {"const": 256},
+        "audit_interval_seconds": {"const": 0.5},
+        "byte_semantics": {"const": "CONSERVATIVE_LOGICAL_REGULAR_FILE_SIZE_UPPER_BOUND"},
+        "entry_semantics": {"const": "STABLE_AND_CHURN_OBSERVED_NON_ROOT_ENTRIES"},
+        "symlink_semantics": {"const": "UNTRUSTED_EPHEMERAL_CACHE_LINKS_RECORDED_NOT_FOLLOWED"},
+        "churn_semantics": {"const": "NOFOLLOW_FD_BOUND_BOUNDED_RETRY_CONSERVATIVE_ACCOUNTING"}
+      }
+    },
+    "toolOutputLifeResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status", "failure_codes", "retained_output_bytes",
+        "output_file_count", "maximum_retained_output_bytes",
+        "manifest_sha256", "capture_audit_present",
+        "capture_receipt_count", "capture_receipt_bytes",
+        "capture_audit_sha256", "capture_audit_chain_head",
+        "census_matches_capture_audit", "within_limit"
+      ],
+      "properties": {
+        "status": {"enum": ["PASS", "FAILED_CLOSED"]},
+        "failure_codes": {
+          "type": "array", "maxItems": 32, "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1, "maxLength": 160}
+        },
+        "retained_output_bytes": {"$ref": "#/$defs/nonnegativeInteger"},
+        "output_file_count": {"$ref": "#/$defs/nonnegativeInteger"},
+        "maximum_retained_output_bytes": {"const": 67108864},
+        "manifest_sha256": {"$ref": "#/$defs/sha256"},
+        "capture_audit_present": {"type": "boolean"},
+        "capture_receipt_count": {"$ref": "#/$defs/nonnegativeInteger"},
+        "capture_receipt_bytes": {"$ref": "#/$defs/nonnegativeInteger"},
+        "capture_audit_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+        "capture_audit_chain_head": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+        "census_matches_capture_audit": {"type": "boolean"},
+        "within_limit": {"type": "boolean"}
+      }
+    },
+    "toolOutputRetention": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema", "status", "accounting_basis",
+        "maximum_retained_output_bytes_per_life", "failed_life_ids",
+        "life_results"
+      ],
+      "properties": {
+        "schema": {"const": "PMW_FRONTIER_TOOL_OUTPUT_RETENTION_SUMMARY_1"},
+        "status": {"enum": ["PASS", "FAILED_CLOSED"]},
+        "accounting_basis": {"const": "PHYSICAL_PROTECTED_WORKSPACE_FILE_BYTES"},
+        "maximum_retained_output_bytes_per_life": {"const": 67108864},
+        "failed_life_ids": {
+          "type": "array", "maxItems": 4, "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,128}$"}
+        },
+        "life_results": {
+          "type": "object", "minProperties": 1, "maxProperties": 4,
+          "propertyNames": {"pattern": "^[A-Za-z0-9._-]{1,128}$"},
+          "additionalProperties": {"$ref": "#/$defs/toolOutputLifeResult"}
+        }
+      }
+    },
+    "runtimeCacheUsage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "total_bytes", "entry_count", "regular_file_count",
+        "directory_count", "symlink_count", "hardlink_entry_count",
+        "largest_file_bytes", "largest_file_path", "churn_event_count",
+        "tree_metadata_sha256"
+      ],
+      "properties": {
+        "total_bytes": {"$ref": "#/$defs/nonnegativeInteger"},
+        "entry_count": {"$ref": "#/$defs/nonnegativeInteger"},
+        "regular_file_count": {"$ref": "#/$defs/nonnegativeInteger"},
+        "directory_count": {"$ref": "#/$defs/nonnegativeInteger"},
+        "symlink_count": {"$ref": "#/$defs/nonnegativeInteger"},
+        "hardlink_entry_count": {"$ref": "#/$defs/nonnegativeInteger"},
+        "largest_file_bytes": {"$ref": "#/$defs/nonnegativeInteger"},
+        "largest_file_path": {"type": ["string", "null"], "maxLength": 16384},
+        "churn_event_count": {"$ref": "#/$defs/nonnegativeInteger"},
+        "tree_metadata_sha256": {"$ref": "#/$defs/sha256"}
+      }
+    },
+    "runtimeCacheAudit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema", "life_id", "ordinal", "observed_at", "trigger",
+        "status", "limits", "usage", "failure_code", "failure_detail",
+        "previous_audit_sha256", "audit_sha256"
+      ],
+      "properties": {
+        "schema": {"const": "PMW_FRONTIER_RUNTIME_CACHE_AUDIT_1"},
+        "life_id": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,128}$"},
+        "ordinal": {"type": "integer", "minimum": 1},
+        "observed_at": {"type": "string", "format": "date-time"},
+        "trigger": {"type": "string", "minLength": 1, "maxLength": 160},
+        "status": {"enum": ["PASS", "LIMIT_EXCEEDED", "AUDIT_FAILED"]},
+        "limits": {"$ref": "#/$defs/runtimeCacheLimits"},
+        "usage": {"$ref": "#/$defs/runtimeCacheUsage"},
+        "failure_code": {"type": ["string", "null"], "maxLength": 160},
+        "failure_detail": {"type": ["string", "null"], "maxLength": 2000},
+        "previous_audit_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+        "audit_sha256": {"$ref": "#/$defs/sha256"}
+      }
+    },
+    "runtimeCacheLifeSettlement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema", "life_id", "status", "runtime_cache_root", "limits",
+        "audit_count", "audit_chain_head", "high_water",
+        "observed_churn_events", "maximum_churn_events_per_audit",
+        "first_failure", "latest_audit", "settled_at",
+        "audit_chain_verification", "settlement_sha256"
+      ],
+      "properties": {
+        "schema": {"const": "PMW_FRONTIER_RUNTIME_CACHE_QUOTA_SETTLEMENT_1"},
+        "life_id": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,128}$"},
+        "status": {"enum": ["PASS", "FAILED_CLOSED"]},
+        "runtime_cache_root": {"type": "string", "minLength": 1, "maxLength": 4096},
+        "limits": {"$ref": "#/$defs/runtimeCacheLimits"},
+        "audit_count": {"type": "integer", "minimum": 1},
+        "audit_chain_head": {"$ref": "#/$defs/sha256"},
+        "high_water": {
+          "type": "object", "additionalProperties": false,
+          "required": ["total_bytes", "entry_count", "largest_file_bytes"],
+          "properties": {
+            "total_bytes": {"$ref": "#/$defs/nonnegativeInteger"},
+            "entry_count": {"$ref": "#/$defs/nonnegativeInteger"},
+            "largest_file_bytes": {"$ref": "#/$defs/nonnegativeInteger"}
+          }
+        },
+        "observed_churn_events": {"$ref": "#/$defs/nonnegativeInteger"},
+        "maximum_churn_events_per_audit": {"$ref": "#/$defs/nonnegativeInteger"},
+        "first_failure": {"type": ["object", "null"]},
+        "latest_audit": {"$ref": "#/$defs/runtimeCacheAudit"},
+        "settled_at": {"type": "string", "format": "date-time"},
+        "audit_chain_verification": {
+          "type": "object", "additionalProperties": false,
+          "required": ["schema", "status", "life_id", "audit_count", "audit_chain_head", "audit_log_sha256"],
+          "properties": {
+            "schema": {"const": "PMW_FRONTIER_RUNTIME_CACHE_AUDIT_CHAIN_VERIFICATION_1"},
+            "status": {"const": "PASS"},
+            "life_id": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,128}$"},
+            "audit_count": {"type": "integer", "minimum": 1},
+            "audit_chain_head": {"$ref": "#/$defs/sha256"},
+            "audit_log_sha256": {"$ref": "#/$defs/sha256"}
+          }
+        },
+        "settlement_sha256": {"$ref": "#/$defs/sha256"}
+      }
+    },
+    "runtimeCacheSettlement": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema", "settled_at", "limits", "life_results", "settlement_sha256"],
+      "properties": {
+        "schema": {"const": "PMW_FRONTIER_RUNTIME_CACHE_QUOTA_WAVE_SETTLEMENT_1"},
+        "settled_at": {"type": "string", "format": "date-time"},
+        "limits": {"$ref": "#/$defs/runtimeCacheLimits"},
+        "life_results": {
+          "type": "object", "minProperties": 1, "maxProperties": 4,
+          "propertyNames": {"pattern": "^[A-Za-z0-9._-]{1,128}$"},
+          "additionalProperties": {"$ref": "#/$defs/runtimeCacheLifeSettlement"}
+        },
+        "settlement_sha256": {"$ref": "#/$defs/sha256"}
+      }
     }
   },
   "properties": {
-    "schema": {"const": "PMW_FRONTIER_TREATMENT_SETTLEMENT_3"},
+    "schema": {"const": "PMW_FRONTIER_TREATMENT_SETTLEMENT_4"},
     "status": {"const": "SETTLED"},
     "authority": {"const": "OBSERVATIONAL_RUNTIME_AND_ACCOUNTING_ONLY"},
     "campaign_id": {"type": "string", "minLength": 1, "maxLength": 160},
-    "treatment": {"enum": ["C0", "M01"]},
-    "mode": {"enum": ["C0_ONE_LIFE_FIXED_TARGET_APPARATUS_CANARY", "M01_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH"]},
+    "treatment": {"enum": ["C0", "M01", "M02"]},
+    "mode": {"enum": ["C0_ONE_LIFE_FIXED_TARGET_APPARATUS_CANARY", "M01_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH", "M02_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH"]},
     "outcome": {"enum": ["COMPLETED", "TERMINAL_FAILURE"]},
     "campaign_git_head": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
     "campaign_git_tree": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
@@ -130,10 +313,11 @@
       "additionalProperties": false,
       "required": [
         "schema", "status", "failure_codes", "artifact_retention",
-        "long_job_retention", "verifier_retention", "workspace_quota"
+        "long_job_retention", "verifier_retention", "tool_output_retention",
+        "workspace_quota", "runtime_cache_quota"
       ],
       "properties": {
-        "schema": {"const": "PMW_FRONTIER_RETAINED_EVIDENCE_SETTLEMENT_1"},
+        "schema": {"const": "PMW_FRONTIER_RETAINED_EVIDENCE_SETTLEMENT_3"},
         "status": {"enum": ["PASS", "FAILED_CLOSED"]},
         "failure_codes": {
           "type": "array",
@@ -144,7 +328,13 @@
         "artifact_retention": {"type": ["object", "null"]},
         "long_job_retention": {"type": ["object", "null"]},
         "verifier_retention": {"type": ["object", "null"]},
-        "workspace_quota": {"type": ["object", "null"]}
+        "tool_output_retention": {
+          "oneOf": [{"type": "null"}, {"$ref": "#/$defs/toolOutputRetention"}]
+        },
+        "workspace_quota": {"type": ["object", "null"]},
+        "runtime_cache_quota": {
+          "oneOf": [{"type": "null"}, {"$ref": "#/$defs/runtimeCacheSettlement"}]
+        }
       }
     },
     "coordination_accounting": {
@@ -266,6 +456,25 @@
       }
     },
     {
+      "if": {"properties": {"treatment": {"const": "M02"}}},
+      "then": {
+        "properties": {
+          "mode": {"const": "M02_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH"},
+          "life_ids": {"const": ["m02-a", "m02-b", "m02-c", "m02-d"]},
+          "fixed_target_id": {"type": "null"},
+          "coordination_accounting": {
+            "properties": {
+              "life_results": {
+                "required": ["m02-a", "m02-b", "m02-c", "m02-d"],
+                "minProperties": 4,
+                "maxProperties": 4
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "if": {"properties": {"outcome": {"const": "COMPLETED"}}},
       "then": {
         "properties": {
@@ -307,11 +516,28 @@
                   "life_results": {"type": "object", "minProperties": 1, "maxProperties": 4}
                 }
               },
+              "tool_output_retention": {
+                "type": "object",
+                "required": ["schema", "status", "life_results"],
+                "properties": {
+                  "schema": {"const": "PMW_FRONTIER_TOOL_OUTPUT_RETENTION_SUMMARY_1"},
+                  "status": {"const": "PASS"},
+                  "life_results": {"type": "object", "minProperties": 1, "maxProperties": 4}
+                }
+              },
               "workspace_quota": {
                 "type": "object",
                 "required": ["schema", "life_results"],
                 "properties": {
                   "schema": {"const": "PMW_FRONTIER_WORKSPACE_QUOTA_WAVE_SETTLEMENT_1"},
+                  "life_results": {"type": "object", "minProperties": 1, "maxProperties": 4}
+                }
+              },
+              "runtime_cache_quota": {
+                "type": "object",
+                "required": ["schema", "life_results"],
+                "properties": {
+                  "schema": {"const": "PMW_FRONTIER_RUNTIME_CACHE_QUOTA_WAVE_SETTLEMENT_1"},
                   "life_results": {"type": "object", "minProperties": 1, "maxProperties": 4}
                 }
               }

@@ -13,14 +13,18 @@ import {
   fchmodSync,
   fstatSync,
   fsyncSync,
+  lstatSync,
   openSync,
+  readdirSync,
   readFileSync,
+  readSync,
+  unlinkSync,
   writeSync,
 } from "node:fs";
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { createConnection } from "node:net";
 import { spawn } from "node:child_process";
-import { isAbsolute } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { TextDecoder } from "node:util";
 
 const PROTOCOL = "PMW_PI_AGENT_TOOLS_DISCOVERY_1";
@@ -113,6 +117,10 @@ function canonicalJson(value: unknown): string {
   throw new ToolBridgeError("MALFORMED_ARGUMENTS");
 }
 
+function textToolContentBytes(text: string): number {
+  return Buffer.byteLength(JSON.stringify([{ type: "text", text }]), "utf8");
+}
+
 type ProviderAuditPhase = "S0" | "S1";
 type ProviderAuditEvent =
   | "AUDIT_OPEN"
@@ -121,7 +129,7 @@ type ProviderAuditEvent =
   | "BUDGET_BLOCKED";
 
 class ProviderTransportAudit {
-  private readonly descriptor: number;
+  private descriptor: number | undefined;
   private readonly path: string;
   private readonly lifeId: string;
   private readonly campaignId: string;
@@ -248,30 +256,129 @@ function isBlockedProviderPayload(value: unknown): boolean {
     && dataValue("store") === false;
 }
 
-// Open the append-only audit before consuming/closing the inherited channel
-// token descriptor. This prevents the OS from reusing that sensitive descriptor
-// number for the audit file and preserves the token-FD closure invariant.
+function openEarlyToolOutputAudit(path: string): number {
+  if (!isAbsolute(path) || fsConstants.O_NOFOLLOW === undefined) {
+    throw new ToolBridgeError("TOOL_OUTPUT_AUDIT_CONFIGURATION_ERROR");
+  }
+  const descriptor = openSync(
+    path,
+    fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL
+      | fsConstants.O_APPEND | fsConstants.O_NOFOLLOW,
+    0o600,
+  );
+  try {
+    fchmodSync(descriptor, 0o600);
+    const metadata = fstatSync(descriptor);
+    if (!metadata.isFile() || metadata.nlink !== 1
+      || (process.getuid !== undefined && metadata.uid !== process.getuid())) {
+      throw new ToolBridgeError("TOOL_OUTPUT_AUDIT_FILE_UNSAFE");
+    }
+    return descriptor;
+  } catch (error) {
+    try { closeSync(descriptor); } catch { /* no-op */ }
+    if (error instanceof ToolBridgeError) throw error;
+    throw new ToolBridgeError("TOOL_OUTPUT_AUDIT_OPEN_FAILED");
+  }
+}
+
+// Open both append-only audits before consuming/closing the inherited channel
+// token descriptor. This prevents either audit open from reusing that sensitive
+// descriptor number and preserves the token-FD closure invariant.
+const TOOL_OUTPUT_AUDIT_PATH = requiredEnvironment(
+  "PMW_TOOL_OUTPUT_AUDIT_PATH", 4_096,
+);
 const PROVIDER_AUDIT = new ProviderTransportAudit();
+const TOOL_OUTPUT_AUDIT_DESCRIPTOR = openEarlyToolOutputAudit(
+  TOOL_OUTPUT_AUDIT_PATH,
+);
 const SOCKET_PATH = requiredEnvironment("PMW_TOOL_SOCKET", 4_096);
 const CHANNEL_REF = requiredEnvironment("PMW_TOOL_CHANNEL_REF", 1_024);
 const CHANNEL_KEY = readChannelKey();
+const LIFE_ID = requiredEnvironment("PMW_LIFE_ID", 128);
+const CAMPAIGN_ID = requiredEnvironment("PMW_CAMPAIGN_ID", 160);
+const EXPECTED_PROVIDER_REASONING_EFFORT = requiredEnvironment(
+  "PMW_EXPECTED_PROVIDER_REASONING_EFFORT", 32,
+);
 const WORKSPACE = requiredEnvironment("PMW_WORKSPACE_ROOT", 4_096);
 const SANDBOX_PROFILE = requiredEnvironment("PMW_SANDBOX_PROFILE", 4_096);
 const BASH_HOME = requiredEnvironment("PMW_BASH_HOME", 4_096);
 const BASH_TMPDIR = requiredEnvironment("PMW_BASH_TMPDIR", 4_096);
+const RUNTIME_CACHE_ROOT = requiredEnvironment("PMW_RUNTIME_CACHE_ROOT", 4_096);
 const LEAN_PROJECT = requiredEnvironment("PMW_LEAN_PROJECT", 4_096);
 const COMPUTE_KIT_BIN = requiredEnvironment("PMW_COMPUTE_KIT_BIN", 4_096);
 const COMPUTE_KIT_SITE_PACKAGES = requiredEnvironment("PMW_COMPUTE_KIT_SITE_PACKAGES", 4_096);
 const BASH_TIMEOUT_DEFAULT_MS = positiveEnvironmentInteger("PMW_BASH_TIMEOUT_DEFAULT_MS", 900_000);
 const BASH_TIMEOUT_MAX_MS = positiveEnvironmentInteger("PMW_BASH_TIMEOUT_MAX_MS", 900_000);
 const BASH_OUTPUT_CAP = positiveEnvironmentInteger("PMW_BASH_OUTPUT_CAP", 1_048_576);
+const MAXIMUM_RETAINED_TOOL_OUTPUT_BYTES_PER_LIFE = positiveEnvironmentInteger(
+  "PMW_MAXIMUM_RETAINED_TOOL_OUTPUT_BYTES_PER_LIFE", 4_294_967_296,
+);
+const BASH_PROJECTION_BYTES_PER_STREAM = positiveEnvironmentInteger(
+  "PMW_BASH_PROJECTION_BYTES_PER_STREAM", 65_536,
+);
+const TOOL_OUTPUT_READ_MAXIMUM_BYTES = positiveEnvironmentInteger(
+  "PMW_TOOL_OUTPUT_READ_MAXIMUM_BYTES", 65_536,
+);
+const TOOL_RESULT_CONTEXT_MAXIMUM_BYTES = positiveEnvironmentInteger(
+  "PMW_TOOL_RESULT_CONTEXT_MAXIMUM_BYTES", 262_144,
+);
+const TOOL_RESULT_CONTEXT_RESERVE_TOKENS = positiveEnvironmentInteger(
+  "PMW_TOOL_RESULT_CONTEXT_RESERVE_TOKENS", 262_144,
+);
+const TOOL_RESULT_HARD_STOP_TOKENS = positiveEnvironmentInteger(
+  "PMW_TOOL_RESULT_HARD_STOP_TOKENS", 2_000_000,
+);
+const WORKSPACE_MAXIMUM_FILE_BYTES = positiveEnvironmentInteger(
+  "PMW_WORKSPACE_MAXIMUM_FILE_BYTES", 4_294_967_296,
+);
+const TOOL_OUTPUT_DIR = requiredEnvironment("PMW_TOOL_OUTPUT_DIR", 4_096);
 if (
   !isAbsolute(SOCKET_PATH) || !isAbsolute(WORKSPACE) || !isAbsolute(SANDBOX_PROFILE)
   || !isAbsolute(BASH_HOME) || !isAbsolute(BASH_TMPDIR) || !isAbsolute(LEAN_PROJECT)
+  || !isAbsolute(RUNTIME_CACHE_ROOT)
   || !isAbsolute(COMPUTE_KIT_BIN) || !isAbsolute(COMPUTE_KIT_SITE_PACKAGES)
+  || !isAbsolute(TOOL_OUTPUT_DIR)
+  || !isAbsolute(TOOL_OUTPUT_AUDIT_PATH)
+  || !relative(WORKSPACE, RUNTIME_CACHE_ROOT).startsWith("..")
+  || resolve(BASH_HOME) !== resolve(RUNTIME_CACHE_ROOT, "home")
+  || resolve(BASH_TMPDIR) !== resolve(RUNTIME_CACHE_ROOT, "tmp")
+  || resolve(TOOL_OUTPUT_DIR) !== resolve(WORKSPACE, ".pmw-tool-output")
+  || !relative(WORKSPACE, TOOL_OUTPUT_AUDIT_PATH).startsWith("..")
+  || !/^[A-Za-z0-9._-]{1,128}$/.test(LIFE_ID) || CAMPAIGN_ID.includes("\0")
   || !/^channel\/pmw-frontier\/[A-Za-z0-9._-]{1,128}$/.test(CHANNEL_REF)
+  || EXPECTED_PROVIDER_REASONING_EFFORT !== "ultra"
   || BASH_TIMEOUT_DEFAULT_MS > BASH_TIMEOUT_MAX_MS || BASH_OUTPUT_CAP < 1_024
+  || BASH_OUTPUT_CAP > MAXIMUM_RETAINED_TOOL_OUTPUT_BYTES_PER_LIFE
+  || BASH_PROJECTION_BYTES_PER_STREAM > BASH_OUTPUT_CAP
+  || TOOL_OUTPUT_READ_MAXIMUM_BYTES > TOOL_RESULT_CONTEXT_MAXIMUM_BYTES
+  || TOOL_RESULT_CONTEXT_RESERVE_TOKENS >= TOOL_RESULT_HARD_STOP_TOKENS
+  || BASH_OUTPUT_CAP > WORKSPACE_MAXIMUM_FILE_BYTES
 ) {
+  throw new ToolBridgeError("CONFIGURATION_ERROR");
+}
+
+function hasExpectedProviderReasoningEffort(value: unknown): boolean {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const reasoningDescriptor = Object.getOwnPropertyDescriptor(value, "reasoning");
+  if (reasoningDescriptor === undefined || !("value" in reasoningDescriptor)) return false;
+  const reasoning = reasoningDescriptor.value;
+  if (typeof reasoning !== "object" || reasoning === null || Array.isArray(reasoning)) {
+    return false;
+  }
+  const effortDescriptor = Object.getOwnPropertyDescriptor(reasoning, "effort");
+  return effortDescriptor !== undefined
+    && "value" in effortDescriptor
+    && effortDescriptor.value === EXPECTED_PROVIDER_REASONING_EFFORT;
+}
+try {
+  const metadata = lstatSync(TOOL_OUTPUT_DIR);
+  if (!metadata.isDirectory() || metadata.isSymbolicLink()
+    || (process.getuid !== undefined && metadata.uid !== process.getuid())
+    || readdirSync(TOOL_OUTPUT_DIR).length !== 0) {
+    throw new ToolBridgeError("CONFIGURATION_ERROR");
+  }
+} catch (error) {
+  if (error instanceof ToolBridgeError) throw error;
   throw new ToolBridgeError("CONFIGURATION_ERROR");
 }
 
@@ -304,7 +411,7 @@ const REMOTE_ACTION_DEADLINES_MS = (() => {
   }
   return Object.freeze(values as Record<string, number>);
 })();
-const LOCAL_TOOLS = ["bash"] as const;
+const LOCAL_TOOLS = ["bash", "output_read"] as const;
 const extensionTools = [...REMOTE_TOOLS, ...LOCAL_TOOLS].sort();
 const fullAllowlist = requiredEnvironment("PMW_TOOL_ALLOWLIST", 8_192).split(",").sort();
 if (
@@ -465,20 +572,381 @@ function registerRemote(pi: ExtensionAPI, definition: RemoteDefinition) {
   });
 }
 
+type ToolOutputKind = "stdout" | "stderr" | "result";
+
+type ToolOutputReceipt = {
+  output_ref: string;
+  path: string;
+  sha256: string;
+  bytes: number;
+};
+
+const TOOL_OUTPUT_REF_RE = /^tool-output\/([0-9a-f]{32})\/(stdout|stderr|result)\/sha256\/([0-9a-f]{64})$/;
+let retainedToolOutputBytes = 0;
+
+function toolOutputFilename(outputId: string, kind: ToolOutputKind): string {
+  return kind === "result"
+    ? `result-${outputId}.bin`
+    : `bash-${outputId}.${kind}`;
+}
+
+function writeAll(descriptor: number, value: Buffer): void {
+  let offset = 0;
+  while (offset < value.length) {
+    const written = writeSync(descriptor, value, offset, value.length - offset);
+    if (written <= 0) throw new ToolBridgeError("TOOL_OUTPUT_WRITE_FAILED");
+    offset += written;
+  }
+}
+
+const TOOL_OUTPUT_AUDIT_SCHEMA = "PMW_FRONTIER_TOOL_OUTPUT_CAPTURE_AUDIT_1";
+const TOOL_OUTPUT_AUDIT_DOMAIN = Buffer.from(
+  "PMW_FRONTIER_TOOL_OUTPUT_CAPTURE_AUDIT_1\0", "utf8",
+);
+
+class ToolOutputRetentionAudit {
+  private descriptor: number | undefined;
+  private sequence = 0;
+  private previousRecordSha256 = "0".repeat(64);
+
+  constructor(private readonly path: string, descriptor: number) {
+    this.descriptor = descriptor;
+    try {
+      const metadata = fstatSync(this.descriptor);
+      if (!metadata.isFile() || metadata.nlink !== 1
+        || (process.getuid !== undefined && metadata.uid !== process.getuid())) {
+        throw new ToolBridgeError("TOOL_OUTPUT_AUDIT_FILE_UNSAFE");
+      }
+      this.appendBatch([{ event: "AUDIT_OPEN", kind: null, receipt: null }]);
+    } catch (error) {
+      try { closeSync(descriptor); } catch { /* no-op */ }
+      this.descriptor = undefined;
+      if (error instanceof ToolBridgeError) throw error;
+      throw new ToolBridgeError("TOOL_OUTPUT_AUDIT_OPEN_FAILED");
+    }
+  }
+
+  private appendBatch(rows: readonly {
+    event: "AUDIT_OPEN" | "CAPTURE_COMMITTED";
+    kind: ToolOutputKind | null;
+    receipt: ToolOutputReceipt | null;
+  }[]): void {
+    if (this.descriptor === undefined || rows.length < 1 || rows.length > 2) {
+      throw new ToolBridgeError("TOOL_OUTPUT_AUDIT_SEQUENCE_INVALID");
+    }
+    let sequence = this.sequence;
+    let previousRecordSha256 = this.previousRecordSha256;
+    const encodedRows: Buffer[] = [];
+    for (const row of rows) {
+      const core = {
+        bytes: row.receipt?.bytes ?? null,
+        campaign_id: CAMPAIGN_ID,
+        event: row.event,
+        kind: row.kind,
+        life_id: LIFE_ID,
+        output_ref: row.receipt?.output_ref ?? null,
+        path: row.receipt?.path ?? null,
+        previous_record_sha256: previousRecordSha256,
+        recorded_at_unix_ms: Date.now(),
+        schema: TOOL_OUTPUT_AUDIT_SCHEMA,
+        sequence,
+        sha256: row.receipt?.sha256 ?? null,
+      };
+      const recordSha256 = createHash("sha256")
+        .update(TOOL_OUTPUT_AUDIT_DOMAIN)
+        .update(canonicalJson(core), "utf8")
+        .digest("hex");
+      encodedRows.push(Buffer.from(
+        `${canonicalJson({ ...core, record_sha256: recordSha256 })}\n`, "utf8",
+      ));
+      previousRecordSha256 = recordSha256;
+      sequence += 1;
+    }
+    try {
+      writeAll(this.descriptor, Buffer.concat(encodedRows));
+      fsyncSync(this.descriptor);
+    } catch {
+      throw new ToolBridgeError("TOOL_OUTPUT_AUDIT_WRITE_FAILED");
+    }
+    this.previousRecordSha256 = previousRecordSha256;
+    this.sequence = sequence;
+  }
+
+  commitBatch(rows: readonly { kind: ToolOutputKind; receipt: ToolOutputReceipt }[]): void {
+    this.appendBatch(rows.map((row) => ({
+      event: "CAPTURE_COMMITTED" as const,
+      kind: row.kind,
+      receipt: row.receipt,
+    })));
+  }
+}
+
+const TOOL_OUTPUT_AUDIT = new ToolOutputRetentionAudit(
+  TOOL_OUTPUT_AUDIT_PATH,
+  TOOL_OUTPUT_AUDIT_DESCRIPTOR,
+);
+
+class ToolOutputCapture {
+  readonly outputId: string;
+  readonly kind: ToolOutputKind;
+  readonly path: string;
+  private descriptor: number | undefined;
+  private readonly digest = createHash("sha256");
+  private byteCount = 0;
+  private closed = false;
+
+  constructor(kind: ToolOutputKind, outputId = randomBytes(16).toString("hex")) {
+    if (!/^[0-9a-f]{32}$/.test(outputId)) {
+      throw new ToolBridgeError("TOOL_OUTPUT_CONFIGURATION_ERROR");
+    }
+    this.outputId = outputId;
+    this.kind = kind;
+    this.path = join(TOOL_OUTPUT_DIR, toolOutputFilename(outputId, kind));
+    try {
+      this.descriptor = openSync(
+        this.path,
+        fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL
+          | fsConstants.O_NOFOLLOW,
+        0o600,
+      );
+      fchmodSync(this.descriptor, 0o600);
+      const metadata = fstatSync(this.descriptor);
+      if (!metadata.isFile() || metadata.nlink !== 1
+        || (process.getuid !== undefined && metadata.uid !== process.getuid())) {
+        throw new ToolBridgeError("TOOL_OUTPUT_FILE_UNSAFE");
+      }
+    } catch (error) {
+      try { if (this.descriptor !== undefined) closeSync(this.descriptor); } catch { /* no-op */ }
+      try { unlinkSync(this.path); } catch { /* no-op */ }
+      if (error instanceof ToolBridgeError) throw error;
+      throw new ToolBridgeError("TOOL_OUTPUT_OPEN_FAILED");
+    }
+  }
+
+  append(value: Buffer): void {
+    if (this.closed) throw new ToolBridgeError("TOOL_OUTPUT_ALREADY_CLOSED");
+    if (this.descriptor === undefined) throw new ToolBridgeError("TOOL_OUTPUT_FILE_UNSAFE");
+    if (value.length === 0) return;
+    if (this.byteCount + value.length > WORKSPACE_MAXIMUM_FILE_BYTES) {
+      throw new ToolBridgeError("TOOL_OUTPUT_FILE_LIMIT_EXCEEDED");
+    }
+    if (retainedToolOutputBytes + value.length
+      > MAXIMUM_RETAINED_TOOL_OUTPUT_BYTES_PER_LIFE) {
+      throw new ToolBridgeError("TOOL_OUTPUT_LIFE_LIMIT_EXCEEDED");
+    }
+    try {
+      let offset = 0;
+      while (offset < value.length) {
+        const written = writeSync(
+          this.descriptor, value, offset, value.length - offset,
+        );
+        if (written <= 0) throw new ToolBridgeError("TOOL_OUTPUT_WRITE_FAILED");
+        // Account each physically completed write immediately.  If a later
+        // write fails, discard() can release only bytes it actually removes;
+        // the live per-life ceiling therefore never under-counts a partial
+        // file left behind by a filesystem error.
+        this.digest.update(value.subarray(offset, offset + written));
+        this.byteCount += written;
+        retainedToolOutputBytes += written;
+        offset += written;
+      }
+    } catch (error) {
+      if (error instanceof ToolBridgeError) throw error;
+      throw new ToolBridgeError("TOOL_OUTPUT_WRITE_FAILED");
+    }
+  }
+
+  finishUncommitted(): ToolOutputReceipt {
+    if (this.closed) throw new ToolBridgeError("TOOL_OUTPUT_ALREADY_CLOSED");
+    if (this.descriptor === undefined) throw new ToolBridgeError("TOOL_OUTPUT_FILE_UNSAFE");
+    this.closed = true;
+    try {
+      fsyncSync(this.descriptor);
+      closeSync(this.descriptor);
+      this.descriptor = undefined;
+      const sha256 = this.digest.digest("hex");
+      const relativePath = relative(WORKSPACE, this.path);
+      if (relativePath.startsWith("..") || isAbsolute(relativePath)
+        || basename(this.path) !== toolOutputFilename(this.outputId, this.kind)
+        || dirname(this.path) !== TOOL_OUTPUT_DIR) {
+        throw new ToolBridgeError("TOOL_OUTPUT_PATH_INVALID");
+      }
+      const receipt = {
+        output_ref: `tool-output/${this.outputId}/${this.kind}/sha256/${sha256}`,
+        path: relativePath,
+        sha256,
+        bytes: this.byteCount,
+      };
+      return receipt;
+    } catch (error) {
+      if (this.descriptor !== undefined) {
+        try { closeSync(this.descriptor); } catch { /* already closed */ }
+        this.descriptor = undefined;
+      }
+      if (error instanceof ToolBridgeError) throw error;
+      throw new ToolBridgeError("TOOL_OUTPUT_FINALIZE_FAILED");
+    }
+  }
+
+  discard(): void {
+    if (!this.closed) {
+      this.closed = true;
+      if (this.descriptor !== undefined) {
+        try { closeSync(this.descriptor); } catch { /* no-op */ }
+        this.descriptor = undefined;
+      }
+    }
+    let removed = false;
+    try {
+      unlinkSync(this.path);
+      removed = true;
+    } catch { /* retain a conservative live byte charge */ }
+    if (removed) {
+      retainedToolOutputBytes -= this.byteCount;
+      this.byteCount = 0;
+    }
+  }
+}
+
+function persistToolOutput(kind: ToolOutputKind, value: Buffer): ToolOutputReceipt {
+  const capture = new ToolOutputCapture(kind);
+  try {
+    capture.append(value);
+    const receipt = capture.finishUncommitted();
+    TOOL_OUTPUT_AUDIT.commitBatch([{ kind, receipt }]);
+    return receipt;
+  } catch (error) {
+    capture.discard();
+    throw error;
+  }
+}
+
+function outputPathFromRef(outputRef: string): { path: string; sha256: string } {
+  const matched = TOOL_OUTPUT_REF_RE.exec(outputRef);
+  if (matched === null) throw new ToolBridgeError("MALFORMED_ARGUMENTS");
+  const [, outputId, rawKind, sha256] = matched;
+  const kind = rawKind as ToolOutputKind;
+  const path = join(TOOL_OUTPUT_DIR, toolOutputFilename(outputId, kind));
+  if (dirname(path) !== TOOL_OUTPUT_DIR || basename(path) !== toolOutputFilename(outputId, kind)) {
+    throw new ToolBridgeError("TOOL_OUTPUT_PATH_INVALID");
+  }
+  return { path, sha256 };
+}
+
+function readVerifiedToolOutput(
+  outputRef: string, offset: number, maximumBytes: number,
+): { receipt: ToolOutputReceipt; value: Buffer; nextOffset: number | null } {
+  if (!Number.isSafeInteger(offset) || offset < 0
+    || !Number.isSafeInteger(maximumBytes) || maximumBytes < 1
+    || maximumBytes > TOOL_OUTPUT_READ_MAXIMUM_BYTES) {
+    throw new ToolBridgeError("MALFORMED_ARGUMENTS");
+  }
+  const resolved = outputPathFromRef(outputRef);
+  let descriptor: number | undefined;
+  try {
+    descriptor = openSync(resolved.path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+    const before = fstatSync(descriptor);
+    if (!before.isFile() || before.nlink !== 1 || before.size > WORKSPACE_MAXIMUM_FILE_BYTES
+      || (process.getuid !== undefined && before.uid !== process.getuid())
+      || offset > before.size) {
+      throw new ToolBridgeError("TOOL_OUTPUT_FILE_UNSAFE");
+    }
+    const digest = createHash("sha256");
+    const hashBuffer = Buffer.allocUnsafe(65_536);
+    let hashOffset = 0;
+    while (hashOffset < before.size) {
+      const count = readSync(
+        descriptor, hashBuffer, 0,
+        Math.min(hashBuffer.length, before.size - hashOffset), hashOffset,
+      );
+      if (count <= 0) throw new ToolBridgeError("TOOL_OUTPUT_READ_FAILED");
+      digest.update(hashBuffer.subarray(0, count));
+      hashOffset += count;
+    }
+    if (digest.digest("hex") !== resolved.sha256) {
+      throw new ToolBridgeError("TOOL_OUTPUT_HASH_MISMATCH");
+    }
+    const length = Math.min(maximumBytes, before.size - offset);
+    const value = Buffer.alloc(length);
+    let readOffset = 0;
+    while (readOffset < length) {
+      const count = readSync(
+        descriptor, value, readOffset, length - readOffset, offset + readOffset,
+      );
+      if (count <= 0) throw new ToolBridgeError("TOOL_OUTPUT_READ_FAILED");
+      readOffset += count;
+    }
+    const after = fstatSync(descriptor);
+    if (after.dev !== before.dev || after.ino !== before.ino || after.size !== before.size
+      || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs) {
+      throw new ToolBridgeError("TOOL_OUTPUT_CHANGED_DURING_READ");
+    }
+    const nextOffset = offset + length < before.size ? offset + length : null;
+    return {
+      receipt: {
+        output_ref: outputRef,
+        path: relative(WORKSPACE, resolved.path),
+        sha256: resolved.sha256,
+        bytes: before.size,
+      },
+      value,
+      nextOffset,
+    };
+  } catch (error) {
+    if (error instanceof ToolBridgeError) throw error;
+    throw new ToolBridgeError("TOOL_OUTPUT_READ_FAILED");
+  } finally {
+    if (descriptor !== undefined) {
+      try { closeSync(descriptor); } catch { /* no-op */ }
+    }
+  }
+}
+
+class BoundedTail {
+  private value = Buffer.alloc(0);
+  constructor(private readonly maximumBytes: number) {}
+
+  append(chunk: Buffer): void {
+    if (chunk.length === 0) return;
+    const combined = Buffer.concat([this.value, chunk]);
+    this.value = combined.length <= this.maximumBytes
+      ? combined
+      : combined.subarray(combined.length - this.maximumBytes);
+  }
+
+  bytes(): Buffer {
+    return this.value;
+  }
+}
+
 type BashResult = {
   state: string;
   exit_code: number | null;
   signal: string | null;
   elapsed_ms: number;
+  command_sha256: string;
   stdout: string;
   stderr: string;
   stdout_bytes: number;
   stderr_bytes: number;
+  stdout_captured_bytes: number;
+  stderr_captured_bytes: number;
+  stdout_sha256: string;
+  stderr_sha256: string;
+  stdout_ref: string;
+  stderr_ref: string;
+  stdout_path: string;
+  stderr_path: string;
+  stdout_projection_truncated: boolean;
+  stderr_projection_truncated: boolean;
+  capture_complete: boolean;
   output_truncated: boolean;
   process_tree_cleanup: boolean;
 };
 
-async function runBash(command: string, timeoutMs: number, signal?: AbortSignal): Promise<BashResult> {
+async function runBash(
+  command: string, timeoutMs: number, signal?: AbortSignal,
+): Promise<BashResult> {
   if (Buffer.byteLength(command, "utf8") > 65_536 || command.includes("\0")) {
     throw new ToolBridgeError("MALFORMED_ARGUMENTS");
   }
@@ -487,44 +955,70 @@ async function runBash(command: string, timeoutMs: number, signal?: AbortSignal)
   }
   if (signal?.aborted) throw new ToolBridgeError("ABORTED");
   const started = Date.now();
+  const outputId = randomBytes(16).toString("hex");
+  const stdoutCapture = new ToolOutputCapture("stdout", outputId);
+  let stderrCapture: ToolOutputCapture;
+  try {
+    stderrCapture = new ToolOutputCapture("stderr", outputId);
+  } catch (error) {
+    stdoutCapture.discard();
+    throw error;
+  }
   return await new Promise<BashResult>((resolvePromise, rejectPromise) => {
-    const stdout: Buffer[] = [];
-    const stderr: Buffer[] = [];
+    const stdoutTail = new BoundedTail(BASH_PROJECTION_BYTES_PER_STREAM);
+    const stderrTail = new BoundedTail(BASH_PROJECTION_BYTES_PER_STREAM);
     let stdoutBytes = 0;
     let stderrBytes = 0;
+    let stdoutCapturedBytes = 0;
+    let stderrCapturedBytes = 0;
     let retained = 0;
     let outputExceeded = false;
+    let storageFailed = false;
     let timedOut = false;
     let aborted = false;
     let processTreeCleanup = false;
     let terminal = false;
     let graceTimer: NodeJS.Timeout | undefined;
-    const child = spawn(
-      "/usr/bin/sandbox-exec",
-      ["-f", SANDBOX_PROFILE, "/bin/zsh", "-f", "-c", command],
-      {
-        cwd: WORKSPACE,
-        detached: true,
-        stdio: ["ignore", "pipe", "pipe"],
-        env: {
-          HOME: BASH_HOME,
-          TMPDIR: BASH_TMPDIR,
-          PATH: `${COMPUTE_KIT_BIN}:/Users/ycz/.elan/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`,
-          ELAN_HOME: "/Users/ycz/.elan",
-          LANG: "C.UTF-8",
-          LC_ALL: "C.UTF-8",
-          GIT_TERMINAL_PROMPT: "0",
-          PIP_DISABLE_PIP_VERSION_CHECK: "1",
-          PYTHONDONTWRITEBYTECODE: "1",
-          PYTHONPATH: COMPUTE_KIT_SITE_PACKAGES,
-          PYTHONNOUSERSITE: "1",
-          PYTHONSAFEPATH: "1",
-          PMW_COMPUTE_KIT_ROOT: COMPUTE_KIT_BIN.replace(/\/bin$/, ""),
-          WORKSPACE,
-          LEAN_PROJECT,
+    let child;
+    try {
+      child = spawn(
+        "/usr/bin/sandbox-exec",
+        ["-f", SANDBOX_PROFILE, "/bin/zsh", "-f", "-c", command],
+        {
+          cwd: WORKSPACE,
+          detached: true,
+          stdio: ["ignore", "pipe", "pipe"],
+          env: {
+            HOME: BASH_HOME,
+            TMPDIR: BASH_TMPDIR,
+            XDG_CACHE_HOME: join(RUNTIME_CACHE_ROOT, "xdg"),
+            CLANG_MODULE_CACHE_PATH: join(RUNTIME_CACHE_ROOT, "clang-module-cache"),
+            SWIFT_MODULECACHE_PATH: join(RUNTIME_CACHE_ROOT, "swift-module-cache"),
+            SWIFTPM_MODULECACHE_OVERRIDE: join(RUNTIME_CACHE_ROOT, "swiftpm-module-cache"),
+            PATH: `${COMPUTE_KIT_BIN}:/Users/ycz/.elan/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`,
+            ELAN_HOME: "/Users/ycz/.elan",
+            LANG: "C.UTF-8",
+            LC_ALL: "C.UTF-8",
+            GIT_TERMINAL_PROMPT: "0",
+            PIP_DISABLE_PIP_VERSION_CHECK: "1",
+            PYTHONDONTWRITEBYTECODE: "1",
+            PYTHONPATH: COMPUTE_KIT_SITE_PACKAGES,
+            PYTHONNOUSERSITE: "1",
+            PYTHONSAFEPATH: "1",
+            PMW_COMPUTE_KIT_ROOT: COMPUTE_KIT_BIN.replace(/\/bin$/, ""),
+            PMW_RUNTIME_CACHE_ROOT: RUNTIME_CACHE_ROOT,
+            PI_LEAN_TOOLS_CACHE_DIR: join(RUNTIME_CACHE_ROOT, "pi-lean-tools"),
+            WORKSPACE,
+            LEAN_PROJECT,
+          },
         },
-      },
-    );
+      );
+    } catch {
+      stdoutCapture.discard();
+      stderrCapture.discard();
+      rejectPromise(new ToolBridgeError("BASH_SPAWN_FAILED"));
+      return;
+    }
     const killGroup = (force: boolean) => {
       if (child.pid === undefined) return false;
       try {
@@ -539,22 +1033,39 @@ async function runBash(command: string, timeoutMs: number, signal?: AbortSignal)
         graceTimer = setTimeout(() => killGroup(true), 2_000);
       }
     };
-    const append = (chunk: Buffer, destination: Buffer[], stream: "stdout" | "stderr") => {
+    const append = (chunk: Buffer, stream: "stdout" | "stderr") => {
       if (stream === "stdout") stdoutBytes += chunk.length;
       else stderrBytes += chunk.length;
+      if (storageFailed) {
+        terminate();
+        return;
+      }
       const room = Math.max(0, BASH_OUTPUT_CAP - retained);
       if (room > 0) {
         const kept = chunk.subarray(0, room);
-        destination.push(kept);
-        retained += kept.length;
+        try {
+          if (stream === "stdout") {
+            stdoutCapture.append(kept);
+            stdoutTail.append(kept);
+            stdoutCapturedBytes += kept.length;
+          } else {
+            stderrCapture.append(kept);
+            stderrTail.append(kept);
+            stderrCapturedBytes += kept.length;
+          }
+          retained += kept.length;
+        } catch {
+          storageFailed = true;
+          terminate();
+        }
       }
       if (chunk.length > room && !outputExceeded) {
         outputExceeded = true;
         terminate();
       }
     };
-    child.stdout?.on("data", (chunk: Buffer) => append(chunk, stdout, "stdout"));
-    child.stderr?.on("data", (chunk: Buffer) => append(chunk, stderr, "stderr"));
+    child.stdout?.on("data", (chunk: Buffer) => append(chunk, "stdout"));
+    child.stderr?.on("data", (chunk: Buffer) => append(chunk, "stderr"));
     const timeout = setTimeout(() => { timedOut = true; terminate(); }, timeoutMs);
     const abort = () => { aborted = true; terminate(); };
     signal?.addEventListener("abort", abort, { once: true });
@@ -564,6 +1075,8 @@ async function runBash(command: string, timeoutMs: number, signal?: AbortSignal)
       clearTimeout(timeout);
       if (graceTimer !== undefined) clearTimeout(graceTimer);
       signal?.removeEventListener("abort", abort);
+      stdoutCapture.discard();
+      stderrCapture.discard();
       rejectPromise(new ToolBridgeError("BASH_SPAWN_FAILED"));
     });
     child.once("exit", () => {
@@ -579,22 +1092,372 @@ async function runBash(command: string, timeoutMs: number, signal?: AbortSignal)
       clearTimeout(timeout);
       if (graceTimer !== undefined) clearTimeout(graceTimer);
       signal?.removeEventListener("abort", abort);
+      if (storageFailed) {
+        stdoutCapture.discard();
+        stderrCapture.discard();
+        rejectPromise(new ToolBridgeError("BASH_OUTPUT_STORAGE_FAILED"));
+        return;
+      }
       const state = aborted ? "ABORTED" : timedOut ? "TIMEOUT"
         : outputExceeded ? "OUTPUT_LIMIT_EXCEEDED" : exitCode === 0 ? "COMPLETED" : "FAILED";
-      resolvePromise({
-        state,
-        exit_code: exitCode,
-        signal: exitSignal,
-        elapsed_ms: Math.max(0, Date.now() - started),
-        stdout: Buffer.concat(stdout).toString("utf8"),
-        stderr: Buffer.concat(stderr).toString("utf8"),
-        stdout_bytes: stdoutBytes,
-        stderr_bytes: stderrBytes,
-        output_truncated: outputExceeded,
-        process_tree_cleanup: processTreeCleanup,
-      });
+      try {
+        const stdoutReceipt = stdoutCapture.finishUncommitted();
+        const stderrReceipt = stderrCapture.finishUncommitted();
+        TOOL_OUTPUT_AUDIT.commitBatch([
+          { kind: "stdout", receipt: stdoutReceipt },
+          { kind: "stderr", receipt: stderrReceipt },
+        ]);
+        const stdoutProjection = stdoutTail.bytes();
+        const stderrProjection = stderrTail.bytes();
+        resolvePromise({
+          state,
+          exit_code: exitCode,
+          signal: exitSignal,
+          elapsed_ms: Math.max(0, Date.now() - started),
+          command_sha256: createHash("sha256").update(command, "utf8").digest("hex"),
+          stdout: stdoutProjection.toString("utf8"),
+          stderr: stderrProjection.toString("utf8"),
+          stdout_bytes: stdoutBytes,
+          stderr_bytes: stderrBytes,
+          stdout_captured_bytes: stdoutReceipt.bytes,
+          stderr_captured_bytes: stderrReceipt.bytes,
+          stdout_sha256: stdoutReceipt.sha256,
+          stderr_sha256: stderrReceipt.sha256,
+          stdout_ref: stdoutReceipt.output_ref,
+          stderr_ref: stderrReceipt.output_ref,
+          stdout_path: stdoutReceipt.path,
+          stderr_path: stderrReceipt.path,
+          stdout_projection_truncated: stdoutCapturedBytes > stdoutProjection.length,
+          stderr_projection_truncated: stderrCapturedBytes > stderrProjection.length,
+          capture_complete: !outputExceeded
+            && stdoutBytes === stdoutReceipt.bytes && stderrBytes === stderrReceipt.bytes,
+          output_truncated: outputExceeded,
+          process_tree_cleanup: processTreeCleanup,
+        });
+      } catch (error) {
+        stdoutCapture.discard();
+        stderrCapture.discard();
+        rejectPromise(error instanceof ToolBridgeError
+          ? error : new ToolBridgeError("BASH_OUTPUT_FINALIZE_FAILED"));
+      }
     });
   });
+}
+
+function serializeBoundedBashResult(value: BashResult): string {
+  const selected = { ...value };
+  let encoded = canonicalJson(selected);
+  while (textToolContentBytes(encoded) > TOOL_RESULT_CONTEXT_MAXIMUM_BYTES
+    && (selected.stdout.length > 0 || selected.stderr.length > 0)) {
+    if (Buffer.byteLength(selected.stdout, "utf8")
+      >= Buffer.byteLength(selected.stderr, "utf8")) {
+      selected.stdout = selected.stdout.slice(Math.max(1, Math.ceil(selected.stdout.length / 4)));
+      selected.stdout_projection_truncated = true;
+    } else {
+      selected.stderr = selected.stderr.slice(Math.max(1, Math.ceil(selected.stderr.length / 4)));
+      selected.stderr_projection_truncated = true;
+    }
+    encoded = canonicalJson(selected);
+  }
+  if (textToolContentBytes(encoded) > TOOL_RESULT_CONTEXT_MAXIMUM_BYTES) {
+    throw new ToolBridgeError("BASH_RESULT_PROJECTION_LIMIT_EXCEEDED");
+  }
+  return encoded;
+}
+
+function outputReadResult(
+  outputRef: string,
+  offset: number,
+  maximumBytes: number,
+  encoding: "utf8" | "base64",
+): Record<string, unknown> {
+  const selected = readVerifiedToolOutput(outputRef, offset, maximumBytes);
+  let value = selected.value;
+  let result: Record<string, unknown>;
+  while (true) {
+    const returnedBytes = value.length;
+    const nextOffset = offset + returnedBytes < selected.receipt.bytes
+      ? offset + returnedBytes : null;
+    result = {
+      state: "SLICE",
+      output_ref: selected.receipt.output_ref,
+      path: selected.receipt.path,
+      sha256: selected.receipt.sha256,
+      total_bytes: selected.receipt.bytes,
+      offset_bytes: offset,
+      returned_bytes: returnedBytes,
+      next_offset_bytes: nextOffset,
+      eof: nextOffset === null,
+      encoding,
+      data: encoding === "base64" ? value.toString("base64") : value.toString("utf8"),
+    };
+    if (textToolContentBytes(canonicalJson(result))
+      <= TOOL_RESULT_CONTEXT_MAXIMUM_BYTES) break;
+    if (value.length === 0) throw new ToolBridgeError("OUTPUT_READ_RESULT_LIMIT_EXCEEDED");
+    value = value.subarray(0, Math.floor(value.length / 2));
+  }
+  return result;
+}
+
+type BoundedToolUsage = {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  cacheWrite1h?: number;
+  reasoning?: number;
+  totalTokens: number;
+  cost: {
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+    total: number;
+  };
+};
+
+function boundedToolUsage(value: unknown): {
+  value: BoundedToolUsage | undefined;
+  valid: boolean;
+} {
+  if (value === undefined) return { value: undefined, valid: true };
+  const zero: BoundedToolUsage = {
+    input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+  };
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return { value: zero, valid: false };
+  }
+  const selected = value as Record<string, unknown>;
+  const cost = selected.cost;
+  if (typeof cost !== "object" || cost === null || Array.isArray(cost)) {
+    return { value: zero, valid: false };
+  }
+  const selectedCost = cost as Record<string, unknown>;
+  const finiteNonnegative = (item: unknown): item is number =>
+    typeof item === "number" && Number.isFinite(item) && item >= 0;
+  if (
+    !["input", "output", "cacheRead", "cacheWrite", "totalTokens"]
+      .every((key) => finiteNonnegative(selected[key]))
+    || !["input", "output", "cacheRead", "cacheWrite", "total"]
+      .every((key) => finiteNonnegative(selectedCost[key]))
+    || (selected.cacheWrite1h !== undefined
+      && !finiteNonnegative(selected.cacheWrite1h))
+    || (selected.reasoning !== undefined && !finiteNonnegative(selected.reasoning))
+  ) {
+    return { value: zero, valid: false };
+  }
+  return {
+    value: {
+      input: selected.input as number,
+      output: selected.output as number,
+      cacheRead: selected.cacheRead as number,
+      cacheWrite: selected.cacheWrite as number,
+      ...(selected.cacheWrite1h === undefined
+        ? {} : { cacheWrite1h: selected.cacheWrite1h as number }),
+      ...(selected.reasoning === undefined
+        ? {} : { reasoning: selected.reasoning as number }),
+      totalTokens: selected.totalTokens as number,
+      cost: {
+        input: selectedCost.input as number,
+        output: selectedCost.output as number,
+        cacheRead: selectedCost.cacheRead as number,
+        cacheWrite: selectedCost.cacheWrite as number,
+        total: selectedCost.total as number,
+      },
+    },
+    valid: true,
+  };
+}
+
+function persistedToolResultBytes(
+  event: {
+    toolCallId: string;
+    toolName: string;
+  },
+  content: unknown,
+  details: unknown,
+  isError: boolean,
+  usage: BoundedToolUsage | undefined,
+): number {
+  const message = {
+    role: "toolResult",
+    toolCallId: event.toolCallId,
+    toolName: event.toolName,
+    content,
+    details,
+    ...(usage === undefined ? {} : { usage }),
+    isError,
+    // Same decimal width as contemporary epoch-millisecond session entries.
+    timestamp: 9_999_999_999_999,
+  };
+  const encoded = JSON.stringify(message);
+  if (typeof encoded !== "string") {
+    throw new ToolBridgeError("TOOL_RESULT_NOT_SERIALIZABLE");
+  }
+  return Buffer.byteLength(encoded, "utf8");
+}
+
+function toolResultPayload(event: {
+  content: unknown;
+  details: unknown;
+  isError: boolean;
+  usage: unknown;
+}, safeContent: unknown[]): {
+  bytes: Buffer;
+  mediaType: "application/vnd.pi.tool-result-projection-source+json";
+} {
+  const encoded = JSON.stringify({
+    schema: "PMW_FRONTIER_TOOL_RESULT_PROJECTION_SOURCE_1",
+    content: safeContent,
+    content_was_normalized: event.content !== safeContent,
+    details: event.details === undefined ? null : event.details,
+    details_was_undefined: event.details === undefined,
+    is_error: event.isError,
+    usage: event.usage === undefined ? null : event.usage,
+    usage_was_undefined: event.usage === undefined,
+  });
+  if (typeof encoded !== "string") {
+    throw new ToolBridgeError("TOOL_RESULT_NOT_SERIALIZABLE");
+  }
+  return {
+    bytes: Buffer.from(encoded, "utf8"),
+    mediaType: "application/vnd.pi.tool-result-projection-source+json",
+  };
+}
+
+type PersistedToolResultMessage = Record<string, unknown> & {
+  role: "toolResult";
+};
+
+function exactJsonBuffer(value: unknown): Buffer {
+  const encoded = JSON.stringify(value);
+  if (typeof encoded !== "string") {
+    throw new ToolBridgeError("TOOL_RESULT_NOT_SERIALIZABLE");
+  }
+  return Buffer.from(encoded, "utf8");
+}
+
+function boundedToolResultIdentity(
+  value: unknown,
+  label: "call" | "tool",
+): { value: string; exact: boolean } {
+  if (typeof value === "string" && Buffer.byteLength(value, "utf8") <= 128) {
+    return { value, exact: true };
+  }
+  let digestInput: Buffer;
+  try {
+    digestInput = exactJsonBuffer(value);
+  } catch {
+    digestInput = Buffer.from(typeof value, "utf8");
+  }
+  return {
+    value: `pmw-${label}/sha256/${createHash("sha256").update(digestInput).digest("hex")}`,
+    exact: false,
+  };
+}
+
+function compactMessageEndFailure(state: string, ctx: {
+  abort(): void;
+}): { message: PersistedToolResultMessage } {
+  try { ctx.abort(); } catch { /* the fixed compact replacement still follows */ }
+  return {
+    message: {
+      role: "toolResult",
+      toolCallId: "pmw-call/projection-failure",
+      toolName: "pmw-tool-result-projection",
+      content: [{
+        type: "text",
+        text: JSON.stringify({ state }),
+      }],
+      details: {
+        action: "tool_result_projection",
+        schema: "PMW_FRONTIER_TOOL_RESULT_PROJECTION_1",
+        stage: "message_end",
+        state,
+      },
+      isError: true,
+      timestamp: 9_999_999_999_999,
+    },
+  };
+}
+
+function projectedToolResultMessage(
+  source: PersistedToolResultMessage,
+  receipt: ToolOutputReceipt,
+  sourceBytes: number,
+  state: "TOOL_RESULT_EXTERNALIZED" | "CONTEXT_RESERVE_EXHAUSTED",
+  effectiveMaximum: number,
+): { message: PersistedToolResultMessage; identityExact: boolean } {
+  const callIdentity = boundedToolResultIdentity(source.toolCallId, "call");
+  const toolIdentity = boundedToolResultIdentity(source.toolName, "tool");
+  const sourceIsError = typeof source.isError === "boolean" ? source.isError : true;
+  const timestamp = typeof source.timestamp === "number"
+    && Number.isSafeInteger(source.timestamp)
+    && source.timestamp >= 0
+    && source.timestamp <= 9_999_999_999_999
+    ? source.timestamp : 9_999_999_999_999;
+  const summary = {
+    state,
+    tool_name: toolIdentity.value,
+    source_is_error: sourceIsError,
+    source_media_type: "application/vnd.pi.tool-result-message+json",
+    source_message_bytes: sourceBytes,
+    stored_bytes: receipt.bytes,
+    sha256: receipt.sha256,
+    output_ref: receipt.output_ref,
+    path: receipt.path,
+    read_instruction: "Use output_read with output_ref and bounded byte offsets.",
+  };
+  const details = {
+    action: "tool_result_projection",
+    schema: "PMW_FRONTIER_TOOL_RESULT_PROJECTION_1",
+    stage: "message_end",
+    state,
+    output_ref: receipt.output_ref,
+    source_message_bytes: sourceBytes,
+    stored_bytes: receipt.bytes,
+  };
+  let message: PersistedToolResultMessage = {
+    role: "toolResult",
+    toolCallId: callIdentity.value,
+    toolName: toolIdentity.value,
+    content: [{ type: "text", text: canonicalJson(summary) }],
+    details,
+    isError: state === "CONTEXT_RESERVE_EXHAUSTED" || sourceIsError,
+    timestamp,
+  };
+  if (exactJsonBuffer(message).length > effectiveMaximum) {
+    message = {
+      role: "toolResult",
+      toolCallId: callIdentity.value,
+      toolName: toolIdentity.value,
+      content: [{
+        type: "text",
+        text: canonicalJson({
+          state,
+          output_ref: receipt.output_ref,
+          sha256: receipt.sha256,
+        }),
+      }],
+      details: {
+        action: "tool_result_projection",
+        schema: "PMW_FRONTIER_TOOL_RESULT_PROJECTION_1",
+        stage: "message_end",
+        state,
+        output_ref: receipt.output_ref,
+      },
+      isError: state === "CONTEXT_RESERVE_EXHAUSTED" || sourceIsError,
+      timestamp,
+    };
+  }
+  if (exactJsonBuffer(message).length > effectiveMaximum) {
+    throw new ToolBridgeError("TOOL_RESULT_PROJECTION_LIMIT_EXCEEDED");
+  }
+  return {
+    message,
+    identityExact: callIdentity.exact && toolIdentity.exact,
+  };
 }
 
 export default function registerFrontierTools(pi: ExtensionAPI) {
@@ -606,6 +1469,208 @@ export default function registerFrontierTools(pi: ExtensionAPI) {
     // way for a pinned hook to prevent an unaccounted or over-budget HTTP call.
     process.exit(exitCode);
   };
+  pi.on("tool_result", async (event, ctx) => {
+    const usage = boundedToolUsage(event.usage);
+    const compactFailure = (state: string) => {
+      try { ctx.abort(); } catch { /* bounded fail-closed result still follows */ }
+      const details = {
+        action: "tool_result_projection",
+        schema: "PMW_FRONTIER_TOOL_RESULT_PROJECTION_1",
+        state,
+      };
+      return {
+        content: [{
+          type: "text" as const,
+          text: canonicalJson({ state, tool_name: event.toolName }),
+        }],
+        details,
+        ...(usage.value === undefined ? {} : { usage: usage.value }),
+        isError: true,
+      };
+    };
+    if (!usage.valid) return compactFailure("TOOL_RESULT_USAGE_INVALID");
+
+    let contextTokens: number | null;
+    try {
+      const measured = ctx.getContextUsage();
+      contextTokens = measured?.tokens ?? null;
+    } catch {
+      return compactFailure("TOOL_RESULT_CONTEXT_MEASUREMENT_FAILED");
+    }
+    const remaining = contextTokens === null
+      ? TOOL_RESULT_CONTEXT_MAXIMUM_BYTES
+      : TOOL_RESULT_HARD_STOP_TOKENS - contextTokens
+        - TOOL_RESULT_CONTEXT_RESERVE_TOKENS;
+    const contextReserveExhausted = contextTokens !== null && remaining <= 2_048;
+    const effectiveMaximum = Math.min(
+      TOOL_RESULT_CONTEXT_MAXIMUM_BYTES,
+      Math.max(2_048, remaining),
+    );
+
+    // A non-null details value is returned even on the pass-through path.
+    // Pi's afterToolCall merge uses nullish fallback; returning undefined/null
+    // would silently restore the original, potentially multi-megabyte details.
+    const safeContent = Array.isArray(event.content) ? event.content : [];
+    const safeDetails = event.details ?? {};
+    const hasImage = safeContent.some((block) =>
+      typeof block === "object" && block !== null
+      && (block as Record<string, unknown>).type === "image"
+    );
+    try {
+      if (
+        !contextReserveExhausted
+        && !hasImage
+        && persistedToolResultBytes(
+          event, safeContent, safeDetails, event.isError, usage.value,
+        ) <= effectiveMaximum
+      ) {
+        return {
+          content: safeContent as typeof event.content,
+          details: safeDetails,
+          ...(usage.value === undefined ? {} : { usage: usage.value }),
+          isError: event.isError,
+        };
+      }
+    } catch {
+      return compactFailure("TOOL_RESULT_SERIALIZATION_FAILED");
+    }
+
+    let payload: ReturnType<typeof toolResultPayload>;
+    try {
+      payload = toolResultPayload(event, safeContent);
+      const sourceSessionBytes = persistedToolResultBytes(
+        event, safeContent, safeDetails, event.isError, usage.value,
+      );
+      const receipt = persistToolOutput("result", payload.bytes);
+      let preview = contextReserveExhausted
+        ? Buffer.alloc(0)
+        : payload.bytes.subarray(Math.max(0, payload.bytes.length - 1_024));
+      let replacement: Record<string, unknown>;
+      let encoded: string;
+      while (true) {
+        replacement = {
+          state: contextReserveExhausted
+            ? "CONTEXT_RESERVE_EXHAUSTED"
+            : "TOOL_RESULT_EXTERNALIZED",
+          tool_name: event.toolName,
+          source_is_error: event.isError,
+          source_media_type: payload.mediaType,
+          source_session_bytes: sourceSessionBytes,
+          stored_bytes: receipt.bytes,
+          sha256: receipt.sha256,
+          output_ref: receipt.output_ref,
+          path: receipt.path,
+          preview_tail: preview.toString("utf8"),
+          read_instruction: "Use output_read with output_ref and bounded byte offsets.",
+        };
+        encoded = canonicalJson(replacement);
+        const projectedDetails = {
+          action: "tool_result_projection",
+          schema: "PMW_FRONTIER_TOOL_RESULT_PROJECTION_1",
+          state: replacement.state,
+          output_ref: receipt.output_ref,
+          source_session_bytes: sourceSessionBytes,
+          stored_bytes: receipt.bytes,
+        };
+        if (persistedToolResultBytes(
+          event,
+          [{ type: "text", text: encoded }],
+          projectedDetails,
+          contextReserveExhausted || event.isError,
+          usage.value,
+        ) <= effectiveMaximum) break;
+        if (preview.length === 0) {
+          throw new ToolBridgeError("TOOL_RESULT_PROJECTION_LIMIT_EXCEEDED");
+        }
+        preview = preview.subarray(Math.ceil(preview.length / 2));
+      }
+      if (contextReserveExhausted) {
+        try { ctx.abort(); } catch { /* compact fail-closed result still follows */ }
+      }
+      return {
+        content: [{ type: "text" as const, text: encoded }],
+        details: {
+          action: "tool_result_projection",
+          schema: "PMW_FRONTIER_TOOL_RESULT_PROJECTION_1",
+          state: contextReserveExhausted
+            ? "CONTEXT_RESERVE_EXHAUSTED"
+            : "TOOL_RESULT_EXTERNALIZED",
+          output_ref: receipt.output_ref,
+          source_session_bytes: sourceSessionBytes,
+          stored_bytes: receipt.bytes,
+        },
+        ...(usage.value === undefined ? {} : { usage: usage.value }),
+        isError: contextReserveExhausted || event.isError,
+      };
+    } catch {
+      return compactFailure("TOOL_RESULT_EXTERNALIZATION_FAILED");
+    }
+  });
+  // `tool_result` is an afterToolCall hook.  Pinned pi-agent-core deliberately
+  // bypasses it for immediate failures (unknown tools, argument validation,
+  // blocked calls, and truncated assistant tool calls).  `message_end` is the
+  // last replaceable event before AgentSession appends the finalized message,
+  // so this exact-message check is the catch-all persistence boundary.
+  pi.on("message_end", async (event, ctx) => {
+    if (event.message.role !== "toolResult") return;
+    try {
+      const source = event.message as PersistedToolResultMessage;
+      const sourcePayload = exactJsonBuffer(source);
+      const content = source.content;
+      const contentIsArray = Array.isArray(content);
+      const hasImage = contentIsArray && content.some((block) =>
+        typeof block === "object" && block !== null
+        && (block as Record<string, unknown>).type === "image"
+      );
+
+      const measured = ctx.getContextUsage();
+      const measuredTokens = measured?.tokens ?? null;
+      if (measuredTokens !== null && (
+        typeof measuredTokens !== "number"
+        || !Number.isFinite(measuredTokens)
+        || measuredTokens < 0
+      )) {
+        throw new ToolBridgeError("TOOL_RESULT_CONTEXT_MEASUREMENT_FAILED");
+      }
+      const remaining = measuredTokens === null
+        ? TOOL_RESULT_CONTEXT_MAXIMUM_BYTES
+        : TOOL_RESULT_HARD_STOP_TOKENS - measuredTokens
+          - TOOL_RESULT_CONTEXT_RESERVE_TOKENS;
+      const contextReserveExhausted = measuredTokens !== null && remaining <= 2_048;
+      const effectiveMaximum = Math.min(
+        TOOL_RESULT_CONTEXT_MAXIMUM_BYTES,
+        Math.max(2_048, Math.floor(remaining)),
+      );
+
+      if (
+        contentIsArray
+        && !hasImage
+        && !contextReserveExhausted
+        && sourcePayload.length <= effectiveMaximum
+      ) {
+        return;
+      }
+
+      const receipt = persistToolOutput("result", sourcePayload);
+      const state = contextReserveExhausted
+        ? "CONTEXT_RESERVE_EXHAUSTED" as const
+        : "TOOL_RESULT_EXTERNALIZED" as const;
+      const projected = projectedToolResultMessage(
+        source, receipt, sourcePayload.length, state, effectiveMaximum,
+      );
+      if (contextReserveExhausted || !contentIsArray || !projected.identityExact) {
+        try { ctx.abort(); } catch { /* the bounded replacement still follows */ }
+      }
+      return { message: projected.message as typeof event.message };
+    } catch {
+      // ExtensionRunner logs and swallows thrown message_end errors.  Returning
+      // this fixed replacement is therefore essential: throwing here would let
+      // the original unbounded result enter agent state and session history.
+      return compactMessageEndFailure(
+        "TOOL_RESULT_MESSAGE_END_PROJECTION_FAILED", ctx,
+      ) as { message: typeof event.message };
+    }
+  });
   pi.on("agent_start", async () => {
     providerPhaseOrdinal += 1;
     if (providerPhaseOrdinal === 1) activeProviderPhase = "S0";
@@ -630,6 +1695,11 @@ export default function registerFrontierTools(pi: ExtensionAPI) {
       // attempt. Reading property descriptors avoids invoking unknown getters.
       if (isBlockedProviderPayload(event.payload)) return block();
       if (activeProviderPhase === null) return block();
+      // Pi's CLI-facing level remains `max`, but the M02-scoped models override
+      // must rewrite the actual OpenAI request payload to literal `ultra`.
+      // Check the last observable payload before the transport audit records an
+      // attempt; a missing/drifted/accessor value is aborted without dispatch.
+      if (!hasExpectedProviderReasoningEffort(event.payload)) return block();
       if (PROVIDER_AUDIT.request(activeProviderPhase) === "BLOCKED") {
         return block();
       }
@@ -657,16 +1727,60 @@ export default function registerFrontierTools(pi: ExtensionAPI) {
     executionMode: "sequential",
     label: "Bounded Research Shell",
     description:
-      "Run one foreground zsh command in the writable life workspace. The sandbox has the local compiler, Git, Python and Lean toolchains but no campaign credentials or direct network; use web_search/web_fetch/web_download for network evidence and long_job_start for extended computation. Output overflow terminates the process group and exact artifacts should be preserved with submit_artifact.",
+      "Run one foreground zsh command in the writable life workspace. The sandbox has the local compiler, Git, Python and Lean toolchains but no campaign credentials or direct network; use web_search/web_fetch/web_download for network evidence and long_job_start for extended computation. Exact captured stdout/stderr stay in protected life-local files with hashes and opaque refs; this result contains only bounded tail projections. Use output_read for another bounded slice and submit_artifact for durable cross-life research evidence. Output overflow still terminates the process group.",
     parameters: Type.Object({
       command: Type.String({ minLength: 1, maxLength: 65_536 }),
       timeout_ms: Type.Optional(Type.Integer({ minimum: 1_000, maximum: BASH_TIMEOUT_MAX_MS })),
     }, { additionalProperties: false }),
     async execute(_toolCallId, params, signal) {
       const result = await runBash(params.command, params.timeout_ms ?? BASH_TIMEOUT_DEFAULT_MS, signal);
+      const encoded = serializeBoundedBashResult(result);
       return {
-        content: [{ type: "text" as const, text: canonicalJson(result) }],
-        details: { action: "bash", state: result.state, outputTruncated: result.output_truncated },
+        content: [{ type: "text" as const, text: encoded }],
+        details: {
+          action: "bash",
+          state: result.state,
+          outputTruncated: result.output_truncated,
+          projectionBytes: textToolContentBytes(encoded),
+        },
+      };
+    },
+  });
+
+  pi.registerTool({
+    name: "output_read",
+    executionMode: "sequential",
+    label: "Read Captured Tool Output",
+    description:
+      "Read one bounded byte slice from an opaque output_ref created in this life. It cannot open arbitrary paths or peer-life output. Use returned next_offset_bytes to page; use base64 for exact binary bytes. This is context loading, not artifact admission or mathematical verification.",
+    parameters: Type.Object({
+      output_ref: Type.String({
+        pattern: "^tool-output/[0-9a-f]{32}/(stdout|stderr|result)/sha256/[0-9a-f]{64}$",
+      }),
+      offset_bytes: Type.Optional(Type.Integer({ minimum: 0, maximum: WORKSPACE_MAXIMUM_FILE_BYTES })),
+      maximum_bytes: Type.Optional(Type.Integer({
+        minimum: 1, maximum: TOOL_OUTPUT_READ_MAXIMUM_BYTES,
+      })),
+      encoding: Type.Optional(Type.Union([Type.Literal("utf8"), Type.Literal("base64")])),
+    }, { additionalProperties: false }),
+    async execute(_toolCallId, params) {
+      const result = outputReadResult(
+        params.output_ref,
+        params.offset_bytes ?? 0,
+        params.maximum_bytes ?? TOOL_OUTPUT_READ_MAXIMUM_BYTES,
+        params.encoding ?? "utf8",
+      );
+      const encoded = canonicalJson(result);
+      if (textToolContentBytes(encoded) > TOOL_RESULT_CONTEXT_MAXIMUM_BYTES) {
+        throw new ToolBridgeError("OUTPUT_READ_RESULT_LIMIT_EXCEEDED");
+      }
+      return {
+        content: [{ type: "text" as const, text: encoded }],
+        details: {
+          action: "output_read",
+          state: "SLICE",
+          projectionBytes: textToolContentBytes(encoded),
+        },
       };
     },
   });

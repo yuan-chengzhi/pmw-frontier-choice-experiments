@@ -28,14 +28,18 @@ from host.context_canary import (
     REPORT_SCHEMA as CONTEXT_REPORT_SCHEMA,
 )
 from host.context_probe import (
+    CANARY_CAPABILITY,
     CANARY_MAXIMUM_PROXY_CONNECT_REQUESTS,
+    CANARY_PROBE_THINKING_LEVEL,
     CANARY_PROVIDER_APPLICATION_METHOD,
     CANARY_PROVIDER_APPLICATION_ORIGIN,
     CANARY_PROVIDER_APPLICATION_PATH,
+    CANARY_PROVIDER_REASONING_EFFORT,
     CANARY_PROXY_CONNECT_METHOD,
     CANARY_PROXY_CONNECT_ORIGIN,
     CANARY_PROXY_CONNECT_PATH,
     CANARY_TRANSPORT_AUDIT_SCHEMA,
+    CANARY_THINKING_LEVEL_MAPPING,
     OAUTH_MINIMUM_VALIDITY_SECONDS,
     canary_runtime_pins,
     openai_codex_credential_identity,
@@ -816,6 +820,12 @@ def _context_receipt(
         set(attempt) == PASS_ATTEMPT_FIELDS
         and attempt.get("schema") == CONTEXT_ATTEMPT_SCHEMA
         and attempt.get("status") == "PASS"
+        and attempt.get("capability") == CANARY_CAPABILITY
+        and attempt.get("probe_thinking_level") == CANARY_PROBE_THINKING_LEVEL
+        and attempt.get("provider_reasoning_effort")
+        == CANARY_PROVIDER_REASONING_EFFORT
+        and attempt.get("thinking_level_mapping")
+        == CANARY_THINKING_LEVEL_MAPPING
         and attempt.get("report_sha256") == receipt_sha256
         and attempt.get("account_id_sha256") == receipt.get("account_id_sha256")
         and attempt.get("pi_settings_sha256") == receipt.get("pi_settings_sha256")
@@ -866,8 +876,7 @@ def _context_receipt(
         and receipt.get("generation_transport") == "PI_RPC_OPENAI_CODEX_OAUTH_SSE"
         and receipt.get("measurement_authority")
         == "OPENAI_CODEX_PROVIDER_REPORTED_USAGE"
-        and receipt.get("capability")
-        == "OAUTH_CODEX_345K_SERVER_OBSERVED_INPUT_ACCEPTED"
+        and receipt.get("capability") == CANARY_CAPABILITY
         and receipt.get("claim_scope")
         == "OBSERVED_ACCEPTED_INPUT_LOWER_BOUND_ONLY"
         and receipt.get("one_million_context_claimed") is False
@@ -895,7 +904,9 @@ def _context_receipt(
         and receipt.get("configured_context_window_tokens") == 372_000
         and receipt.get("operational_input_cap_tokens") == 325_000
         and receipt.get("runtime_maximum_output_tokens") == 128_000
-        and receipt.get("probe_thinking_level") == "minimal"
+        and receipt.get("probe_thinking_level") == CANARY_PROBE_THINKING_LEVEL
+        and receipt.get("thinking_level_mapping")
+        == CANARY_THINKING_LEVEL_MAPPING
         and receipt.get("oauth_minimum_validity_seconds_at_preflight")
         == OAUTH_MINIMUM_VALIDITY_SECONDS
         and receipt.get("oauth_refresh_during_canary") is False
@@ -927,6 +938,9 @@ def _context_receipt(
         and receipt.get("transport_audit_schema")
         == CANARY_TRANSPORT_AUDIT_SCHEMA
         and _is_exact_int(receipt.get("before_provider_request_count"), 1)
+        and receipt.get("provider_reasoning_effort")
+        == CANARY_PROVIDER_REASONING_EFFORT
+        and receipt.get("provider_reasoning_effort_validated") is True
         and _is_exact_int(receipt.get("after_provider_response_count"), 1)
         and type(receipt.get("raw_http_event_count")) is int
         and receipt["raw_http_event_count"] >= 5
@@ -975,7 +989,7 @@ def _context_receipt(
         and not (ROOT / ".pi").exists()
         and not (ROOT / ".pi").is_symlink()
         and manifest["runtime"].get("required_context_capability")
-        == "OAUTH_CODEX_345K_SERVER_OBSERVED_INPUT_ACCEPTED"
+        == CANARY_CAPABILITY
         and valid_attempt
         and transport_audit_valid
     )
@@ -1022,8 +1036,7 @@ def _context_safety_manifest(
             }
             or type(receipt_binding) is not dict
             or set(receipt_binding) != {"path", "sha256", "expected_capability"}
-            or receipt_binding.get("expected_capability")
-            != "OAUTH_CODEX_345K_SERVER_OBSERVED_INPUT_ACCEPTED"
+            or receipt_binding.get("expected_capability") != CANARY_CAPABILITY
             or not _is_sha256(receipt_binding.get("sha256"))
         ):
             raise ReadinessError("context safety contract mismatch")
@@ -1047,7 +1060,7 @@ def _context_safety_manifest(
         )
         if loaded != ContextThresholds(280_000, 300_000, 325_000):
             raise ReadinessError("runtime context thresholds differ from readiness")
-    except (KeyError, OSError, RuntimeError, ValueError) as exc:
+    except (KeyError, OSError, RuntimeError, TypeError, ValueError) as exc:
         _append(blockers, "CONTEXT_SAFETY_MANIFEST_INVALID", str(exc))
         return False
     return True
@@ -1104,10 +1117,10 @@ def _launch_authorization(
     return True
 
 
-def audit(treatment: str | None = "C0") -> dict[str, Any]:
+def audit(treatment: str | None = "M02") -> dict[str, Any]:
     blockers: list[dict[str, str]] = []
     manifest = load_json(MANIFEST_PATH)
-    if manifest.get("schema") != "PMW_FRONTIER_CHOICE_CAMPAIGN_3":
+    if manifest.get("schema") != "PMW_FRONTIER_CHOICE_CAMPAIGN_4":
         _append(blockers, "CAMPAIGN_MANIFEST_INVALID", "campaign schema mismatch")
     if manifest.get("status") != "APPARATUS_PREPARATION_NO_RESEARCH_MODEL_CALLS":
         _append(blockers, "CAMPAIGN_MANIFEST_INVALID", "unexpected campaign declaration")
@@ -1127,6 +1140,71 @@ def audit(treatment: str | None = "C0") -> dict[str, Any]:
             "REMOTE_ACTION_DEADLINE_CONTRACT_INVALID",
             "host totals, per-action bridge deadlines, and terminal quiescence must match",
         )
+    if (
+        type(runtime) is not dict
+        or runtime.get("maximum_bash_retained_output_bytes_per_call") != 1_048_576
+        or runtime.get("maximum_retained_tool_output_bytes_per_life") != 67_108_864
+        or runtime.get("maximum_bash_tool_result_bytes") != 32_768
+        or runtime.get("bash_projection_bytes_per_stream") != 4_096
+        or runtime.get("maximum_output_read_slice_bytes") != 16_384
+        or runtime.get("maximum_output_read_tool_result_bytes") != 32_768
+        or runtime.get("tool_result_context_reserve_tokens") != 8_192
+        or runtime.get("tool_result_hard_stop_tokens") != 325_000
+        or runtime.get("tool_result_projection_stage")
+        != "BEFORE_SESSION_PERSISTENCE"
+        or runtime.get("tool_output_retention_scope")
+        != "LIFE_LOCAL_PROTECTED_WORKSPACE"
+        or runtime.get("tool_output_capture_audit")
+        != "APPEND_ONLY_HASH_CHAIN_OUTSIDE_WORKSPACE_EXACT_TERMINAL_RECONCILIATION"
+        or runtime.get("runtime_cache_root_scope")
+        != "LIFE_LOCAL_EXTERNAL_TO_AUDITED_WORKSPACE_AND_RUN_EVIDENCE"
+        or runtime.get("runtime_cache_churn_policy")
+        != "NOFOLLOW_FD_BOUND_BOUNDED_RETRY_CONSERVATIVE_ACCOUNTING"
+        or runtime.get("maximum_runtime_cache_total_bytes_per_life")
+        != 1_073_741_824
+        or runtime.get("maximum_runtime_cache_entries_per_life") != 100_000
+        or runtime.get("maximum_runtime_cache_file_bytes") != 67_108_864
+        or runtime.get("maximum_runtime_cache_depth") != 256
+        or runtime.get("runtime_cache_audit_interval_milliseconds") != 500
+        or runtime.get("thinking") != "max"
+        or runtime.get("provider_reasoning_effort") != "ultra"
+        or runtime.get("thinking_level_mapping") != "PI_MAX_TO_PROVIDER_ULTRA"
+        or runtime.get("provider_effort_capability")
+        != "FRESH_PAYLOAD_BOUND_OAUTH_CANARY_REQUIRED"
+        or runtime.get("remote_tool_count") != 24
+        or runtime.get("lean_tool_count") != 7
+        or runtime.get("total_tool_count") != 34
+    ):
+        _append(
+            blockers,
+            "TOOL_OUTPUT_PROJECTION_CONTRACT_INVALID",
+            "large tool results must be retained life-locally and projected before session persistence",
+        )
+    try:
+        config_root = Path(str(runtime["pi_config_dir"])).resolve(strict=True)
+        model_config = load_json(config_root / "models.json")
+        providers = model_config.get("providers")
+        provider = providers.get("openai-codex") if type(providers) is dict else None
+        overrides = provider.get("modelOverrides") if type(provider) is dict else None
+        expected_overrides = {
+            "gpt-5.6-luna": {"contextWindow": 372_000},
+            "gpt-5.6-sol": {
+                "contextWindow": 372_000,
+                "thinkingLevelMap": {"max": "ultra"},
+            },
+            "gpt-5.6-terra": {"contextWindow": 372_000},
+        }
+        if (
+            set(model_config) != {"providers"}
+            or type(providers) is not dict
+            or set(providers) != {"openai-codex"}
+            or type(provider) is not dict
+            or set(provider) != {"modelOverrides"}
+            or overrides != expected_overrides
+        ):
+            raise ReadinessError("Pi max-to-ultra model mapping is not exact")
+    except (KeyError, OSError, RuntimeError, ValueError) as exc:
+        _append(blockers, "PROVIDER_PROFILE_INVALID", str(exc))
     authority = manifest.get("authority")
     if (
         type(authority) is not dict
@@ -1193,7 +1271,7 @@ def audit(treatment: str | None = "C0") -> dict[str, Any]:
         _append(blockers, "FORBIDDEN_RUNTIME_STATE_PRESENT", "old or unauthorized runtime state exists")
 
     return {
-        "schema": "PMW_FRONTIER_CHOICE_READINESS_3",
+        "schema": "PMW_FRONTIER_CHOICE_READINESS_4",
         "experiment_id": manifest["experiment_id"],
         "treatment": treatment,
         "status": "READY" if not blockers else "BLOCKED",
@@ -1224,7 +1302,9 @@ def audit(treatment: str | None = "C0") -> dict[str, Any]:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--treatment", choices=("C0", "M01"), default="C0")
+    parser.add_argument(
+        "--treatment", choices=("C0", "M01", "M02"), default="M02"
+    )
     parser.add_argument(
         "--apparatus-only",
         action="store_true",
@@ -1240,7 +1320,7 @@ def main() -> int:
         report = audit(None if args.apparatus_only else args.treatment)
     except ReadinessError as exc:
         print(json.dumps({
-            "schema": "PMW_FRONTIER_CHOICE_READINESS_3",
+            "schema": "PMW_FRONTIER_CHOICE_READINESS_4",
             "status": "BLOCKED",
             "zero_model_calls": True,
             "zero_network_calls": True,
