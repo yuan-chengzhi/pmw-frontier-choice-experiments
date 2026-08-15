@@ -130,7 +130,7 @@ Object.assign(process.env, {
   PMW_CAMPAIGN_ID: "output-projection-test",
   PMW_PROVIDER_TRANSPORT_AUDIT_PATH: join(workspace, "provider.jsonl"),
   PMW_PROVIDER_REQUEST_ATTEMPT_CAP: "10",
-  PMW_EXPECTED_PROVIDER_REASONING_EFFORT: "ultra",
+  PMW_EXPECTED_PROVIDER_REASONING_EFFORT: "max",
 });
 
 const loader = await import(pathToFileURL(join(

@@ -12,7 +12,7 @@
     "authorization_ref"
   ],
   "properties": {
-    "schema": {"const": "PMW_FRONTIER_LAUNCH_AUTHORIZATION_4"},
+    "schema": {"const": "PMW_FRONTIER_LAUNCH_AUTHORIZATION_5"},
     "status": {"const": "AUTHORIZED"},
     "campaign_id": {"type": "string", "minLength": 1, "maxLength": 160},
     "treatment": {"enum": ["C0", "M01", "M02"]},
@@ -90,8 +90,8 @@
         "auth_type": {"const": "oauth"},
         "transport": {"const": "sse"},
         "thinking": {"const": "max"},
-        "provider_reasoning_effort": {"const": "ultra"},
-        "thinking_level_mapping": {"const": "PI_MAX_TO_PROVIDER_ULTRA"}
+        "provider_reasoning_effort": {"const": "max"},
+        "thinking_level_mapping": {"const": "PI_MAX_TO_PROVIDER_MAX_IDENTITY"}
       }
     },
     "budget": {

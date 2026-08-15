@@ -92,7 +92,7 @@ const user = {
 };
 const payload = {
   model: "gpt-5.6-sol",
-  reasoning: {effort: "ultra"},
+  reasoning: {effort: "max"},
   instructions: "fixed system prompt",
   input: [{role: "user", content: "证明 λ，中文 🧮"}],
   tools: toolDefinitions.map((tool) => ({
@@ -140,10 +140,10 @@ class ContextInputOAuthGateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             receipt: dict[str, object] = {
-                "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_5",
+                "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_6",
                 "status": "PASS",
                 "capability": (
-                    "OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_ULTRA_EFFORT"
+                    "OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_MAX_EFFORT"
                 ),
                 "provider": "openai-codex",
                 "model": "gpt-5.6-sol",
@@ -153,7 +153,7 @@ class ContextInputOAuthGateTests(unittest.TestCase):
                 "configured_context_window_tokens": 372_000,
                 "operational_input_cap_tokens": 325_000,
                 "probe_thinking_level": "max",
-                "thinking_level_mapping": "PI_MAX_TO_PROVIDER_ULTRA",
+                "thinking_level_mapping": "PI_MAX_TO_PROVIDER_MAX_IDENTITY",
                 "observed_input_tokens": 350_000,
                 "provider_reported_output_tokens": 3,
                 "provider_reported_total_tokens": 350_003,
@@ -175,7 +175,7 @@ class ContextInputOAuthGateTests(unittest.TestCase):
                 "session_reuse": False,
                 "isolated_owner_only_cwd": True,
                 "campaign_project_pi_absent": True,
-                "transport_audit_schema": "PMW_CANARY_TRANSPORT_AUDIT_EVENT_3",
+                "transport_audit_schema": "PMW_CANARY_TRANSPORT_AUDIT_EVENT_4",
                 "node_file_sha256": "a" * 64,
                 "pi_installation_tree_sha256": "b" * 64,
                 "pi_models_sha256": "c" * 64,
@@ -183,7 +183,7 @@ class ContextInputOAuthGateTests(unittest.TestCase):
                 "transport_audit_extension_sha256": "e" * 64,
                 "transport_audit_sha256": "f" * 64,
                 "before_provider_request_count": 1,
-                "provider_reasoning_effort": "ultra",
+                "provider_reasoning_effort": "max",
                 "provider_reasoning_effort_validated": True,
                 "after_provider_response_count": 1,
                 "raw_http_event_count": 7,
@@ -223,7 +223,7 @@ class ContextInputOAuthGateTests(unittest.TestCase):
                     "path": receipt_path.name,
                     "sha256": hashlib.sha256(receipt_raw).hexdigest(),
                     "expected_capability": (
-                        "OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_ULTRA_EFFORT"
+                        "OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_MAX_EFFORT"
                     ),
                 },
             }
@@ -481,7 +481,7 @@ console.log(JSON.stringify({result, entries, abortCalls}));
 const result = await one("context")({type: "context", messages: [user]}, ctx);
 console.log(JSON.stringify({result, entries, abortCalls}));
 """,
-            receipt_overrides={"provider_reasoning_effort": "max"},
+            receipt_overrides={"provider_reasoning_effort": "ultra"},
         )
         self.assertGreaterEqual(wrong_effort["abortCalls"], 1)
         self.assertEqual(wrong_effort["entries"][-1]["data"]["status"], "UNTRUSTED")

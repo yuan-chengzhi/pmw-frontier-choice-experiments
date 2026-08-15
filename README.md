@@ -54,7 +54,7 @@ The canary itself uses a fresh owner-only empty cwd, rejects campaign-local
 and `models-store.json`. A dedicated no-tool audit extension records exactly
 one logical provider request/response and every raw Undici dispatch; its
 query-redacted 0600 JSONL is retained and revalidated before launch. For M02,
-the v5 audit additionally requires literal `reasoning.effort=ultra` on the
+the v6 audit additionally requires literal `reasoning.effort=max` on the
 actual final pre-dispatch payload. Admission
 requires exactly one target POST create/send/2xx lifecycle. One to eight exact
 `127.0.0.1:7890 -> chatgpt.com:443` CONNECT requests are counted separately as
@@ -62,6 +62,10 @@ proxy plumbing; any other application request, including OAuth refresh, fails.
 The consumed v2 failure, valid v3 PASS evidence, readiness false-negative, and
 non-destructive v4 apparatus revision are recorded in
 [`docs/CANARY-INCIDENT-2026-08-15.md`](docs/CANARY-INCIDENT-2026-08-15.md).
+The separately authorized v5 attempt proved that literal provider `ultra`
+reached the request but received HTTP 400; it was not retried and did not
+authorize M02. Its evidence boundary is recorded in
+[`docs/M02-V5-ULTRA-CANARY-FAILURE-2026-08-15.md`](docs/M02-V5-ULTRA-CANARY-FAILURE-2026-08-15.md).
 
 The OAuth backend does not expose the direct API's `/responses/input_tokens`
 preflight endpoint. Before each generation, the Pi extension freezes the
@@ -107,10 +111,10 @@ not reclassified as research evidence and cannot weaken workspace policy.
 Because this changes the extension tree, tool surface, runtime manifest and
 authorization schema, the receipt used for M01—including its v4 OAuth canary
 receipt—cannot authorize M02. M02 keeps Pi's public thinking setting at `max`
-and maps it in the isolated profile to provider effort `ultra`; that mapping is
-not treated as a backend capability claim. A launch requires a clean committed
-M02 apparatus, a separately consented fresh v5 OAuth canary whose actual
-pre-dispatch payload is observed with literal `reasoning.effort=ultra`, a new
+and pins an explicit `max`-to-`max` identity map in the isolated profile; that
+configuration is not treated as a backend capability claim. A launch requires
+a clean committed M02 apparatus, a separately consented fresh v6 OAuth canary whose actual
+pre-dispatch payload is observed with literal `reasoning.effort=max`, a new
 PASS receipt, and newly derived safety and treatment authorization. None is
 generated automatically by the implementation or its offline tests.
 
@@ -177,8 +181,8 @@ one-shot confirmation. There is no retry or replacement command.
   the listing start changes, and order is never a ranking.
 - `M02`: a separately authorized four-life rerun on the same neutral 14-card
   design, with bounded tool-result projection, external private compiler
-  caches, strict finite-number settlement parsing, and the `max` to literal
-  provider-`ultra` mapping. It starts a new world and imports neither C0 nor the
+  caches, strict finite-number settlement parsing, and an explicit Pi/provider
+  `max` identity mapping. It starts a new world and imports neither C0 nor the
   settlement-unbound M01 runtime snapshot.
 
 C0, M01 and M02 have different fresh worlds, account-use consent,

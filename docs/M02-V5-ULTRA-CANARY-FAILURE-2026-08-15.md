@@ -69,3 +69,9 @@ that can establish a provider-supported contract without replaying v5.
 Changing to an ordinary supported effort (for example Pi/provider `max`)
 changes the treatment and likewise requires a new canary revision. Neither
 choice is made by this incident record.
+
+## Successor
+
+The owner subsequently selected ordinary provider `max`. That decision is
+implemented as a separately versioned v6 apparatus with fresh evidence paths;
+it does not alter, retry, or reinterpret this v5 failure.

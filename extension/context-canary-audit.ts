@@ -9,13 +9,13 @@ import {
 } from "node:fs";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-// V3 additionally binds the exact provider-facing reasoning effort observed at
+// V6 binds the exact provider-facing reasoning effort observed at
 // Pi's last pre-dispatch hook.  The audit persists only the scalar literal (or
 // null on mismatch), never the provider payload.  Classification into the one
 // application POST versus local-proxy CONNECT plumbing remains owned by the
 // Python receipt validator.
-const AUDIT_SCHEMA = "PMW_CANARY_TRANSPORT_AUDIT_EVENT_3";
-const EXPECTED_PROVIDER_REASONING_EFFORT = "ultra";
+const AUDIT_SCHEMA = "PMW_CANARY_TRANSPORT_AUDIT_EVENT_4";
+const EXPECTED_PROVIDER_REASONING_EFFORT = "max";
 const BLOCKED_PROVIDER_PAYLOAD = Object.freeze({
   model: "PMW_CONTEXT_CANARY_PROVIDER_EFFORT_BLOCKED",
   input: Object.freeze([]),
@@ -76,7 +76,7 @@ function append(kind: string, fields: Record<string, unknown> = {}): void {
 
 append("extension_loaded");
 
-function providerReasoningEffort(value: unknown): "ultra" | null {
+function providerReasoningEffort(value: unknown): "max" | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return null;
   }

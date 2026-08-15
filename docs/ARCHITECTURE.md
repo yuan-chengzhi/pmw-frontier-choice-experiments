@@ -113,11 +113,11 @@ to exactly one target Undici POST create/send/2xx lifecycle. Bounded exact
 `127.0.0.1:7890 -> chatgpt.com:443` CONNECT events are retained and counted as
 proxy plumbing rather than provider replays; every other origin/path fails.
 M01 historically revalidated the retained audit under EVENT_2 semantics. M02
-requires a fresh v5 receipt under EVENT_3: Pi's CLI-facing thinking level stays
-`max`, while the isolated model override maps it to literal provider effort
-`ultra`; the final pre-dispatch hook must observe that exact scalar before the
-sole application POST is allowed. Until that canary passes, backend support for
-`ultra` is not claimed.
+requires a fresh v6 receipt under EVENT_4: Pi's CLI-facing thinking level stays
+`max`, while the isolated model override pins an explicit `max`-to-`max`
+identity map; the final pre-dispatch hook must observe that exact scalar before
+the sole application POST is allowed. Until that canary passes, backend
+acceptance of the exact 345k/max request is not claimed.
 
 The OAuth adapter is not represented as having a physical refresh-disable
 switch. Preflight instead requires validity beyond the run bound, and every

@@ -346,7 +346,7 @@ if (
   || !relative(WORKSPACE, TOOL_OUTPUT_AUDIT_PATH).startsWith("..")
   || !/^[A-Za-z0-9._-]{1,128}$/.test(LIFE_ID) || CAMPAIGN_ID.includes("\0")
   || !/^channel\/pmw-frontier\/[A-Za-z0-9._-]{1,128}$/.test(CHANNEL_REF)
-  || EXPECTED_PROVIDER_REASONING_EFFORT !== "ultra"
+  || EXPECTED_PROVIDER_REASONING_EFFORT !== "max"
   || BASH_TIMEOUT_DEFAULT_MS > BASH_TIMEOUT_MAX_MS || BASH_OUTPUT_CAP < 1_024
   || BASH_OUTPUT_CAP > MAXIMUM_RETAINED_TOOL_OUTPUT_BYTES_PER_LIFE
   || BASH_PROJECTION_BYTES_PER_STREAM > BASH_OUTPUT_CAP
@@ -1695,8 +1695,9 @@ export default function registerFrontierTools(pi: ExtensionAPI) {
       // attempt. Reading property descriptors avoids invoking unknown getters.
       if (isBlockedProviderPayload(event.payload)) return block();
       if (activeProviderPhase === null) return block();
-      // Pi's CLI-facing level remains `max`, but the M02-scoped models override
-      // must rewrite the actual OpenAI request payload to literal `ultra`.
+      // Pi's CLI-facing level and the M02-scoped provider payload must both
+      // remain literal `max`; the isolated identity map makes that contract
+      // explicit and auditable.
       // Check the last observable payload before the transport audit records an
       // attempt; a missing/drifted/accessor value is aborted without dispatch.
       if (!hasExpectedProviderReasoningEffort(event.payload)) return block();

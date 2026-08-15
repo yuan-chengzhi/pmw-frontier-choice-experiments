@@ -38,7 +38,7 @@ class ThresholdTests(unittest.TestCase):
     def test_frozen_oauth_context_contract(self) -> None:
         self.assertEqual(
             OAUTH_CONTEXT_CAPABILITY,
-            "OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_ULTRA_EFFORT",
+            "OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_MAX_EFFORT",
         )
         self.assertEqual(
             (OAUTH_PROVIDER, OAUTH_API, OAUTH_BASE_URL),

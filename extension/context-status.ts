@@ -7,7 +7,7 @@ import { Type } from "typebox";
 
 const SAFETY_SCHEMA = "PMW_CONTEXT_SAFETY_MANIFEST_1";
 const CAMPAIGN_SCHEMA = "PMW_FRONTIER_CHOICE_CAMPAIGN_4";
-const RECEIPT_SCHEMA = "PMW_PI_CONTEXT_CAPABILITY_PROBE_5";
+const RECEIPT_SCHEMA = "PMW_PI_CONTEXT_CAPABILITY_PROBE_6";
 const STATUS_SCHEMA = "PMW_CONTEXT_STATUS_1";
 const HARD_GATE_SCHEMA = "PMW_CONTEXT_INPUT_HARD_GATE_1";
 const HARD_GATE_ENTRY_TYPE = "pmw-context-input-hard-gate";
@@ -16,10 +16,10 @@ const INPUT_ESTIMATE_ENTRY_TYPE = "pmw-context-input-proof";
 const PROVIDER_USAGE_SCHEMA = "PMW_CONTEXT_PROVIDER_USAGE_PROOF_1";
 const PROVIDER_USAGE_ENTRY_TYPE = "pmw-context-provider-usage-proof";
 
-const OAUTH_CAPABILITY = "OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_ULTRA_EFFORT";
+const OAUTH_CAPABILITY = "OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_MAX_EFFORT";
 const CANARY_PROBE_THINKING_LEVEL = "max";
-const CANARY_PROVIDER_REASONING_EFFORT = "ultra";
-const CANARY_THINKING_LEVEL_MAPPING = "PI_MAX_TO_PROVIDER_ULTRA";
+const CANARY_PROVIDER_REASONING_EFFORT = "max";
+const CANARY_THINKING_LEVEL_MAPPING = "PI_MAX_TO_PROVIDER_MAX_IDENTITY";
 const PINNED_PROVIDER = "openai-codex";
 const PINNED_API = "openai-codex-responses";
 const PINNED_BASE_URL = "https://chatgpt.com/backend-api";
@@ -447,7 +447,7 @@ function verifyReceipt(
     || receipt.session_reuse !== false
     || receipt.isolated_owner_only_cwd !== true
     || receipt.campaign_project_pi_absent !== true
-    || receipt.transport_audit_schema !== "PMW_CANARY_TRANSPORT_AUDIT_EVENT_3"
+    || receipt.transport_audit_schema !== "PMW_CANARY_TRANSPORT_AUDIT_EVENT_4"
     || !DIGEST_RE.test(String(receipt.node_file_sha256 ?? ""))
     || !DIGEST_RE.test(String(receipt.pi_installation_tree_sha256 ?? ""))
     || !DIGEST_RE.test(String(receipt.pi_models_sha256 ?? ""))

@@ -106,8 +106,8 @@ dispatch。得到首个有效 provider usage 后，Pi 的基准已包含静态�
 
 真实 launch 前还必须由单独同意的新 session canary 观测到一次
 345,000--355,000-token input 被接受。M02 还要求最终 pre-dispatch hook 在实际
-provider payload 上看到 literal `reasoning.effort=ultra`，它由 Pi 的 CLI-facing
-`max` 映射而来。input 结果只建立 observed lower bound，不是
+provider payload 上看到 literal `reasoning.effort=max`，并显式固定 Pi CLI-facing
+`max` 到 provider `max` 的 identity mapping。input 结果只建立 observed lower bound，不是
 稳定阈值。Pi 配置的 372,000 context window 也只是 catalog metadata。配置中
 的 128,000 maximum-output 同样不被声称为 provider request cap，因为 OAuth
 adapter 不保证执行这个请求上限；系统只在响应后记录 output usage。
@@ -184,11 +184,11 @@ cache；另一套不跟随 symlink、容忍正常 rename/unlink churn 并保守�
 
 由于 M02 改变了冻结的工具面、extension/runtime identity 和授权字段，M01 的
 receipt（包括 v4 PASS receipt）与 treatment authorization 都不能沿用。Pi 的
-CLI 设置仍是 `thinking=max`，隔离的 M02 model override 将它映射为 provider 的
-literal `ultra`。M02 必须先形成 clean commit，再经单独授权的 v5 OAuth canary，
+CLI 设置仍是 `thinking=max`，隔离的 M02 model override 显式固定 provider
+`max` 的 identity mapping。M02 必须先形成 clean commit，再经单独授权的 v6 OAuth canary，
 同时验证实际 pre-dispatch payload 中的这个 literal 与 345k input lower bound，
 得到绑定该 apparatus 的 PASS receipt，并重新派生 safety manifest 和 launch
-authorization。在 canary 通过前，不声称后端支持 `ultra`。
+authorization。在 canary 通过前，不声称后端会接受这一个精确的 345k/max 请求。
 
 ## 3. 协调为什么不是 idea 队列
 
@@ -241,8 +241,8 @@ experimental 投影，分页读完全部题卡后独立选择，屏障释放后�
 
 `M02` 在独立授权下重复同一个四 life 中性选题设计，但更换了 apparatus：所有
 tool-result message 进入 context 前都有界，编译缓存与 audited workspace
-隔离，结算器接受有限运行测量，并由隔离 model profile 把 `max` 映射到 literal
-provider `ultra`。它是 fresh-world rerun，不声称失败的 M01 settlement 产生了
+隔离，结算器接受有限运行测量，并由隔离 model profile 显式固定 Pi/provider
+`max` 的 identity mapping。它是 fresh-world rerun，不声称失败的 M01 settlement 产生了
 可导入前驱。
 
 这仍是描述性 pilot。没有另行批准的纯 files/Git 对照组时，可以报告
@@ -258,7 +258,7 @@ provider `ultra`。它是 fresh-world rerun，不声称失败的 M01 settlement 
 分层 apparatus attestations 已进入干净的 campaign Git tree；经单独同意的
 新 `openai-codex` OAuth/SSE canary 观测到一次 345k--355k input 被接受，并且
 只按 lower bound 使用，同时在实际 pre-dispatch payload 上验证 literal
-`reasoning.effort=ultra`；由其生成并固定 context-safety manifest；隔离 Pi
+`reasoning.effort=max`；由其生成并固定 context-safety manifest；隔离 Pi
 profile 的账号 OAuth identity、SSE policy、剩余有效期与 owner-held 凭证摘要通过；
 该 treatment 的 account-use consent 与 launch authorization 明确绑定每 life
 516 次 generation-attempt 上限、325k 运行估计闸门、retained-evidence budgets、

@@ -100,7 +100,7 @@ class ReadinessTests(unittest.TestCase):
             "session_reuse": False,
         }
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "context-capability-probe-v5.json"
+            path = Path(directory) / "context-capability-probe-v6.json"
             path.write_text(json.dumps(forged), encoding="utf-8")
             manifest = readiness.load_json(ROOT / "campaign.json")
             manifest["runtime"]["context_capability_receipt_path"] = str(path)

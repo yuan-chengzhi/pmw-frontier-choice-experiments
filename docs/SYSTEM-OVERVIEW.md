@@ -138,9 +138,9 @@ wire-level proof that no refresh request occurred.
 
 A separately consented fresh-session canary must observe one accepted
 345,000--355,000-token input before launch. For M02 its final pre-dispatch hook
-must also observe literal provider `reasoning.effort=ultra`, mapped from Pi's
-CLI-facing `max`. The accepted input remains a lower-bound observation,
-not a stable limit. Pi's configured 372,000 window is catalog metadata with the
+must also observe literal provider `reasoning.effort=max`, under an explicit
+identity mapping from Pi's CLI-facing `max`. The accepted input remains a
+lower-bound observation, not a stable limit. Pi's configured 372,000 window is catalog metadata with the
 same caveat. The configured 128,000 maximum-output value is also not claimed as
 a provider request cap: the OAuth adapter does not guarantee that enforcement,
 so output usage is recorded post-response.
@@ -229,11 +229,12 @@ compiler lock links.
 
 Because M02 changes the frozen apparatus, no M01 context receipt or treatment
 authorization carries forward. Pi remains configured as `thinking=max`, while
-the isolated M02 model override maps it to literal provider effort `ultra`.
-M02 requires a new clean commit, a separately consented v5 canary that observes
+the isolated M02 model override pins an explicit provider-`max` identity map.
+M02 requires a new clean commit, a separately consented v6 canary that observes
 that literal on the actual pre-dispatch payload as well as the 345k input lower
 bound, a PASS receipt, derived safety manifest and launch authorization. Until
-that canary passes, backend support for `ultra` is not claimed.
+that canary passes, backend acceptance of the exact 345k/max request is not
+claimed.
 
 ## 3. Coordination lifecycle
 
@@ -301,9 +302,9 @@ dispersion are both observable outcomes.
 `M02` repeats that four-life neutral-choice design under a new authorization,
 but revises the apparatus: all tool-result messages are context-bounded,
 compiler caches are isolated from audited workspaces, settlement accepts finite
-runtime measurements, and the isolated model profile maps `max` to literal
-provider effort `ultra`. It is a fresh-world rerun, not a claim that the failed
-M01 settlement yielded an importable predecessor.
+runtime measurements, and the isolated model profile pins Pi/provider `max`
+as an explicit identity mapping. It is a fresh-world rerun, not a claim that
+the failed M01 settlement yielded an importable predecessor.
 
 The S0 read requirement is enforced. `portfolio_list` provides a rotated
 ID/ref/hash index whose cursor is bound to the life-specific order hash;
@@ -329,7 +330,7 @@ campaign commit and frozen projection:
    campaign tree;
 3. a separately consented fresh `openai-codex` OAuth/SSE canary attests one
    accepted 345k--355k input as a lower bound only and, for M02, records literal
-   `reasoning.effort=ultra` on the actual final pre-dispatch payload;
+   `reasoning.effort=max` on the actual final pre-dispatch payload;
 4. a pinned context-safety manifest is derived from that receipt;
 5. the isolated Pi profile's account OAuth identity, SSE policy, remaining
    validity window and owner-held credential digest pass;

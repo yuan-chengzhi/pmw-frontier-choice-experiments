@@ -470,8 +470,8 @@ class LaunchFixture:
                 "auth_type": "oauth",
                 "transport": "sse",
                 "thinking": "max",
-                "provider_reasoning_effort": "ultra",
-                "thinking_level_mapping": "PI_MAX_TO_PROVIDER_ULTRA",
+                "provider_reasoning_effort": "max",
+                "thinking_level_mapping": "PI_MAX_TO_PROVIDER_MAX_IDENTITY",
                 "provider_effort_capability": "FRESH_PAYLOAD_BOUND_OAUTH_CANARY_REQUIRED",
                 "context_window_tokens": 372_000,
                 "maximum_input_tokens": 325_000,
@@ -522,9 +522,9 @@ class LaunchFixture:
                 ),
                 "tls_ca_bundle_path": "/fixture/ca.pem",
                 "tls_ca_bundle_sha256": "6" * 64,
-                "context_capability_receipt_path": ".launch/context-capability-probe-v5.json",
-                "context_capability_attempt_path": ".launch/context-capability-probe-v5-attempt.json",
-                "context_canary_transport_audit_path": ".launch/context-canary-transport-audit-v5.jsonl",
+                "context_capability_receipt_path": ".launch/context-capability-probe-v6.json",
+                "context_capability_attempt_path": ".launch/context-capability-probe-v6-attempt.json",
+                "context_canary_transport_audit_path": ".launch/context-canary-transport-audit-v6.jsonl",
                 "context_safety_manifest_path": ".launch/context-safety.json",
                 "automatic_compaction": False,
                 "automatic_retry": False,
@@ -585,7 +585,7 @@ class LaunchFixture:
             {"kind": "extension_loaded"},
             {
                 "kind": "before_provider_request",
-                "provider_reasoning_effort": "ultra",
+                "provider_reasoning_effort": "max",
                 "provider_reasoning_effort_validated": True,
             },
             {
@@ -624,14 +624,14 @@ class LaunchFixture:
         ]
         audit_raw = b"".join(
             canonical({
-                "schema": "PMW_CANARY_TRANSPORT_AUDIT_EVENT_3",
+                "schema": "PMW_CANARY_TRANSPORT_AUDIT_EVENT_4",
                 "nonce_sha256": "7" * 64,
                 "sequence": sequence,
                 **row,
             }) + b"\n"
             for sequence, row in enumerate(audit_rows, start=1)
         )
-        audit_path = launch / "context-canary-transport-audit-v5.jsonl"
+        audit_path = launch / "context-canary-transport-audit-v6.jsonl"
         audit_path.parent.mkdir(parents=True, exist_ok=True)
         audit_path.write_bytes(audit_raw)
         os.chmod(audit_path, 0o600)
@@ -649,7 +649,7 @@ class LaunchFixture:
             )
         ]
         receipt = {
-            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_5",
+            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_6",
             "status": "PASS",
             "generated_at": "2026-08-14T00:00:00Z",
             "provider": "openai-codex",
@@ -672,12 +672,12 @@ class LaunchFixture:
             "apparatus_sha256": context_apparatus_sha256(self.root),
             "runtime_maximum_output_tokens": 128_000,
             "probe_thinking_level": "max",
-            "thinking_level_mapping": "PI_MAX_TO_PROVIDER_ULTRA",
+            "thinking_level_mapping": "PI_MAX_TO_PROVIDER_MAX_IDENTITY",
             "oauth_minimum_validity_seconds_at_preflight": (
                 OAUTH_MINIMUM_VALIDITY_SECONDS
             ),
             "oauth_refresh_during_canary": False,
-            "capability": "OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_ULTRA_EFFORT",
+            "capability": "OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_MAX_EFFORT",
             "generation_transport": "PI_RPC_OPENAI_CODEX_OAUTH_SSE",
             "measurement_authority": "OPENAI_CODEX_PROVIDER_REPORTED_USAGE",
             "claim_scope": "OBSERVED_ACCEPTED_INPUT_LOWER_BOUND_ONLY",
@@ -703,10 +703,10 @@ class LaunchFixture:
             "session_reuse": False,
             "isolated_owner_only_cwd": True,
             "campaign_project_pi_absent": True,
-            "transport_audit_schema": "PMW_CANARY_TRANSPORT_AUDIT_EVENT_3",
+            "transport_audit_schema": "PMW_CANARY_TRANSPORT_AUDIT_EVENT_4",
             "transport_audit_sha256": audit_sha,
             "before_provider_request_count": 1,
-            "provider_reasoning_effort": "ultra",
+            "provider_reasoning_effort": "max",
             "provider_reasoning_effort_validated": True,
             "after_provider_response_count": 1,
             "raw_http_event_count": 7,
@@ -735,15 +735,15 @@ class LaunchFixture:
             "manifest_sha256": hashlib.sha256(self.manifest_raw).hexdigest(),
         }
         receipt_raw = write_json(
-            launch / "context-capability-probe-v5.json", receipt, owner=True
+            launch / "context-capability-probe-v6.json", receipt, owner=True
         )
         attempt = {
-            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_ATTEMPT_5",
+            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_ATTEMPT_6",
             "status": "PASS",
-            "capability": "OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_ULTRA_EFFORT",
+            "capability": "OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_MAX_EFFORT",
             "probe_thinking_level": "max",
-            "provider_reasoning_effort": "ultra",
-            "thinking_level_mapping": "PI_MAX_TO_PROVIDER_ULTRA",
+            "provider_reasoning_effort": "max",
+            "thinking_level_mapping": "PI_MAX_TO_PROVIDER_MAX_IDENTITY",
             "report_sha256": hashlib.sha256(receipt_raw).hexdigest(),
             "account_id_sha256": self.account_id_sha,
             "pi_settings_sha256": self.pi_settings_sha,
@@ -764,7 +764,7 @@ class LaunchFixture:
             "prompt_or_sentinel_material_persisted": False,
         }
         write_json(
-            launch / "context-capability-probe-v5-attempt.json", attempt, owner=True
+            launch / "context-capability-probe-v6-attempt.json", attempt, owner=True
         )
         safety = {
             "schema": "PMW_CONTEXT_SAFETY_MANIFEST_1",
@@ -774,10 +774,10 @@ class LaunchFixture:
                 "hard_stop_tokens": 325_000,
             },
             "capability_receipt": {
-                "path": "context-capability-probe-v5.json",
+                "path": "context-capability-probe-v6.json",
                 "sha256": hashlib.sha256(receipt_raw).hexdigest(),
                 "expected_capability": (
-                    "OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_ULTRA_EFFORT"
+                    "OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_MAX_EFFORT"
                 ),
             },
         }
@@ -946,7 +946,7 @@ class FakeConfig:
             "PMW_TOOL_RESULT_CONTEXT_RESERVE_TOKENS": "8192",
             "PMW_TOOL_RESULT_HARD_STOP_TOKENS": "325000",
             "PMW_TOOL_OUTPUT_READ_MAXIMUM_BYTES": "16384",
-            "PMW_EXPECTED_PROVIDER_REASONING_EFFORT": "ultra",
+            "PMW_EXPECTED_PROVIDER_REASONING_EFFORT": "max",
             "PMW_TOOL_OUTPUT_DIR": str(self.workspace / ".pmw-tool-output"),
             "PMW_TOOL_OUTPUT_AUDIT_PATH": str(
                 evidence_dir / f"{life_id}.tool-output-capture.jsonl"
@@ -1998,7 +1998,7 @@ class LaunchBoundaryTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     receipt["provider_profile"]["provider_reasoning_effort"],
-                    "ultra",
+                    "max",
                 )
             self.assertTrue(m01_consent["acknowledges_openai_account_usage"])
             self.assertTrue(

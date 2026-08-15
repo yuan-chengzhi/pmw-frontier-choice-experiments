@@ -151,7 +151,7 @@ Object.assign(process.env, {
   PMW_CAMPAIGN_ID: "deadline-integration",
   PMW_PROVIDER_TRANSPORT_AUDIT_PATH: join(workspace, "provider.jsonl"),
   PMW_PROVIDER_REQUEST_ATTEMPT_CAP: "10",
-  PMW_EXPECTED_PROVIDER_REASONING_EFFORT: "ultra",
+  PMW_EXPECTED_PROVIDER_REASONING_EFFORT: "max",
 });
 const loader = await import(pathToFileURL(join(piPackage, "dist", "core", "extensions", "loader.js")).href);
 const loaded = await loader.loadExtensions([extensionPath], workspace);
@@ -246,9 +246,9 @@ const [extensionPath, contextExtensionPath, leanExtensionPath, piPackage, worksp
 const tokenFd = openSync(tokenPath, "r");
 const contextReceiptPath = join(workspace, "context-receipt.json");
 const contextReceipt = JSON.stringify({
-  schema: "PMW_PI_CONTEXT_CAPABILITY_PROBE_5",
+  schema: "PMW_PI_CONTEXT_CAPABILITY_PROBE_6",
   status: "PASS",
-  capability: "OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_ULTRA_EFFORT",
+  capability: "OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_MAX_EFFORT",
   provider: "openai-codex",
   model: "gpt-5.6-sol",
   api: "openai-codex-responses",
@@ -257,7 +257,7 @@ const contextReceipt = JSON.stringify({
   configured_context_window_tokens: 372000,
   operational_input_cap_tokens: 325000,
   probe_thinking_level: "max",
-  thinking_level_mapping: "PI_MAX_TO_PROVIDER_ULTRA",
+  thinking_level_mapping: "PI_MAX_TO_PROVIDER_MAX_IDENTITY",
   observed_input_tokens: 350000,
   provider_reported_output_tokens: 3,
   provider_reported_total_tokens: 350003,
@@ -279,7 +279,7 @@ const contextReceipt = JSON.stringify({
   session_reuse: false,
   isolated_owner_only_cwd: true,
   campaign_project_pi_absent: true,
-  transport_audit_schema: "PMW_CANARY_TRANSPORT_AUDIT_EVENT_3",
+  transport_audit_schema: "PMW_CANARY_TRANSPORT_AUDIT_EVENT_4",
   node_file_sha256: "a".repeat(64),
   pi_installation_tree_sha256: "b".repeat(64),
   pi_models_sha256: "c".repeat(64),
@@ -287,7 +287,7 @@ const contextReceipt = JSON.stringify({
   transport_audit_extension_sha256: "e".repeat(64),
   transport_audit_sha256: "f".repeat(64),
   before_provider_request_count: 1,
-  provider_reasoning_effort: "ultra",
+  provider_reasoning_effort: "max",
   provider_reasoning_effort_validated: true,
   after_provider_response_count: 1,
   raw_http_event_count: 7,
@@ -354,12 +354,12 @@ Object.assign(process.env, {
   PMW_CONTEXT_HARD_STOP_TOKENS: "325000",
   PMW_CONTEXT_CAPABILITY_RECEIPT_PATH: contextReceiptPath,
   PMW_CONTEXT_CAPABILITY_RECEIPT_SHA256: contextReceiptSha256,
-  PMW_CONTEXT_EXPECTED_CAPABILITY: "OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_ULTRA_EFFORT",
+  PMW_CONTEXT_EXPECTED_CAPABILITY: "OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_MAX_EFFORT",
   PMW_LIFE_ID: "contract-life",
   PMW_CAMPAIGN_ID: "contract-campaign",
   PMW_PROVIDER_TRANSPORT_AUDIT_PATH: join(workspace, "provider-transport.jsonl"),
   PMW_PROVIDER_REQUEST_ATTEMPT_CAP: process.env.PMW_TEST_PROVIDER_CAP,
-  PMW_EXPECTED_PROVIDER_REASONING_EFFORT: "ultra",
+  PMW_EXPECTED_PROVIDER_REASONING_EFFORT: "max",
   PI_LEAN_TOOLS_ROUTE_NEUTRAL: "1",
   PI_LEAN_TOOLS_STRIP_HOST_CONTROL_ENV: "1",
   PI_LEAN_TOOLS_PROJECT_ROOT: workspace,
@@ -410,14 +410,14 @@ const reasoningBlockedResult = await invokeHook("before_provider_request", {
   type: "before_provider_request",
   payload: {
     model: "gpt-5.6-sol", input: [], stream: true, store: false,
-    reasoning: {effort: "max", summary: "auto"},
+    reasoning: {effort: "ultra", summary: "auto"},
   },
 });
 await invokeHook("before_provider_request", {
   type: "before_provider_request",
   payload: {
     model: "gpt-5.6-sol", input: [], stream: true, store: false,
-    reasoning: {effort: "ultra", summary: "auto"},
+    reasoning: {effort: "max", summary: "auto"},
   },
 });
 await invokeHook("after_provider_response", {type: "after_provider_response", status: 200, headers: {}});
@@ -427,7 +427,7 @@ if (process.env.PMW_TEST_FORCE_OVER_CAP === "1") {
     type: "before_provider_request",
     payload: {
       model: "gpt-5.6-sol", input: [], stream: true, store: false,
-      reasoning: {effort: "ultra", summary: "auto"},
+      reasoning: {effort: "max", summary: "auto"},
     },
   });
 }

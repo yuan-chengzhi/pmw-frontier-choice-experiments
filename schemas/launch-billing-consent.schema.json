@@ -13,7 +13,7 @@
     "issued_at", "expires_at"
   ],
   "properties": {
-    "schema": {"const": "PMW_FRONTIER_RESEARCH_ACCOUNT_CONSENT_4"},
+    "schema": {"const": "PMW_FRONTIER_RESEARCH_ACCOUNT_CONSENT_5"},
     "campaign_id": {"type": "string", "minLength": 1, "maxLength": 160},
     "treatment": {"enum": ["C0", "M01", "M02"]},
     "authorization_kind": {"enum": ["C0_ONE_LIFE_FIXED_TARGET_APPARATUS_CANARY", "M01_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH", "M02_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH"]},

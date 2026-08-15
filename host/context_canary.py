@@ -73,16 +73,16 @@ APPARATUS_PATHS = (
     "scripts/context_canary.py",
     "scripts/readiness.py",
 )
-CONSENT_SCHEMA = "PMW_OPENAI_CODEX_OAUTH_CONTEXT_CANARY_CONSENT_5"
-ATTEMPT_SCHEMA = "PMW_PI_CONTEXT_CAPABILITY_PROBE_ATTEMPT_5"
-REPORT_SCHEMA = "PMW_PI_CONTEXT_CAPABILITY_PROBE_5"
+CONSENT_SCHEMA = "PMW_OPENAI_CODEX_OAUTH_CONTEXT_CANARY_CONSENT_6"
+ATTEMPT_SCHEMA = "PMW_PI_CONTEXT_CAPABILITY_PROBE_ATTEMPT_6"
+REPORT_SCHEMA = "PMW_PI_CONTEXT_CAPABILITY_PROBE_6"
 FAILURE_STAGES = frozenset({
     "TRANSPORT_EXECUTION_FAILURE",
     "OBSERVATION_CONTRACT_FAILURE",
     "TRANSPORT_AUDIT_FAILURE",
     "RECEIPT_BOUNDARY_FAILURE",
 })
-# A failed/malformed trace is not constrained by the valid EVENT_3 maximum of
+# A failed/malformed trace is not constrained by the valid EVENT_4 maximum of
 # 40 rows.  This larger cap applies only to best-effort failure metadata; the
 # raw owner-held file remains authoritative and no malformed trace is admitted.
 MAXIMUM_FAILURE_AUDIT_EVENT_COUNT = 264

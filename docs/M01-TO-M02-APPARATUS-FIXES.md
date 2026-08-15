@@ -112,7 +112,7 @@ repaired tree walker deterministically hashes the archived M01 run tree as
 These are replay diagnostics only: they preserve the evidence without rewriting
 the historical settlement or changing its mathematical claim ceiling.
 
-## Launch boundary
+## V5 launch boundary (historical)
 
 The changes alter the campaign tree, runtime manifest, extension identity,
 34-tool surface, authorization fields, and resource-settlement schema. M02 also
@@ -135,3 +135,20 @@ the request. It was not retried, no PASS receipt exists, and M02 was not
 authorized or launched. The evidence boundary, hashes, comparison with the
 earlier successful v4 canary, and the required fresh-revision rule are recorded
 in `docs/M02-V5-ULTRA-CANARY-FAILURE-2026-08-15.md`.
+
+## V6 max successor (current)
+
+After the v5 failure, the owner selected ordinary provider `max` for M02. The
+v6 apparatus uses a separate campaign identity, separate owner-only Pi profile,
+new consent/attempt/receipt paths, `_6` canary schemas, EVENT_4 transport audit,
+and the capability
+`OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_MAX_EFFORT`. Pi's public thinking
+level remains `max`; the isolated profile pins an explicit
+`thinkingLevelMap: {"max": "max"}`, and both canary and research-life
+pre-dispatch hooks require the actual provider payload to contain literal
+`reasoning.effort=max`.
+
+This is a fresh apparatus revision, not a retry or reinterpretation of v5. It
+requires a new clean commit and separately authorized one-shot v6 canary. Only
+a v6 PASS may support a newly derived safety manifest; treatment billing
+consent and launch authorization remain separate later gates.

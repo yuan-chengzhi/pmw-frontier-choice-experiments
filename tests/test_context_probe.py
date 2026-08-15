@@ -356,8 +356,8 @@ async function post(origin, path) {
   }
 }
 const providerPayload = mode === "effort-mismatch"
-  ? {reasoning: {effort: "max"}, secret: "DO_NOT_PERSIST_FULL_PAYLOAD"}
-  : {reasoning: {effort: "ultra"}};
+  ? {reasoning: {effort: "ultra"}, secret: "DO_NOT_PERSIST_FULL_PAYLOAD"}
+  : {reasoning: {effort: "max"}};
 const hookResult = await hooks.get("before_provider_request")(
   {type: "before_provider_request", payload: providerPayload},
   {abort() { abortCalls += 1; }},
@@ -456,7 +456,7 @@ process.stdout.write(JSON.stringify({
             "PMW_CONTEXT_CANARY_PROVIDER_EFFORT_BLOCKED",
         )
         self.assertNotIn(b"DO_NOT_PERSIST_FULL_PAYLOAD", raw)
-        self.assertNotIn(b'"effort":"max"', raw)
+        self.assertNotIn(b'"effort":"ultra"', raw)
         rows = [json.loads(line) for line in raw.splitlines()]
         before = next(row for row in rows if row["kind"] == "before_provider_request")
         self.assertIsNone(before["provider_reasoning_effort"])

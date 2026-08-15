@@ -335,7 +335,7 @@ through cleanup and makes observational treatment settlement terminal.
 1. offline unit, adversarial, extension-load and profile probes;
 2. one separately authorized fresh-session `openai-codex` OAuth/SSE context
    canary, establishing only a 345,000--355,000 observed input lower bound and,
-   for M02, proving literal `reasoning.effort=ultra` at the final pre-dispatch
+   for M02, proving literal `reasoning.effort=max` at the final pre-dispatch
    payload hook;
 3. optional C0, only under its separate authorization: one-life fixed-target
    integration run, excluded from choice analysis and not a prerequisite for

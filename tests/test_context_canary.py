@@ -424,12 +424,16 @@ class ContextCanaryControllerTests(unittest.TestCase):
         self.assertFalse(self.spec.attempt_path.exists())
         self.assertFalse(self.spec.report_path.exists())
 
-    def test_legacy_v4_evidence_is_ignored_and_left_byte_exact(self) -> None:
+    def test_legacy_pre_v6_evidence_is_ignored_and_left_byte_exact(self) -> None:
         legacy = {
             "context-canary-consent-v4.json": b"legacy-consent\n",
             "context-capability-probe-v4-attempt.json": b"legacy-attempt\n",
             "context-canary-transport-audit-v4.jsonl": b"legacy-audit\n",
             "context-capability-probe-v4.json": b"legacy-receipt\n",
+            "context-canary-consent-v5.json": b"failed-ultra-consent\n",
+            "context-capability-probe-v5-attempt.json": b"failed-ultra-attempt\n",
+            "context-canary-transport-audit-v5.jsonl": b"failed-ultra-audit\n",
+            "context-capability-probe-v5.json": b"hypothetical-v5-receipt\n",
         }
         for name, raw in legacy.items():
             path = self.spec.consent_path.parent / name
@@ -563,7 +567,7 @@ class ContextCanaryControllerTests(unittest.TestCase):
         self.assertFalse(self.spec.report_path.exists())
 
     def test_provider_effort_mismatch_cannot_form_pass_receipt(self) -> None:
-        transport = FakeTransport(provider_reasoning_effort="max")
+        transport = FakeTransport(provider_reasoning_effort="ultra")
         with self.assertRaises(ContextCanaryError):
             self._run(transport)
         attempt = json.loads(self.spec.attempt_path.read_text(encoding="utf-8"))

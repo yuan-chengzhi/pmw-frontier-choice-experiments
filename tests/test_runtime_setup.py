@@ -587,13 +587,13 @@ class RuntimeModelsPolicyTests(unittest.TestCase):
             value = self._copy_policy()
             value["providers"]["openai-codex"]["modelOverrides"][
                 "gpt-5.6-sol"
-            ]["thinkingLevelMap"] = {"max": "max"}
+            ]["thinkingLevelMap"] = {"max": "ultra"}
             mutations.append(("wrong_sol_mapping", value))
 
             value = self._copy_policy()
             value["providers"]["openai-codex"]["modelOverrides"][
                 "gpt-5.6-terra"
-            ]["thinkingLevelMap"] = {"max": "ultra"}
+            ]["thinkingLevelMap"] = {"max": "max"}
             mutations.append(("mapping_leaks_to_terra", value))
 
             value = self._copy_policy()
@@ -761,7 +761,7 @@ class RuntimeAssemblyTests(unittest.TestCase):
                     overlay["PMW_PROVIDER_REQUEST_ATTEMPT_CAP"], "516"
                 )
                 self.assertEqual(
-                    overlay["PMW_EXPECTED_PROVIDER_REASONING_EFFORT"], "ultra"
+                    overlay["PMW_EXPECTED_PROVIDER_REASONING_EFFORT"], "max"
                 )
                 self.assertEqual(
                     overlay["PMW_RUNTIME_CACHE_ROOT"],
@@ -1400,7 +1400,7 @@ class ContextSafetyTests(unittest.TestCase):
             {"kind": "extension_loaded"},
             {
                 "kind": "before_provider_request",
-                "provider_reasoning_effort": "ultra",
+                "provider_reasoning_effort": "max",
                 "provider_reasoning_effort_validated": True,
             },
             {
@@ -1440,7 +1440,7 @@ class ContextSafetyTests(unittest.TestCase):
         audit_raw = b"".join(
             json.dumps(
                 {
-                    "schema": "PMW_CANARY_TRANSPORT_AUDIT_EVENT_3",
+                    "schema": "PMW_CANARY_TRANSPORT_AUDIT_EVENT_4",
                     "nonce_sha256": "7" * 64,
                     "sequence": sequence,
                     **row,
@@ -1453,7 +1453,7 @@ class ContextSafetyTests(unittest.TestCase):
         audit_path = root / "authority" / "context-transport-audit.jsonl"
         audit_pin = write_pin(audit_path, audit_raw, owner_only=True)
         receipt = {
-            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_5",
+            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_6",
             "status": "PASS",
             "generated_at": "2026-08-14T00:00:00Z",
             "provider": runtime.provider,
@@ -1482,7 +1482,7 @@ class ContextSafetyTests(unittest.TestCase):
             "operational_input_cap_tokens": 325_000,
             "runtime_maximum_output_tokens": runtime.maximum_output_tokens,
             "probe_thinking_level": "max",
-            "thinking_level_mapping": "PI_MAX_TO_PROVIDER_ULTRA",
+            "thinking_level_mapping": "PI_MAX_TO_PROVIDER_MAX_IDENTITY",
             "oauth_minimum_validity_seconds_at_preflight": (
                 runtime_setup.OAUTH_MINIMUM_VALIDITY_SECONDS
             ),
@@ -1506,10 +1506,10 @@ class ContextSafetyTests(unittest.TestCase):
             "session_reuse": False,
             "isolated_owner_only_cwd": True,
             "campaign_project_pi_absent": True,
-            "transport_audit_schema": "PMW_CANARY_TRANSPORT_AUDIT_EVENT_3",
+            "transport_audit_schema": "PMW_CANARY_TRANSPORT_AUDIT_EVENT_4",
             "transport_audit_sha256": audit_pin.sha256,
             "before_provider_request_count": 1,
-            "provider_reasoning_effort": "ultra",
+            "provider_reasoning_effort": "max",
             "provider_reasoning_effort_validated": True,
             "after_provider_response_count": 1,
             "raw_http_event_count": 7,
@@ -1539,12 +1539,12 @@ class ContextSafetyTests(unittest.TestCase):
         receipt_raw = json.dumps(receipt, sort_keys=True, separators=(",", ":")).encode()
         receipt_pin = write_pin(receipt_path, receipt_raw, owner_only=True)
         attempt = {
-            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_ATTEMPT_5",
+            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_ATTEMPT_6",
             "status": "PASS",
             "capability": runtime_setup.OAUTH_CONTEXT_CAPABILITY,
             "probe_thinking_level": "max",
-            "provider_reasoning_effort": "ultra",
-            "thinking_level_mapping": "PI_MAX_TO_PROVIDER_ULTRA",
+            "provider_reasoning_effort": "max",
+            "thinking_level_mapping": "PI_MAX_TO_PROVIDER_MAX_IDENTITY",
             "report_sha256": receipt_pin.sha256,
             "account_id_sha256": receipt["account_id_sha256"],
             "pi_settings_sha256": receipt["pi_settings_sha256"],

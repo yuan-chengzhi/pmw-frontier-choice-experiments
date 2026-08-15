@@ -1167,8 +1167,8 @@ def audit(treatment: str | None = "M02") -> dict[str, Any]:
         or runtime.get("maximum_runtime_cache_depth") != 256
         or runtime.get("runtime_cache_audit_interval_milliseconds") != 500
         or runtime.get("thinking") != "max"
-        or runtime.get("provider_reasoning_effort") != "ultra"
-        or runtime.get("thinking_level_mapping") != "PI_MAX_TO_PROVIDER_ULTRA"
+        or runtime.get("provider_reasoning_effort") != "max"
+        or runtime.get("thinking_level_mapping") != "PI_MAX_TO_PROVIDER_MAX_IDENTITY"
         or runtime.get("provider_effort_capability")
         != "FRESH_PAYLOAD_BOUND_OAUTH_CANARY_REQUIRED"
         or runtime.get("remote_tool_count") != 24
@@ -1190,7 +1190,7 @@ def audit(treatment: str | None = "M02") -> dict[str, Any]:
             "gpt-5.6-luna": {"contextWindow": 372_000},
             "gpt-5.6-sol": {
                 "contextWindow": 372_000,
-                "thinkingLevelMap": {"max": "ultra"},
+                "thinkingLevelMap": {"max": "max"},
             },
             "gpt-5.6-terra": {"contextWindow": 372_000},
         }
@@ -1202,7 +1202,7 @@ def audit(treatment: str | None = "M02") -> dict[str, Any]:
             or set(provider) != {"modelOverrides"}
             or overrides != expected_overrides
         ):
-            raise ReadinessError("Pi max-to-ultra model mapping is not exact")
+            raise ReadinessError("Pi max-identity model mapping is not exact")
     except (KeyError, OSError, RuntimeError, ValueError) as exc:
         _append(blockers, "PROVIDER_PROFILE_INVALID", str(exc))
     authority = manifest.get("authority")

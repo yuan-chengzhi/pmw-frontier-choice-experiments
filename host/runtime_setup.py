@@ -167,11 +167,11 @@ OAUTH_CONTEXT_WINDOW_TOKENS = 372_000
 OAUTH_MAXIMUM_OUTPUT_TOKENS = 128_000
 REQUIRED_SANDBOX_EXEC = Path("/usr/bin/sandbox-exec")
 
-# M02 deliberately keeps Pi's public thinking-level enum at ``max`` while an
-# isolated, pinned OAuth profile maps only gpt-5.6-sol's ``max`` level to the
-# provider payload value ``ultra``.  This exact shape prevents a shared-profile
-# drift, a silent mapping on the comparison models, or credential material from
-# entering models.json.
+# M02 keeps both Pi's public thinking-level enum and the provider payload at
+# ``max``.  An isolated, pinned OAuth profile gives only gpt-5.6-sol an explicit
+# max-to-max identity map.  This exact shape prevents shared-profile drift, a
+# silent mapping on the comparison models, or credential material from entering
+# models.json.
 EXPECTED_M02_MODELS_CONFIG = {
     "providers": {
         "openai-codex": {
@@ -179,7 +179,7 @@ EXPECTED_M02_MODELS_CONFIG = {
                 "gpt-5.6-luna": {"contextWindow": 372_000},
                 "gpt-5.6-sol": {
                     "contextWindow": 372_000,
-                    "thinkingLevelMap": {"max": "ultra"},
+                    "thinkingLevelMap": {"max": "max"},
                 },
                 "gpt-5.6-terra": {"contextWindow": 372_000},
             }
@@ -2683,7 +2683,7 @@ def _session_environment(
         "PMW_PROVIDER_REQUEST_ATTEMPT_CAP": str(
             FROZEN_BUDGET_LIMITS["provider_request_attempts"]
         ),
-        "PMW_EXPECTED_PROVIDER_REASONING_EFFORT": "ultra",
+        "PMW_EXPECTED_PROVIDER_REASONING_EFFORT": "max",
         "PMW_PI_INSTALLATION_ROOT": str(spec.runtime.pi_installation_root),
         "PI_LEAN_TOOLS_PROJECT_ROOT": str(workspace),
         "PI_LEAN_TOOLS_ALLOWED_PROJECT_ROOT": str(workspace),
