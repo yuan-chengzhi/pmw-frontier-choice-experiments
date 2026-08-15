@@ -16,21 +16,23 @@ from pathlib import Path
 from typing import Mapping
 
 
-SAFETY_MANIFEST_SCHEMA = "PMW_CONTEXT_SAFETY_MANIFEST_1"
-CAMPAIGN_SCHEMA = "PMW_FRONTIER_CHOICE_CAMPAIGN_4"
-STATUS_SCHEMA = "PMW_CONTEXT_STATUS_1"
+SAFETY_MANIFEST_SCHEMA = "PMW_CONTEXT_SAFETY_MANIFEST_2"
+CAMPAIGN_SCHEMA = "PMW_FRONTIER_CHOICE_CAMPAIGN_5"
+STATUS_SCHEMA = "PMW_CONTEXT_STATUS_2"
 MAX_CONTEXT_CONFIG_BYTES = 1_048_576
-OAUTH_CONTEXT_CAPABILITY = (
-    "OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_MAX_EFFORT"
+OAUTH_CONTEXT_AUTHORITY = (
+    "OPENAI_PUBLIC_MODEL_CATALOG_SNAPSHOT_GPT_5_6_SOL_2026_08_15"
 )
 OAUTH_PROVIDER = "openai-codex"
 OAUTH_API = "openai-codex-responses"
 OAUTH_BASE_URL = "https://chatgpt.com/backend-api"
 OAUTH_MODEL = "gpt-5.6-sol"
-OAUTH_CONTEXT_WINDOW_TOKENS = 372_000
-OAUTH_CHECKPOINT_TOKENS = 280_000
-OAUTH_FINALIZE_TOKENS = 300_000
-OAUTH_HARD_STOP_TOKENS = 325_000
+OAUTH_CONTEXT_WINDOW_TOKENS = 1_050_000
+OAUTH_MAXIMUM_INPUT_TOKENS = 922_000
+OAUTH_MAXIMUM_OUTPUT_TOKENS = 128_000
+OAUTH_CHECKPOINT_TOKENS = 794_000
+OAUTH_FINALIZE_TOKENS = 858_000
+OAUTH_HARD_STOP_TOKENS = OAUTH_MAXIMUM_INPUT_TOKENS
 
 
 class ContextStatus(str, Enum):
@@ -100,7 +102,7 @@ class ContextObservation:
     status: ContextStatus
     used_tokens: int | None
     context_window_tokens: int | None
-    capability_receipt_trusted: bool
+    context_authority_trusted: bool
     thresholds: ContextThresholds | None
 
     @classmethod
@@ -112,9 +114,9 @@ class ContextObservation:
         except (KeyError, ValueError, TypeError) as exc:
             raise ValueError("invalid context status") from exc
 
-        trusted = value.get("capability_receipt_trusted")
+        trusted = value.get("context_authority_trusted")
         if type(trusted) is not bool:
-            raise ValueError("capability_receipt_trusted must be boolean")
+            raise ValueError("context_authority_trusted must be boolean")
 
         used = _optional_nonnegative_int(value.get("used_tokens"), "used_tokens")
         window = _optional_positive_int(
@@ -259,12 +261,12 @@ def classify_context(
     *,
     used_tokens: int | None,
     context_window_tokens: int | None,
-    capability_receipt_trusted: bool,
+    context_authority_trusted: bool,
     thresholds: ContextThresholds,
 ) -> ContextStatus:
     """Classify absolute occupancy; missing trust or measurement fails closed."""
 
-    if capability_receipt_trusted is not True:
+    if context_authority_trusted is not True:
         return ContextStatus.UNTRUSTED
     if used_tokens is None or context_window_tokens is None:
         return ContextStatus.UNTRUSTED
@@ -333,7 +335,7 @@ class ContextSafetyMachine:
         computed = classify_context(
             used_tokens=observation.used_tokens,
             context_window_tokens=observation.context_window_tokens,
-            capability_receipt_trusted=observation.capability_receipt_trusted,
+            context_authority_trusted=observation.context_authority_trusted,
             thresholds=self.thresholds,
         )
         if observation.status is not computed:

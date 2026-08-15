@@ -57,8 +57,8 @@ BUDGET_RECEIPT_SCHEMA = "AMF_BUDGET_RECEIPT_2"
 AGENT_BRIEF_SCHEMA = "AMF_AGENT_BASELINE_BRIEF_1"
 VERIFIER_MANIFEST_SCHEMA = "AMF_VERIFIER_MANIFEST_1"
 
-PROJECTION_SCHEMA = "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_3"
-PROJECTION_POLICY = "EXPERIMENTAL_ELIGIBLE_AGENT_NEUTRAL_V3_OAUTH"
+PROJECTION_SCHEMA = "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_4"
+PROJECTION_POLICY = "EXPERIMENTAL_ELIGIBLE_AGENT_NEUTRAL_V4_OFFICIAL_CONTEXT"
 EXCLUDED_FIELDS = ("fit", "recommendation", "selection_note_zh")
 FORBIDDEN_FIELDS = frozenset(EXCLUDED_FIELDS)
 PORTFOLIO_ROLES = frozenset({"audited_active", "experimental_active"})
@@ -88,10 +88,10 @@ SOURCE_AUDITED_BUDGET_LIMITS: dict[str, int] = {
 }
 
 FROZEN_LIMITS: dict[str, int] = {
-    "context_tokens": 372_000,
+    "context_tokens": 1_050_000,
     "host_context_steers": 2,
     "host_phase_prompts": 2,
-    "input_tokens_per_provider_request": 325_000,
+    "input_tokens_per_provider_request": 922_000,
     "output_tokens_per_provider_request": 128_000,
     "provider_request_attempts": 516,
     "tool_calls": 512,
@@ -117,7 +117,8 @@ FROZEN_BUDGET_STOP_CONDITIONS = (
     "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
     "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
     "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
-    "The host aborts before another provider request when trusted Pi context usage reaches the 325,000-token operational gate; the configured 372,000-token catalog value is not claimed as a backend hard limit.",
+    "Tool results are projected or externalized before session persistence. Independently, the pre-dispatch extension permits a provider request only when its full-payload bound on the first request, or its provider-usage baseline plus monotone-suffix bound on later requests, is strictly below the 922,000-token operational gate; Pi context usage is soft-status evidence only.",
+    "The 1,050,000/922,000/128,000 limits are bound to a frozen OpenAI public model-catalog snapshot and are a treatment configuration, not a pre-launch observation that the ChatGPT account route accepts the full capacity.",
     "The Pi runtime catalog advertises a 128,000-token maximum output value, but the OAuth adapter does not enforce it as a provider request cap; provider-reported output is recorded after each response, and the complete life may invoke its target verifier at most 8 times.",
     "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
     "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",

@@ -41,7 +41,7 @@ evidence prevents a clean wave settlement.
 
 Every transition is append-only evidence. The supervisor never retries a
 provider request, replaces a failed life, compacts context, inserts a summary,
-or silently opens a new session. This v3 treatment freezes an all-or-nothing
+or silently opens a new session. This M02 v7 treatment freezes an all-or-nothing
 pre-S1 barrier: if any life fails during profile setup or S0, does not seal a
 valid ballot, or misses its frozen deadline, the host aborts the entire wave
 before S1 and records `WAVE_ABORTED_BEFORE_S1` for every otherwise-admitted
@@ -122,28 +122,36 @@ message passes a 32 KiB pre-persistence boundary first (the ordinary result
 hook plus a catch-all message hook); even a bounded result can cross a
 threshold, in which case only the highest immediate action is enacted.
 
-The frozen soft thresholds are 280,000 for checkpoint and 300,000 for
-finalization. Before every generation, an awaited extension independently
-binds the exact context-message projection and provider-payload hashes, samples
-Pi's heuristic current-context estimate, and—until a valid provider response has
-established a prefix-inclusive base—adds the exact outgoing instructions/tools
-UTF-8 byte length as a token upper bound. Dispatch is permitted only when that
-combined conservative bound is strictly below the 325,000-token operational
-cap. Thus 324,999 may pass and 325,000 is blocked; a first-request raw Pi
-estimate below the cap may still be blocked after adding the static surface.
-This is a deliberately conservative
-pre-dispatch gate, not an exact provider-side count: the account-OAuth backend
-does not supply the direct API's preflight count endpoint.
+M02 v7 obtains its positive context authority from a tracked OpenAI public
+model-catalog snapshot, a hash-bound `context-authority.json`, and
+`context-safety.json` under `PMW_CONTEXT_SAFETY_MANIFEST_2`. The catalog
+declares a 1,050,000-token window, 922,000 maximum input, and 128,000 maximum
+output. The safety manifest independently derives 794,000 for checkpoint and
+858,000 for finalization. Before every generation, an awaited extension binds
+the exact context-message projection and provider-payload hashes. It bounds the
+first complete payload by UTF-8 bytes plus structural margins. After a valid
+provider response, it requires an exact monotone input prefix and adds the new
+suffix's UTF-8 bytes, structural margins, and a prior-output replay reserve to
+the provider-reported full-input baseline. Dispatch is permitted only when that
+conservative bound is strictly below the 922,000-token operational cap. Thus
+921,999 may pass and 922,000 is blocked.
+This is a deliberately conservative pre-dispatch gate, not an exact
+provider-side count: the account-OAuth backend does not supply the direct API's
+preflight count endpoint.
 
 After each assistant response, the extension binds `openai-codex`
 provider-reported input, cache and output usage to the same request ordinal and
 hashes. This is the authoritative post-response observation. Missing or invalid
 usage, a broken chain, or reported input at or above the operational cap
-latches the life closed; none is retried. The Pi catalog's 372,000 context value
-is not represented as a hard or stable backend limit. Its configured 128,000
-maximum-output value is likewise not claimed as a provider request cap because
-the OAuth adapter does not guarantee that enforcement; output usage is observed
-afterward instead.
+latches the life closed; none is retried. The public catalog values are
+treatment configuration authority, not evidence that the ChatGPT account-OAuth
+route accepts requests near 922,000. No capacity canary is required or run for
+v7; route acceptance remains unobserved before launch and is explicitly not
+claimed. The owner must acknowledge that risk in the account-use consent. The
+configured 128,000 maximum-output value is likewise not claimed as an
+OAuth-adapter-enforced request cap; output usage is observed afterward instead.
+A route rejection below the local gate is retained as a provider/runtime
+outcome and does not retroactively alter the catalog authority.
 
 ## Evidence and accounting
 
@@ -155,8 +163,8 @@ phases of the one life. Tool counts distinguish starts from successful ends.
 
 Account-use accounting deliberately uses different names for different events.
 `host_phase_prompt_count` counts the two host RPC `prompt` commands.
-`provider_request_attempt_count` records a generation call after the trusted
-Pi-estimate plus initial-static-upper-bound gate has passed. Its frozen
+`provider_request_attempt_count` records a generation call after the full-
+payload/provider-baseline monotone-suffix gate has passed. Its frozen
 measurement point is
 `AWAITED_PRE_HTTP_DISPATCH_AFTER_CONTEXT_GATE_BEFORE_CLIENT_REQUEST`: it is a
 pre-HTTP generation attempt, not a claim that a socket write occurred or that
@@ -176,15 +184,16 @@ extension-held descriptor. Before each generation-client dispatch, its attempt
 record is written and `fsync`ed. Records bind campaign, life, phase, cap,
 monotone sequence, request/response ordinals, HTTP status, and a SHA-256 hash
 chain; they contain neither OAuth credentials nor model text. The custom
-session proofs separately bind the raw Pi estimate, provider-static byte upper
-bound, combined conservative pre-dispatch bound, and post-response provider
-usage to the exact context-message and payload hashes.
+session proofs separately bind the complete-payload or exact-baseline-plus-
+suffix upper bound and post-response provider usage to the exact context-message
+and payload hashes. Provider input exceeding the recorded upper bound invalidates
+the life instead of silently blessing the estimator.
 The host independently validates file type, owner, mode, link count, canonical
 encoding, ordering, and the complete chains. Missing, malformed, partial, or
 unbound evidence fails accounting closed.
 
 The separately consented cap is 516 generation attempts per life: 516 in C0
-and 2,064 total in M01. It covers 2
+and 2,064 total in either M01 or M02. It covers 2
 phase-prompt initial requests, at most 512 tool-result continuations, and at
 most 2 one-shot context-steer continuations. Retry, compaction, follow-up
 queues, replacement sessions, and host summaries are disabled. OAuth validity
@@ -205,21 +214,28 @@ cap, not merely the 2/8 host prompt counts. Consent, authorization, consumption,
 and settlement records carry the measurement point and cap-enforcement
 constants rather than leaving them to be inferred from code.
 
-The runtime receipt must bind the exact Pi installation tree, Node executable,
-isolated `openai-codex` OAuth/SSE profile, model catalog, policy settings,
-credential-file and account identities (hashes only), OAuth validity/digest-stability
-boundary, extension sources, tool allowlist, sandbox policy, and the
-compute-kit manifest/tree/interpreter identities,
-campaign commit, experimental-portfolio ref, fresh-world genesis, context-capability
-receipt, and authorization. Any drift before either host phase prompt fails closed.
-The preceding context canary binds those same Node/Pi/model identities. It runs
-in a separate owner-only empty cwd, loads only its pinned transport-audit
-extension, and retains a sanitized owner-only JSONL proving one logical
-provider request/response and one target Undici POST create/send/2xx lifecycle.
-One to eight exact local-proxy CONNECT requests to `chatgpt.com:443` are
-separately counted as plumbing; unknown application requests remain forbidden.
-Launch and runtime setup reparse that file and require its hash and all four
-runtime pins to match the canary receipt.
+The runtime receipt must bind one exact `PMW_PI_RUNTIME_BINDING_1`: the Pi
+installation tree, Node executable, isolated `openai-codex` OAuth/SSE profile,
+settings and model catalogs, policy settings, credential-file and account
+identities (hashes only), OAuth validity/digest-stability boundary, extension
+sources, tool allowlist, sandbox policy, compute-kit
+manifest/tree/interpreter identities, campaign commit, experimental-portfolio
+ref, fresh-world genesis, tracked context authority, safety manifest v2, and
+authorization. The provider tuple is exactly
+`openai-codex`/`gpt-5.6-sol`/`openai-codex-responses` at
+`https://chatgpt.com/backend-api` over SSE; the isolated profile binds
+1.05M/922k/128k, Pi `thinking=max` to provider `reasoning.effort=max`, and
+disabled retry/compaction. Any drift before either host phase prompt fails
+closed.
+
+No historical context canary is part of that authority or runtime chain.
+Archived v3--v6 canaries, including M01's v4 PASS receipt, remain observations
+of their own exact apparatus. They neither authorize v7 nor establish current
+account-route capacity. The M01 incident remains an apparatus result: its
+unbounded tool-result context insertion, compiler-cache/workspace interaction,
+and float-bearing settlement control path motivated M02's bounded projection,
+external cache, and strict control-JSON fixes; its historical canary did not
+make those failures—or a 922k route claim—disappear.
 
 Immediately before one-shot authorization consumption, the launch controller
 detaches a private canonical settlement seed and captures the exact world,
@@ -333,10 +349,10 @@ through cleanup and makes observational treatment settlement terminal.
 ## Experimental sequence
 
 1. offline unit, adversarial, extension-load and profile probes;
-2. one separately authorized fresh-session `openai-codex` OAuth/SSE context
-   canary, establishing only a 345,000--355,000 observed input lower bound and,
-   for M02, proving literal `reasoning.effort=max` at the final pre-dispatch
-   payload hook;
+2. validate the tracked official model-spec snapshot, context authority,
+   safety-manifest-v2 derivation, and exact Pi runtime binding; then obtain an
+   account-use consent that explicitly acknowledges unobserved account-route
+   capacity—without a capacity canary;
 3. optional C0, only under its separate authorization: one-life fixed-target
    integration run, excluded from choice analysis and not a prerequisite for
    M01;

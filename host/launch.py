@@ -29,31 +29,14 @@ import subprocess
 import tempfile
 from typing import Any, Callable, Mapping, NoReturn, Protocol
 
-from host.context_canary import (
-    ATTEMPT_SCHEMA as CONTEXT_ATTEMPT_SCHEMA,
-    PASS_ATTEMPT_FIELDS,
-    PASS_REPORT_FIELDS,
-    REPORT_SCHEMA as CONTEXT_REPORT_SCHEMA,
-    context_apparatus_sha256,
+from host.context_authority import (
+    CLAIM_SCOPE as CONTEXT_AUTHORITY_CLAIM_SCOPE,
+    ContextAuthorityError,
+    load_context_authority,
 )
 from host.context_probe import (
-    CANARY_CAPABILITY,
-    CANARY_MAXIMUM_PROXY_CONNECT_REQUESTS,
-    CANARY_PROVIDER_APPLICATION_METHOD,
-    CANARY_PROVIDER_APPLICATION_ORIGIN,
-    CANARY_PROVIDER_APPLICATION_PATH,
-    CANARY_PROXY_CONNECT_METHOD,
-    CANARY_PROXY_CONNECT_ORIGIN,
-    CANARY_PROXY_CONNECT_PATH,
-    CANARY_PROBE_THINKING_LEVEL,
-    CANARY_PROVIDER_REASONING_EFFORT,
-    CANARY_THINKING_LEVEL_MAPPING,
-    CANARY_TRANSPORT_AUDIT_SCHEMA,
     OAUTH_MINIMUM_VALIDITY_SECONDS,
-    CanaryRuntimePins,
-    canary_runtime_pins,
     openai_codex_credential_identity,
-    validate_persisted_transport_audit,
     validate_oauth_sse_profile,
 )
 from host.coordinator import FixedTargetCoordinator, TwoPhaseCoordinator
@@ -61,15 +44,16 @@ from host.pi_session import (
     FilePin,
     PROVIDER_REQUEST_CAP_ENFORCEMENT,
     PROVIDER_REQUEST_MEASUREMENT_POINT,
+    sha256_tree,
 )
 from host.sandboxing import runtime_cache_environment_bindings
 from host.tool_authority import REMOTE_ACTIONS
 
 
-AUTHORIZATION_SCHEMA = "PMW_FRONTIER_LAUNCH_AUTHORIZATION_5"
-CONSENT_SCHEMA = "PMW_FRONTIER_RESEARCH_ACCOUNT_CONSENT_5"
-CONSUMPTION_SCHEMA = "PMW_FRONTIER_LAUNCH_CONSUMPTION_4"
-SETTLEMENT_SCHEMA = "PMW_FRONTIER_TREATMENT_SETTLEMENT_4"
+AUTHORIZATION_SCHEMA = "PMW_FRONTIER_LAUNCH_AUTHORIZATION_6"
+CONSENT_SCHEMA = "PMW_FRONTIER_RESEARCH_ACCOUNT_CONSENT_6"
+CONSUMPTION_SCHEMA = "PMW_FRONTIER_LAUNCH_CONSUMPTION_5"
+SETTLEMENT_SCHEMA = "PMW_FRONTIER_TREATMENT_SETTLEMENT_5"
 EMERGENCY_FINISH_TIMEOUT_SECONDS = 150.0
 
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -80,10 +64,10 @@ SNAPSHOT_RE = re.compile(r"^snapshot/sha256/[0-9a-f]{64}$")
 ADMISSION_RE = re.compile(r"^admission/sha256/[0-9a-f]{64}$")
 
 FROZEN_LIMITS = {
-    "context_tokens": 372_000,
+    "context_tokens": 1_050_000,
     "host_context_steers": 2,
     "host_phase_prompts": 2,
-    "input_tokens_per_provider_request": 325_000,
+    "input_tokens_per_provider_request": 922_000,
     "output_tokens_per_provider_request": 128_000,
     "provider_request_attempts": 516,
     "tool_calls": 512,
@@ -103,7 +87,7 @@ FROZEN_BASH_PROJECTION_BYTES_PER_STREAM = 4_096
 FROZEN_MAXIMUM_OUTPUT_READ_SLICE_BYTES = 16_384
 FROZEN_MAXIMUM_OUTPUT_READ_TOOL_RESULT_BYTES = 32_768
 FROZEN_TOOL_RESULT_CONTEXT_RESERVE_TOKENS = 8_192
-FROZEN_TOOL_RESULT_HARD_STOP_TOKENS = 325_000
+FROZEN_TOOL_RESULT_HARD_STOP_TOKENS = 922_000
 FROZEN_MAXIMUM_WORKSPACE_TOTAL_BYTES_PER_LIFE = 4_294_967_296
 FROZEN_MAXIMUM_WORKSPACE_ENTRIES_PER_LIFE = 100_000
 FROZEN_MAXIMUM_WORKSPACE_FILE_BYTES = 67_108_864
@@ -165,8 +149,21 @@ FROZEN_PROVIDER_PROFILE = {
     "provider_reasoning_effort": "max",
     "thinking_level_mapping": "PI_MAX_TO_PROVIDER_MAX_IDENTITY",
 }
+FROZEN_MODELS_CONFIG = {
+    "providers": {
+        "openai-codex": {
+            "modelOverrides": {
+                "gpt-5.6-sol": {
+                    "contextWindow": 1_050_000,
+                    "maxTokens": 128_000,
+                    "thinkingLevelMap": {"max": "max"},
+                }
+            }
+        }
+    }
+}
 CONTEXT_INPUT_GATE_METHOD = (
-    "TRUSTED_PI_ESTIMATE_PLUS_INITIAL_PROVIDER_STATIC_UTF8_UPPER_BOUND"
+    "FULL_PAYLOAD_THEN_PROVIDER_BASELINE_PLUS_MONOTONE_SUFFIX_BOUND"
 )
 CONTEXT_INPUT_GATE_SEMANTICS = (
     "CONSERVATIVE_INPUT_UPPER_BOUND_MUST_BE_STRICTLY_LESS_THAN_"
@@ -494,9 +491,7 @@ class LaunchSpec:
     manifest_path: Path
     projection_path: Path
     credential_path: Path
-    context_receipt_path: Path
-    context_attempt_path: Path
-    context_transport_audit_path: Path
+    context_authority_path: Path
     context_safety_path: Path
     verifier_receipt_root: Path
     billing_consent_path: Path
@@ -543,15 +538,8 @@ class LaunchSpec:
             manifest_path=manifest_path,
             projection_path=campaign_path(portfolio.get("projection_path"), "projection"),
             credential_path=config_dir / "auth.json",
-            context_receipt_path=campaign_path(
-                runtime.get("context_capability_receipt_path"), "context receipt"
-            ),
-            context_attempt_path=campaign_path(
-                runtime.get("context_capability_attempt_path"), "context attempt"
-            ),
-            context_transport_audit_path=campaign_path(
-                runtime.get("context_canary_transport_audit_path"),
-                "context transport audit",
+            context_authority_path=campaign_path(
+                runtime.get("context_authority_path"), "context authority"
             ),
             context_safety_path=campaign_path(
                 runtime.get("context_safety_manifest_path"), "context safety"
@@ -576,9 +564,7 @@ def _snapshot_launch_spec(value: LaunchSpec) -> LaunchSpec:
         manifest_path=Path(value.manifest_path),
         projection_path=Path(value.projection_path),
         credential_path=Path(value.credential_path),
-        context_receipt_path=Path(value.context_receipt_path),
-        context_attempt_path=Path(value.context_attempt_path),
-        context_transport_audit_path=Path(value.context_transport_audit_path),
+        context_authority_path=Path(value.context_authority_path),
         context_safety_path=Path(value.context_safety_path),
         verifier_receipt_root=Path(value.verifier_receipt_root),
         billing_consent_path=Path(value.billing_consent_path),
@@ -603,8 +589,8 @@ class AuthorizationBoundary:
     credential_sha256: str
     account_id_sha256: str
     oauth_expires_at_milliseconds: int
-    context_receipt_binding: Mapping[str, object]
-    context_attempt_binding: Mapping[str, object]
+    pi_runtime_binding: Mapping[str, object]
+    context_authority_binding: Mapping[str, object]
     context_safety_binding: Mapping[str, object]
     verifier_receipts: tuple[Mapping[str, object], ...]
     life_ids: tuple[str, ...]
@@ -703,8 +689,8 @@ def _snapshot_authorized_launch(value: AuthorizedLaunch) -> AuthorizedLaunch:
         credential_sha256=boundary.credential_sha256,
         account_id_sha256=boundary.account_id_sha256,
         oauth_expires_at_milliseconds=boundary.oauth_expires_at_milliseconds,
-        context_receipt_binding=clone_mapping(boundary.context_receipt_binding),
-        context_attempt_binding=clone_mapping(boundary.context_attempt_binding),
+        pi_runtime_binding=clone_mapping(boundary.pi_runtime_binding),
+        context_authority_binding=clone_mapping(boundary.context_authority_binding),
         context_safety_binding=clone_mapping(boundary.context_safety_binding),
         verifier_receipts=tuple(verifier_receipts_value),
         life_ids=tuple(boundary.life_ids),
@@ -727,6 +713,7 @@ class RuntimeAssemblyLike(Protocol):
     projection_sha256: str
     eligible_target_ids: tuple[str, ...]
     campaign_pin: object
+    context_authority: FilePin
     context_safety_manifest: FilePin
     runtime_inputs: object
     world: object
@@ -803,7 +790,7 @@ def _validate_campaign_treatment(
     spec: LaunchSpec, manifest: Mapping[str, object]
 ) -> tuple[str, str, tuple[str, ...], str | None]:
     expected = TREATMENT_CONTRACTS[spec.treatment]
-    if manifest.get("schema") != "PMW_FRONTIER_CHOICE_CAMPAIGN_4":
+    if manifest.get("schema") != "PMW_FRONTIER_CHOICE_CAMPAIGN_5":
         _fail("CAMPAIGN_LAUNCH_CONTRACT_INVALID", "schema")
     campaign_id = manifest.get("experiment_id")
     runtime = manifest.get("runtime")
@@ -869,10 +856,16 @@ def _validate_campaign_treatment(
         or runtime.get("pre_generation_context_gate_method")
         != CONTEXT_INPUT_GATE_METHOD
         or runtime.get("provider_usage_post_response_required") is not True
-        or runtime.get("capability_lower_bound_only") is not True
+        or runtime.get("backend_capacity_canary_required") is not False
+        or runtime.get("backend_capacity_observed_before_launch") is not False
+        or runtime.get("context_authority_claim_scope")
+        != CONTEXT_AUTHORITY_CLAIM_SCOPE
         or runtime.get("provider_request_output_cap_enforced") is not False
         or runtime.get("context_window_semantics")
-        != "PI_CONFIGURED_CATALOG_VALUE_NOT_A_BACKEND_HARD_LIMIT"
+        != (
+            "OPENAI_PUBLIC_MODEL_CATALOG_DECLARATION_APPLIED_AS_TREATMENT_"
+            "CONFIG_NOT_CHATGPT_ACCOUNT_ROUTE_ACCEPTANCE"
+        )
         or runtime.get("auth_type") != "oauth"
         or runtime.get("transport") != "sse"
         or runtime.get("maximum_output_tokens")
@@ -940,8 +933,8 @@ def _validate_campaign_treatment(
         != FROZEN_MAXIMUM_RUNTIME_CACHE_DEPTH
         or runtime.get("runtime_cache_audit_interval_milliseconds")
         != FROZEN_RUNTIME_CACHE_AUDIT_INTERVAL_MILLISECONDS
-        or runtime.get("provider_effort_capability")
-        != "FRESH_PAYLOAD_BOUND_OAUTH_CANARY_REQUIRED"
+        or runtime.get("provider_effort_authority")
+        != "PRE_HTTP_PAYLOAD_VALIDATION_AND_PINNED_MAX_IDENTITY_PROFILE"
         or runtime.get("web_action_total_timeout_milliseconds")
         != FROZEN_WEB_ACTION_TOTAL_TIMEOUT_MILLISECONDS
         or runtime.get("submit_artifact_host_timeout_milliseconds")
@@ -969,11 +962,11 @@ def _projection_boundary(
     if (
         type(portfolio) is not dict
         or type(authority) is not dict
-        or projection.get("schema") != "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_3"
+        or projection.get("schema") != "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_4"
         or projection.get("campaign_id") != manifest.get("experiment_id")
         or projection.get("selection_stage") != "experimental_eligible"
         or projection.get("projection_policy")
-        != "EXPERIMENTAL_ELIGIBLE_AGENT_NEUTRAL_V3_OAUTH"
+        != "EXPERIMENTAL_ELIGIBLE_AGENT_NEUTRAL_V4_OFFICIAL_CONTEXT"
         or projection.get("ordering") != "TARGET_ID_ASCENDING"
         or projection.get("excluded_fields") != portfolio.get("agent_visible_excluded_fields")
         or authority.get("all_target_candidate_paths_are_exact_executable") is not True
@@ -1087,240 +1080,232 @@ def _projection_boundary(
 def _validate_context(
     spec: LaunchSpec,
     *,
-    head: str,
-    tree: str,
-    manifest_sha256: str,
-    account_id_sha256: str,
-    pi_settings_sha256: str,
-    runtime_pins: CanaryRuntimePins,
-) -> tuple[dict[str, object], dict[str, object], dict[str, object]]:
-    receipt, receipt_raw = _read_owner_json(
-        spec.context_receipt_path, label="context capability receipt"
-    )
-    sentinels = receipt.get("sentinels")
-    positions = ("TEN_PERCENT", "MIDDLE", "NINETY_PERCENT")
-    valid_sentinels = (
-        type(sentinels) is list
-        and len(sentinels) == 3
-        and all(type(row) is dict for row in sentinels)
-        and all(
-            set(row) == {"position", "expected_sha256", "observed_sha256", "exact"}
-            and row.get("position") == position
-            and type(row.get("expected_sha256")) is str
-            and SHA256_RE.fullmatch(row["expected_sha256"]) is not None
-            and row.get("observed_sha256") == row.get("expected_sha256")
-            and row.get("exact") is True
-            for row, position in zip(sentinels, positions, strict=True)
-        )
-        and len({row["expected_sha256"] for row in sentinels}) == 3
-    )
-    observed_input = receipt.get("observed_input_tokens")
-    observed_output = receipt.get("provider_reported_output_tokens")
-    if (
-        set(receipt) != PASS_REPORT_FIELDS
-        or receipt.get("schema") != CONTEXT_REPORT_SCHEMA
-        or receipt.get("status") != "PASS"
-        or _timestamp(receipt.get("generated_at"), label="context canary generated_at")
-        > datetime.now(timezone.utc)
-        or receipt.get("campaign_git_head") != head
-        or receipt.get("campaign_git_tree") != tree
-        or receipt.get("manifest_sha256") != manifest_sha256
-        or receipt.get("apparatus_sha256") != context_apparatus_sha256(
-            spec.campaign_root
-        )
-        or receipt.get("account_id_sha256") != account_id_sha256
-        or receipt.get("pi_settings_sha256") != pi_settings_sha256
-        or receipt.get("node_file_sha256") != runtime_pins.node_file_sha256
-        or receipt.get("pi_installation_tree_sha256")
-        != runtime_pins.pi_installation_tree_sha256
-        or receipt.get("pi_models_sha256") != runtime_pins.pi_models_sha256
-        or receipt.get("pi_models_store_sha256")
-        != runtime_pins.pi_models_store_sha256
-        or receipt.get("transport_audit_extension_sha256")
-        != runtime_pins.transport_audit_extension_sha256
-        or receipt.get("provider") != FROZEN_PROVIDER_PROFILE["provider"]
-        or receipt.get("model") != FROZEN_PROVIDER_PROFILE["model"]
-        or receipt.get("api") != FROZEN_PROVIDER_PROFILE["api"]
-        or str(receipt.get("base_url", "")).rstrip("/")
-        != FROZEN_PROVIDER_PROFILE["base_url"]
-        or receipt.get("auth_type") != "oauth"
-        or receipt.get("capability") != CANARY_CAPABILITY
-        or receipt.get("generation_transport")
-        != "PI_RPC_OPENAI_CODEX_OAUTH_SSE"
-        or receipt.get("measurement_authority")
-        != PROVIDER_USAGE_MEASUREMENT_AUTHORITY
-        or receipt.get("claim_scope")
-        != "OBSERVED_ACCEPTED_INPUT_LOWER_BOUND_ONLY"
-        or receipt.get("one_million_context_claimed") is not False
-        or receipt.get("configured_context_window_tokens")
-        != FROZEN_LIMITS["context_tokens"]
-        or receipt.get("operational_input_cap_tokens")
-        != FROZEN_LIMITS["input_tokens_per_provider_request"]
-        or receipt.get("runtime_maximum_output_tokens")
-        != FROZEN_LIMITS["output_tokens_per_provider_request"]
-        or receipt.get("probe_thinking_level")
-        != CANARY_PROBE_THINKING_LEVEL
-        or receipt.get("provider_reasoning_effort")
-        != CANARY_PROVIDER_REASONING_EFFORT
-        or receipt.get("provider_reasoning_effort_validated") is not True
-        or receipt.get("thinking_level_mapping")
-        != CANARY_THINKING_LEVEL_MAPPING
-        or receipt.get("oauth_minimum_validity_seconds_at_preflight")
-        != OAUTH_MINIMUM_VALIDITY_SECONDS
-        or receipt.get("oauth_refresh_during_canary") is not False
-        or type(observed_input) is not int
-        or not 345_000 <= observed_input <= 355_000
-        or type(observed_output) is not int
-        or not 0 < observed_output <= 512
-        or receipt.get("provider_reported_total_tokens")
-        != observed_input + observed_output
-        or receipt.get("posthoc_output_token_limit") != 512
-        or receipt.get("posthoc_output_token_limit_passed") is not True
-        or receipt.get("input_token_count_request_count") != 0
-        or receipt.get("model_call_count") != 1
-        or receipt.get("provider_response_count") != 1
-        or receipt.get("retry_count") != 0
-        or receipt.get("tool_call_count") != 0
-        or type(receipt.get("cache_read_tokens")) is not int
-        or receipt["cache_read_tokens"] < 0
-        or type(receipt.get("cache_write_tokens")) is not int
-        or receipt["cache_write_tokens"] < 0
-        or receipt.get("automatic_compaction") is not False
-        or receipt.get("session_reuse") is not False
-        or receipt.get("isolated_owner_only_cwd") is not True
-        or receipt.get("campaign_project_pi_absent") is not True
-        or receipt.get("transport_audit_schema")
-        != CANARY_TRANSPORT_AUDIT_SCHEMA
-        or type(receipt.get("transport_audit_sha256")) is not str
-        or SHA256_RE.fullmatch(receipt["transport_audit_sha256"]) is None
-        or receipt.get("before_provider_request_count") != 1
-        or receipt.get("after_provider_response_count") != 1
-        or type(receipt.get("raw_http_event_count")) is not int
-        or receipt["raw_http_event_count"] < 5
-        or type(receipt.get("raw_http_request_count")) is not int
-        or receipt.get("raw_http_request_count")
-        != 1 + receipt.get("proxy_connect_request_count", -1)
-        or receipt.get("provider_application_request_count") != 1
-        or receipt.get("provider_application_send_headers_count") != 1
-        or receipt.get("provider_application_response_headers_count") != 1
-        or type(receipt.get("provider_application_response_status")) is not int
-        or not 200 <= receipt["provider_application_response_status"] < 300
-        or receipt.get("provider_application_post_response_error_count")
-        not in {0, 1}
-        or receipt.get("provider_application_method")
-        != CANARY_PROVIDER_APPLICATION_METHOD
-        or receipt.get("provider_application_origin")
-        != CANARY_PROVIDER_APPLICATION_ORIGIN
-        or receipt.get("provider_application_path")
-        != CANARY_PROVIDER_APPLICATION_PATH
-        or type(receipt.get("proxy_connect_request_count")) is not int
-        or not 1 <= receipt["proxy_connect_request_count"]
-        <= CANARY_MAXIMUM_PROXY_CONNECT_REQUESTS
-        or receipt.get("proxy_connect_send_headers_count")
-        != receipt.get("proxy_connect_request_count")
-        or receipt.get("proxy_connect_response_headers_count") != 0
-        or type(receipt.get("proxy_connect_request_error_count")) is not int
-        or not 0 <= receipt["proxy_connect_request_error_count"]
-        <= receipt["proxy_connect_request_count"]
-        or receipt.get("proxy_connect_request_maximum")
-        != CANARY_MAXIMUM_PROXY_CONNECT_REQUESTS
-        or receipt.get("proxy_connect_method") != CANARY_PROXY_CONNECT_METHOD
-        or receipt.get("proxy_connect_origin") != CANARY_PROXY_CONNECT_ORIGIN
-        or receipt.get("proxy_connect_path") != CANARY_PROXY_CONNECT_PATH
-        or receipt.get("disallowed_raw_http_request_count") != 0
-        or receipt.get("sentinel_count") != 3
-        or receipt.get("all_sentinels_exact") is not True
-        or not valid_sentinels
-        or receipt.get("campaign_state_unchanged") is not True
-    ):
-        _fail("CONTEXT_CANARY_INVALID")
-    try:
-        audit_facts = validate_persisted_transport_audit(
-            spec.context_transport_audit_path,
-            expected_sha256=str(receipt["transport_audit_sha256"]),
-        )
-    except Exception as exc:
-        raise LaunchError("CONTEXT_CANARY_TRANSPORT_AUDIT_INVALID") from exc
-    if any(
-        type(receipt.get(name)) is not type(value)
-        or receipt.get(name) != value
-        for name, value in audit_facts.items()
-    ):
-        _fail("CONTEXT_CANARY_TRANSPORT_AUDIT_INVALID", "receipt disagreement")
-    attempt, attempt_raw = _read_owner_json(
-        spec.context_attempt_path, label="context capability attempt"
-    )
-    if (
-        set(attempt) != PASS_ATTEMPT_FIELDS
-        or attempt.get("schema") != CONTEXT_ATTEMPT_SCHEMA
-        or attempt.get("status") != "PASS"
-        or attempt.get("capability") != CANARY_CAPABILITY
-        or attempt.get("probe_thinking_level")
-        != CANARY_PROBE_THINKING_LEVEL
-        or attempt.get("provider_reasoning_effort")
-        != CANARY_PROVIDER_REASONING_EFFORT
-        or attempt.get("thinking_level_mapping")
-        != CANARY_THINKING_LEVEL_MAPPING
-        or attempt.get("report_sha256") != _sha256(receipt_raw)
-        or attempt.get("account_id_sha256") != account_id_sha256
-        or attempt.get("pi_settings_sha256") != pi_settings_sha256
-        or attempt.get("node_file_sha256") != runtime_pins.node_file_sha256
-        or attempt.get("pi_installation_tree_sha256")
-        != runtime_pins.pi_installation_tree_sha256
-        or attempt.get("pi_models_sha256") != runtime_pins.pi_models_sha256
-        or attempt.get("pi_models_store_sha256")
-        != runtime_pins.pi_models_store_sha256
-        or attempt.get("transport_audit_extension_sha256")
-        != runtime_pins.transport_audit_extension_sha256
-        or attempt.get("transport_audit_sha256")
-        != receipt.get("transport_audit_sha256")
-        or attempt.get("canary_consent_sha256")
-        != receipt.get("canary_consent_sha256")
-        or attempt.get("apparatus_sha256") != receipt.get("apparatus_sha256")
-        or attempt.get("campaign_git_head") != head
-        or attempt.get("campaign_git_tree") != tree
-        or attempt.get("prompt_or_sentinel_material_persisted") is not False
-    ):
-        _fail("CONTEXT_CANARY_ATTEMPT_INVALID")
-    safety, safety_raw = _read_owner_json(
-        spec.context_safety_path, label="context safety manifest"
-    )
-    binding = safety.get("capability_receipt")
-    if (
-        set(safety) != {"schema", "thresholds", "capability_receipt"}
-        or safety.get("schema") != "PMW_CONTEXT_SAFETY_MANIFEST_1"
-        or safety.get("thresholds")
-        != {
-            "checkpoint_tokens": 280_000,
-            "finalize_tokens": 300_000,
-            "hard_stop_tokens": 325_000,
-        }
-        or type(binding) is not dict
-        or set(binding) != {"path", "sha256", "expected_capability"}
-        or binding.get("sha256") != _sha256(receipt_raw)
-        or binding.get("expected_capability") != CANARY_CAPABILITY
-    ):
-        _fail("CONTEXT_SAFETY_INVALID")
-    bound_receipt = Path(str(binding["path"]))
-    if not bound_receipt.is_absolute():
-        bound_receipt = spec.context_safety_path.parent / bound_receipt
-    try:
-        if bound_receipt.resolve(strict=True) != spec.context_receipt_path.resolve(strict=True):
-            _fail("CONTEXT_SAFETY_INVALID", "receipt path")
-    except OSError as exc:
-        raise LaunchError("CONTEXT_SAFETY_INVALID", "receipt path") from exc
+    manifest: Mapping[str, object],
+    git_head: str,
+) -> tuple[dict[str, object], dict[str, object]]:
+    """Bind the tracked catalog authority and independently derived safety."""
 
-    def relative_binding(path: Path, raw: bytes) -> dict[str, object]:
+    try:
+        authority = load_context_authority(spec.campaign_root)
+    except ContextAuthorityError as exc:
+        raise LaunchError("CONTEXT_AUTHORITY_INVALID", str(exc)) from exc
+
+    runtime = manifest.get("runtime")
+    if type(runtime) is not dict:
+        _fail("CAMPAIGN_LAUNCH_CONTRACT_INVALID", "runtime")
+
+    # The authority chain is described as tracked treatment state, so prove
+    # that each live byte sequence is present at the exact authorized commit.
+    # A clean worktree alone does not expose ignored-file substitution.
+    for label, path, expected_sha256 in (
+        ("catalog snapshot", authority.snapshot_path, authority.snapshot_sha256),
+        ("context authority", authority.authority_path, authority.authority_sha256),
+        ("context safety", authority.safety_path, authority.safety_sha256),
+    ):
+        try:
+            relative = path.relative_to(spec.campaign_root).as_posix()
+        except ValueError as exc:
+            raise LaunchError("CONTEXT_AUTHORITY_INVALID", label) from exc
+        committed = _git(
+            spec.campaign_root, "show", f"{git_head}:{relative}", binary=True,
+        )
+        live = _read_regular(path, label=label, maximum_bytes=65_536)
+        if committed != live or _sha256(live) != expected_sha256:
+            _fail("CONTEXT_AUTHORITY_NOT_COMMITTED", label)
+
+    def selected_path(field: str, expected: Path) -> None:
+        value = runtime.get(field)
+        if type(value) is not str or not value:
+            _fail("CONTEXT_AUTHORITY_INVALID", field)
+        selected = Path(value)
+        if not selected.is_absolute():
+            selected = spec.campaign_root / selected
+        try:
+            if selected.resolve(strict=True) != expected:
+                _fail("CONTEXT_AUTHORITY_INVALID", f"{field} binding")
+        except OSError as exc:
+            raise LaunchError("CONTEXT_AUTHORITY_INVALID", field) from exc
+
+    selected_path("context_authority_path", authority.authority_path)
+    selected_path("context_safety_manifest_path", authority.safety_path)
+    if (
+        spec.context_authority_path.resolve(strict=True)
+        != authority.authority_path
+        or spec.context_safety_path.resolve(strict=True) != authority.safety_path
+        or runtime.get("required_context_authority")
+        != "OPENAI_PUBLIC_MODEL_CATALOG_SNAPSHOT_GPT_5_6_SOL_2026_08_15"
+        or runtime.get("context_authority_claim_scope")
+        != CONTEXT_AUTHORITY_CLAIM_SCOPE
+        or runtime.get("backend_capacity_canary_required")
+        is not authority.route_capacity_canary_required
+        or runtime.get("backend_capacity_observed_before_launch")
+        is not authority.route_capacity_canary_observed
+        or authority.route_acceptance_claimed is not False
+        or authority.risk_disposition != "EXPLICIT_LAUNCH_CONSENT_REQUIRED"
+        or authority.model_id != FROZEN_PROVIDER_PROFILE["model"]
+        or authority.required_reasoning_effort
+        != FROZEN_PROVIDER_PROFILE["thinking"]
+        or authority.limits.context_window_tokens
+        != FROZEN_LIMITS["context_tokens"]
+        or authority.limits.maximum_input_tokens
+        != FROZEN_LIMITS["input_tokens_per_provider_request"]
+        or authority.limits.maximum_output_tokens
+        != FROZEN_LIMITS["output_tokens_per_provider_request"]
+        or (
+            authority.thresholds.checkpoint_tokens,
+            authority.thresholds.finalize_tokens,
+            authority.thresholds.hard_stop_tokens,
+        )
+        != (794_000, 858_000, 922_000)
+    ):
+        _fail("CONTEXT_AUTHORITY_INVALID", "authority semantics")
+
+    def relative_binding(path: Path, sha256: str) -> dict[str, object]:
         return {
             "path": path.relative_to(spec.campaign_root).as_posix(),
-            "sha256": _sha256(raw),
+            "sha256": sha256,
         }
 
     return (
-        relative_binding(spec.context_receipt_path, receipt_raw),
-        relative_binding(spec.context_attempt_path, attempt_raw),
-        relative_binding(spec.context_safety_path, safety_raw),
+        relative_binding(authority.authority_path, authority.authority_sha256),
+        relative_binding(authority.safety_path, authority.safety_sha256),
     )
+
+
+def _runtime_file_sha256(path: Path, *, owner_only: bool = False) -> str:
+    """Hash one runtime file through a stable, no-follow descriptor."""
+
+    try:
+        metadata = path.lstat()
+        if (
+            stat.S_ISLNK(metadata.st_mode)
+            or not stat.S_ISREG(metadata.st_mode)
+            or metadata.st_nlink != 1
+            or (
+                owner_only
+                and (
+                    metadata.st_uid != os.getuid()
+                    or metadata.st_mode & 0o777 != 0o600
+                )
+            )
+        ):
+            _fail("PI_RUNTIME_BINDING_INVALID", path.name)
+        descriptor = os.open(
+            path,
+            os.O_RDONLY
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_CLOEXEC", 0),
+        )
+        try:
+            opened = os.fstat(descriptor)
+            if (
+                not stat.S_ISREG(opened.st_mode)
+                or opened.st_dev != metadata.st_dev
+                or opened.st_ino != metadata.st_ino
+                or opened.st_size != metadata.st_size
+            ):
+                _fail("PI_RUNTIME_BINDING_INVALID", path.name)
+            digest = hashlib.sha256()
+            while chunk := os.read(descriptor, 1_048_576):
+                digest.update(chunk)
+            final = os.fstat(descriptor)
+            if (
+                final.st_dev != opened.st_dev
+                or final.st_ino != opened.st_ino
+                or final.st_size != opened.st_size
+                or final.st_mtime_ns != opened.st_mtime_ns
+            ):
+                _fail("PI_RUNTIME_BINDING_INVALID", path.name)
+        finally:
+            os.close(descriptor)
+    except LaunchError:
+        raise
+    except OSError as exc:
+        raise LaunchError("PI_RUNTIME_BINDING_INVALID", path.name) from exc
+    return digest.hexdigest()
+
+
+def _derive_pi_runtime_binding(
+    spec: LaunchSpec,
+    *,
+    manifest: Mapping[str, object],
+    pi_settings_sha256: str,
+) -> dict[str, object]:
+    """Bind the exact no-canary Pi runtime used by the charged treatment."""
+
+    runtime = manifest.get("runtime")
+    if type(runtime) is not dict:
+        _fail("CAMPAIGN_LAUNCH_CONTRACT_INVALID", "runtime")
+    try:
+        node_path = Path(str(runtime["node_path"]))
+        pi_entrypoint = Path(str(runtime["pi_resolved_cli_path"]))
+        config_dir = Path(str(runtime["pi_config_dir"]))
+        pi_root = pi_entrypoint.parent.parent.resolve(strict=True)
+        if (
+            not node_path.is_absolute()
+            or not pi_entrypoint.is_absolute()
+            or not config_dir.is_absolute()
+            or config_dir != spec.credential_path.parent
+            or pi_entrypoint.resolve(strict=True) != pi_root / "dist" / "cli.js"
+            or pi_root.is_symlink()
+            or not pi_root.is_dir()
+        ):
+            _fail("PI_RUNTIME_BINDING_INVALID", "paths")
+        node_sha256 = _runtime_file_sha256(node_path)
+        settings_sha256 = _runtime_file_sha256(
+            config_dir / "settings.json", owner_only=True
+        )
+        models_sha256 = _runtime_file_sha256(
+            config_dir / "models.json", owner_only=True
+        )
+        models_store_sha256 = _runtime_file_sha256(
+            config_dir / "models-store.json", owner_only=True
+        )
+        models, _models_raw = _read_json(
+            config_dir / "models.json", label="Pi models config"
+        )
+        if (
+            models != FROZEN_MODELS_CONFIG
+            or _sha256(_models_raw) != models_sha256
+            or settings_sha256 != pi_settings_sha256
+        ):
+            _fail("PI_RUNTIME_BINDING_INVALID", "profile")
+        pi_tree_sha256 = sha256_tree(pi_root)
+    except LaunchError:
+        raise
+    except (KeyError, OSError, RuntimeError, ValueError) as exc:
+        raise LaunchError("PI_RUNTIME_BINDING_INVALID") from exc
+
+    core: dict[str, object] = {
+        "schema": "PMW_PI_RUNTIME_BINDING_1",
+        "node_path": str(node_path),
+        "node_file_sha256": node_sha256,
+        "pi_entrypoint_path": str(pi_entrypoint),
+        "pi_installation_root": str(pi_root),
+        "pi_installation_tree_sha256": pi_tree_sha256,
+        "pi_config_dir": str(config_dir),
+        "pi_settings_sha256": settings_sha256,
+        "pi_models_sha256": models_sha256,
+        "pi_models_store_sha256": models_store_sha256,
+        "configured_context_window_tokens": FROZEN_LIMITS["context_tokens"],
+        "configured_maximum_output_tokens": FROZEN_LIMITS[
+            "output_tokens_per_provider_request"
+        ],
+        "maximum_input_gate_tokens": FROZEN_LIMITS[
+            "input_tokens_per_provider_request"
+        ],
+        "thinking_level_mapping": FROZEN_PROVIDER_PROFILE[
+            "thinking_level_mapping"
+        ],
+        "automatic_retry": False,
+        "automatic_compaction": False,
+    }
+    return {
+        **core,
+        "identity_sha256": _sha256(
+            _canonical({"domain": "PMW_PI_RUNTIME_BINDING_1", "value": core})
+        ),
+    }
 
 
 def _validate_verifier_receipts(
@@ -1511,23 +1496,11 @@ def _derive_boundary(spec: LaunchSpec) -> AuthorizationBoundary:
         or SHA256_RE.fullmatch(runtime["tls_ca_bundle_sha256"]) is None
     ):
         _fail("CAMPAIGN_LAUNCH_CONTRACT_INVALID", "TLS CA bundle")
-    try:
-        runtime_pins = canary_runtime_pins(
-            Path(str(runtime["node_path"])),
-            Path(str(runtime["pi_resolved_cli_path"])),
-            spec.credential_path.parent,
-            spec.campaign_root / "extension" / "context-canary-audit.ts",
-        )
-    except Exception as exc:
-        raise LaunchError("CONTEXT_CANARY_RUNTIME_PIN_DRIFT") from exc
-    context_receipt, context_attempt, context_safety = _validate_context(
-        spec,
-        head=head,
-        tree=tree,
-        manifest_sha256=manifest_sha,
-        account_id_sha256=credential_identity.account_id_sha256,
-        pi_settings_sha256=pi_settings_sha256,
-        runtime_pins=runtime_pins,
+    pi_runtime = _derive_pi_runtime_binding(
+        spec, manifest=manifest, pi_settings_sha256=pi_settings_sha256
+    )
+    context_authority, context_safety = _validate_context(
+        spec, manifest=manifest, git_head=head
     )
     verifier_receipts = _validate_verifier_receipts(
         spec, manifest=manifest, targets=targets
@@ -1572,7 +1545,11 @@ def _derive_boundary(spec: LaunchSpec) -> AuthorizationBoundary:
             PROVIDER_USAGE_MEASUREMENT_AUTHORITY
         ),
         "provider_usage_post_response_required": True,
-        "capability_receipt_is_lower_bound_only": True,
+        "context_authority_claim_scope": CONTEXT_AUTHORITY_CLAIM_SCOPE,
+        "backend_capacity_canary_required": False,
+        "backend_capacity_observed_before_launch": False,
+        "route_acceptance_claimed": False,
+        "catalog_limits_are_treatment_configuration": True,
         "provider_request_output_cap_enforced": False,
         "maximum_tool_calls_per_life": limits["tool_calls"],
         "maximum_verifier_calls_per_life": limits["verifier_calls"],
@@ -1682,8 +1659,8 @@ def _derive_boundary(spec: LaunchSpec) -> AuthorizationBoundary:
         oauth_expires_at_milliseconds=(
             credential_identity.expires_at_milliseconds
         ),
-        context_receipt_binding=context_receipt,
-        context_attempt_binding=context_attempt,
+        pi_runtime_binding=pi_runtime,
+        context_authority_binding=context_authority,
         context_safety_binding=context_safety,
         verifier_receipts=verifier_receipts,
         life_ids=life_ids,
@@ -1707,7 +1684,10 @@ def _consent_core(boundary: AuthorizationBoundary) -> dict[str, object]:
         "manifest_sha256": boundary.manifest_sha256,
         "projection_sha256": boundary.projection_sha256,
         "context_safety_sha256": boundary.context_safety_binding["sha256"],
-        "context_canary_sha256": boundary.context_receipt_binding["sha256"],
+        "context_authority_sha256": boundary.context_authority_binding["sha256"],
+        "pi_runtime_identity_sha256": boundary.pi_runtime_binding[
+            "identity_sha256"
+        ],
         "credential_file_sha256": boundary.credential_sha256,
         "account_id_sha256": boundary.account_id_sha256,
         "oauth_expires_at_milliseconds": boundary.oauth_expires_at_milliseconds,
@@ -1737,6 +1717,9 @@ def consent_template(
         "acknowledges_provider_request_attempt_budget": (
             acknowledges_openai_account_usage
         ),
+        "acknowledges_unverified_account_route_capacity": (
+            acknowledges_openai_account_usage
+        ),
         "issued_at": issued.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
         "expires_at": expires.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
     }
@@ -1749,6 +1732,7 @@ def _validate_consent(
     exact_fields = set(_consent_core(boundary)) | {
         "acknowledges_openai_account_usage",
         "acknowledges_provider_request_attempt_budget",
+        "acknowledges_unverified_account_route_capacity",
         "issued_at",
         "expires_at",
     }
@@ -1763,6 +1747,7 @@ def _validate_consent(
     if (
         consent.get("acknowledges_openai_account_usage") is not True
         or consent.get("acknowledges_provider_request_attempt_budget") is not True
+        or consent.get("acknowledges_unverified_account_route_capacity") is not True
         or issued > now
         or expires <= now
         or expires <= issued
@@ -1790,11 +1775,9 @@ def _authorization_value(
         "manifest_sha256": boundary.manifest_sha256,
         "projection_sha256": boundary.projection_sha256,
         "projection_source_sha256": boundary.projection_source_sha256,
+        "pi_runtime": dict(boundary.pi_runtime_binding),
         "context_safety": dict(boundary.context_safety_binding),
-        "context_canary": {
-            "receipt": dict(boundary.context_receipt_binding),
-            "attempt": dict(boundary.context_attempt_binding),
-        },
+        "context_authority": dict(boundary.context_authority_binding),
         "verifier_receipts": [dict(value) for value in boundary.verifier_receipts],
         "pi_credential": {
             "identity_kind": "OPENAI_CODEX_OAUTH_ACCOUNT_AND_FILE_SHA256",
@@ -1884,7 +1867,7 @@ def preflight_authorized_launch(spec: LaunchSpec) -> dict[str, object]:
     authorized = _inspect_authorization(spec, require_run_absent=True)
     boundary = authorized.boundary
     return {
-        "schema": "PMW_FRONTIER_AUTHORIZED_LAUNCH_PREFLIGHT_4",
+        "schema": "PMW_FRONTIER_AUTHORIZED_LAUNCH_PREFLIGHT_5",
         "status": "AUTHORIZED_UNCONSUMED",
         "zero_model_calls": True,
         "zero_network_calls": True,
@@ -1929,6 +1912,9 @@ def _validate_assembly(
     try:
         campaign_pin = assembly.campaign_pin
         runtime_inputs = assembly.runtime_inputs
+        runtime_model_pins = {
+            pin.path.name: pin for pin in runtime_inputs.models
+        }
         configs = assembly.configs
         runtime_cache_roots = getattr(assembly, "runtime_cache_roots", None)
         long_job_environments = getattr(assembly.long_jobs, "environments", None)
@@ -1945,8 +1931,23 @@ def _validate_assembly(
             or assembly.projection_sha256 != boundary.projection_sha256
             or Path(campaign_pin.root).resolve() != spec.campaign_root
             or campaign_pin.commit != boundary.git_head
+            or assembly.context_authority.sha256
+            != boundary.context_authority_binding["sha256"]
+            or assembly.context_authority.path.resolve()
+            != spec.context_authority_path.resolve()
             or assembly.context_safety_manifest.sha256
             != boundary.context_safety_binding["sha256"]
+            or runtime_inputs.node.sha256
+            != boundary.pi_runtime_binding["node_file_sha256"]
+            or runtime_inputs.pi_installation_tree_sha256
+            != boundary.pi_runtime_binding["pi_installation_tree_sha256"]
+            or runtime_inputs.settings.sha256
+            != boundary.pi_runtime_binding["pi_settings_sha256"]
+            or set(runtime_model_pins) != {"models.json", "models-store.json"}
+            or runtime_model_pins["models.json"].sha256
+            != boundary.pi_runtime_binding["pi_models_sha256"]
+            or runtime_model_pins["models-store.json"].sha256
+            != boundary.pi_runtime_binding["pi_models_store_sha256"]
             or runtime_inputs.credential.sha256 != boundary.credential_sha256
             or set(configs) != set(boundary.life_ids)
             or not isinstance(runtime_cache_roots, Mapping)
@@ -2017,6 +2018,7 @@ def _validate_assembly(
             _fail("RUNTIME_ASSEMBLY_AUTHORIZATION_MISMATCH")
         for life_id in boundary.life_ids:
             config = configs[life_id]
+            session = assembly.sessions[life_id]
             try:
                 raw_runtime_cache_root = Path(runtime_cache_roots[life_id])
                 expected_runtime_cache_wave_root = spec.run_root.with_name(
@@ -2040,13 +2042,25 @@ def _validate_assembly(
                     spec.run_root / "workspaces" / life_id
                 ).resolve(strict=True)
                 selected_run_root = spec.run_root.resolve(strict=True)
+                selected_pi_root = Path(config.pi_installation_root).resolve(
+                    strict=True
+                )
+                selected_pi_entrypoint = Path(config.pi_entrypoint).resolve(
+                    strict=True
+                )
+                selected_pi_config_dir = Path(config.pi_config_dir).resolve(
+                    strict=True
+                )
                 expected_cache_environment = runtime_cache_environment_bindings(
                     selected_runtime_cache_root
                 )
                 selected_long_job_cache_root = Path(
                     long_job_cache_roots[life_id]
                 ).resolve(strict=True)
-            except (KeyError, OSError, RuntimeError, TypeError, ValueError):
+            except (
+                AttributeError, KeyError, OSError, RuntimeError, TypeError,
+                ValueError,
+            ):
                 _fail("RUNTIME_ASSEMBLY_AUTHORIZATION_MISMATCH", life_id)
             long_job_environment = long_job_environments.get(life_id)
             if (
@@ -2057,6 +2071,27 @@ def _validate_assembly(
                 or stat.S_ISLNK(life_cache_metadata.st_mode)
                 or not stat.S_ISDIR(life_cache_metadata.st_mode)
                 or selected_workspace_root != expected_workspace_root
+                or getattr(session, "config", None) is not config
+                or getattr(config, "node", None) is not runtime_inputs.node
+                or getattr(config, "settings", None) is not runtime_inputs.settings
+                or getattr(config, "models", None) is not runtime_inputs.models
+                or getattr(config, "credential", None) is not runtime_inputs.credential
+                or selected_pi_root
+                != Path(boundary.pi_runtime_binding[
+                    "pi_installation_root"
+                ]).resolve(strict=True)
+                or selected_pi_entrypoint
+                != Path(boundary.pi_runtime_binding[
+                    "pi_entrypoint_path"
+                ]).resolve(strict=True)
+                or selected_pi_config_dir
+                != Path(boundary.pi_runtime_binding[
+                    "pi_config_dir"
+                ]).resolve(strict=True)
+                or config.pi_installation_tree_sha256
+                != boundary.pi_runtime_binding[
+                    "pi_installation_tree_sha256"
+                ]
                 or selected_runtime_cache_root == selected_run_root
                 or selected_runtime_cache_root.is_relative_to(selected_run_root)
                 or selected_run_root.is_relative_to(selected_runtime_cache_root)
@@ -2072,6 +2107,22 @@ def _validate_assembly(
                 or config.thinking != FROZEN_PROVIDER_PROFILE["thinking"]
                 or config.context_window_tokens
                 != boundary.budget["context_tokens_per_life"]
+                or getattr(
+                    getattr(config, "context_thresholds", None),
+                    "checkpoint_tokens", None,
+                ) != 794_000
+                or getattr(
+                    getattr(config, "context_thresholds", None),
+                    "finalize_tokens", None,
+                ) != 858_000
+                or getattr(
+                    getattr(config, "context_thresholds", None),
+                    "hard_stop_tokens", None,
+                ) != boundary.budget["context_input_operational_cap"]
+                or config.context_authority_trusted is not True
+                or config.context_authority is None
+                or config.context_authority.sha256
+                != boundary.context_authority_binding["sha256"]
                 or config.maximum_output_tokens
                 != boundary.budget["maximum_output_tokens_per_provider_request"]
                 or config.host_phase_prompt_cap
@@ -2108,6 +2159,16 @@ def _validate_assembly(
                 != str(spec.credential_path)
                 or config.environment_overlay.get("PMW_PI_AUTH_FILE_SHA256")
                 != boundary.credential_sha256
+                or config.environment_overlay.get("PMW_CONTEXT_AUTHORITY_PATH")
+                != str(spec.context_authority_path)
+                or config.environment_overlay.get("PMW_CONTEXT_AUTHORITY_SHA256")
+                != boundary.context_authority_binding["sha256"]
+                or config.environment_overlay.get("PMW_CONTEXT_SAFETY_MANIFEST")
+                != str(spec.context_safety_path)
+                or config.environment_overlay.get(
+                    "PMW_CONTEXT_SAFETY_MANIFEST_SHA256"
+                )
+                != boundary.context_safety_binding["sha256"]
                 or config.environment_overlay.get(
                     "PMW_REMOTE_ACTION_DEADLINES_JSON"
                 )

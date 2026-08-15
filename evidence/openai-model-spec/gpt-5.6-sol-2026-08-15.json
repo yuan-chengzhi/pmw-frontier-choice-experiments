@@ -1,0 +1,21 @@
+{
+  "claim_scope": "PUBLIC_OPENAI_MODEL_CATALOG_DECLARATION_NOT_CHATGPT_ACCOUNT_OAUTH_ROUTE_ACCEPTANCE",
+  "limits": {
+    "context_window_tokens": 1050000,
+    "maximum_input_tokens": 922000,
+    "maximum_output_tokens": 128000
+  },
+  "model_id": "gpt-5.6-sol",
+  "publisher": "OpenAI",
+  "retrieved_on": "2026-08-15",
+  "schema": "PMW_OPENAI_OFFICIAL_MODEL_SPEC_SNAPSHOT_1",
+  "source_url": "https://developers.openai.com/api/docs/models/gpt-5.6-sol",
+  "supported_reasoning_efforts": [
+    "none",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+  ]
+}

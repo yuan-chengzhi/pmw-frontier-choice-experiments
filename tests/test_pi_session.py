@@ -68,7 +68,8 @@ def context_hard_gate_event(
     stage: str = "CONSERVATIVE_CONTEXT_ESTIMATE",
     reason: str = "CONSERVATIVE_CONTEXT_ESTIMATE_LIMIT_REACHED",
     observed: int | None = None,
-    upper_bound: int | None = 325_001,
+    upper_bound: int | None = 301,
+    maximum_input_tokens: int = 300,
 ) -> dict[str, object]:
     return {
         "type": "entry_appended",
@@ -80,7 +81,7 @@ def context_hard_gate_event(
                 "status": status,
                 "stage": stage,
                 "reason_code": reason,
-                "maximum_input_tokens": 325_000,
+                "maximum_input_tokens": maximum_input_tokens,
                 "observed_utf8_bytes": observed,
                 "structural_margin_bytes": None,
                 "conservative_token_upper_bound": upper_bound,
@@ -416,11 +417,11 @@ class PiSessionTests(unittest.IsolatedAsyncioTestCase):
         compute_kit_manifest = write(
             self.root / "compute-kit" / "manifest.json", b'{"fixture":true}\n'
         )
-        capability = write(
-            self.root / "authority" / "context-probe.json",
-            b'{"schema":"test-only"}\n',
-            owner_only=True,
+        authority = write(
+            self.root / "policy" / "context-authority.json",
+            b'{"schema":"test-only-context-authority"}\n',
         )
+        os.chmod(authority.path, 0o644)
         workspace = self.root / "workspace"
         session_dir = self.root / "sessions"
         evidence_dir = self.root / "evidence"
@@ -452,8 +453,8 @@ class PiSessionTests(unittest.IsolatedAsyncioTestCase):
             "context_window_tokens": 1_000,
             "maximum_output_tokens": 128,
             "context_thresholds": ContextThresholds(100, 200, 300),
-            "context_capability_trusted": True,
-            "context_capability_receipt": capability,
+            "context_authority_trusted": True,
+            "context_authority": authority,
             "pi_config_dir": pi_config,
             "workspace": workspace,
             "session_dir": session_dir,
@@ -792,7 +793,23 @@ with open(os.environ["PMW_TEST_OUTPUT"], "w", encoding="utf-8") as stream:
             runtime["compute_kit"]["manifest_sha256"],
             config.compute_kit_manifest.sha256,
         )
+        self.assertTrue(runtime["context_authority_trusted"])
+        self.assertEqual(
+            runtime["context_authority_sha256"],
+            config.context_authority.sha256,
+        )
+        self.assertNotIn("context_capability_receipt_sha256", runtime)
         self.assertNotIn("not-written-to-receipt", json.dumps(result, sort_keys=True))
+
+    def test_context_authority_must_be_non_owner_only(self) -> None:
+        owner_only_authority = write(
+            self.root / "authority" / "owner-only.json",
+            b'{"schema":"invalid-owner-only-authority"}\n',
+            owner_only=True,
+        )
+
+        with self.assertRaisesRegex(ValueError, "context authority"):
+            replace(self.config, context_authority=owner_only_authority)
 
     async def test_compute_kit_drift_fails_before_prompt(self) -> None:
         marker = self.config.compute_kit_root / "drift.txt"
@@ -1044,6 +1061,59 @@ time.sleep(60)
             0,
         )
         self.assertTrue(holder["rpc"].terminated)
+
+    async def test_nondefault_input_hard_stop_drives_gate_usage_and_receipt(
+        self,
+    ) -> None:
+        hard_stop = 922_000
+        config = replace(
+            self.config,
+            context_window_tokens=1_050_000,
+            context_thresholds=ContextThresholds(800_000, 900_000, hard_stop),
+        )
+
+        runner, holder = self._runner(
+            [[
+                {"type": "turn_start"},
+                context_hard_gate_event(
+                    maximum_input_tokens=hard_stop,
+                    upper_bound=hard_stop,
+                ),
+            ], []],
+            config=config,
+        )
+        result = await runner.run("s0", "s1")
+
+        self.assertEqual(result["classification"], "CONTEXT_HARD_GATE")
+        gate = result["context_input_hard_gate"]
+        self.assertEqual(gate["maximum_input_tokens"], hard_stop)
+        self.assertEqual(gate["conservative_token_upper_bound"], hard_stop)
+        self.assertEqual(
+            result["runtime_identity"]["oauth_context_usage_evidence"][
+                "operational_maximum_input_tokens"
+            ],
+            hard_stop,
+        )
+        self.assertTrue(holder["rpc"].terminated)
+
+        below = assistant_message(tokens=hard_stop - 1)["message"]
+        observation = pi_session._oauth_provider_usage_observation(
+            below,
+            config=config,
+            phase="S0",
+            request_ordinal=1,
+        )
+        self.assertEqual(observation["provider_input_tokens"], hard_stop - 1)
+
+        at_limit = assistant_message(tokens=hard_stop)["message"]
+        with self.assertRaises(RpcFailure) as caught:
+            pi_session._oauth_provider_usage_observation(
+                at_limit,
+                config=config,
+                phase="S0",
+                request_ordinal=2,
+            )
+        self.assertEqual(caught.exception.code, "CONTEXT_HARD_GATE")
 
     async def test_life_wall_watchdog_expires_during_barrier_before_s1(self) -> None:
         config = replace(

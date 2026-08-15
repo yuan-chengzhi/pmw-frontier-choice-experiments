@@ -20,31 +20,12 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from host.compute_kit import ComputeKitError, load_compute_kit
-from host.context_canary import (
-    APPARATUS_PATHS as CONTEXT_APPARATUS_RELATIVE_PATHS,
-    ATTEMPT_SCHEMA as CONTEXT_ATTEMPT_SCHEMA,
-    PASS_ATTEMPT_FIELDS,
-    PASS_REPORT_FIELDS,
-    REPORT_SCHEMA as CONTEXT_REPORT_SCHEMA,
-)
-from host.context_probe import (
-    CANARY_CAPABILITY,
-    CANARY_MAXIMUM_PROXY_CONNECT_REQUESTS,
-    CANARY_PROBE_THINKING_LEVEL,
-    CANARY_PROVIDER_APPLICATION_METHOD,
-    CANARY_PROVIDER_APPLICATION_ORIGIN,
-    CANARY_PROVIDER_APPLICATION_PATH,
-    CANARY_PROVIDER_REASONING_EFFORT,
-    CANARY_PROXY_CONNECT_METHOD,
-    CANARY_PROXY_CONNECT_ORIGIN,
-    CANARY_PROXY_CONNECT_PATH,
-    CANARY_TRANSPORT_AUDIT_SCHEMA,
-    CANARY_THINKING_LEVEL_MAPPING,
-    OAUTH_MINIMUM_VALIDITY_SECONDS,
-    canary_runtime_pins,
-    openai_codex_credential_identity,
-    validate_persisted_transport_audit,
-    validate_oauth_sse_profile,
+from host.context_authority import (
+    AUTHORITY_RELATIVE_PATH as CONTEXT_AUTHORITY_RELATIVE_PATH,
+    CLAIM_SCOPE as CONTEXT_AUTHORITY_CLAIM_SCOPE,
+    ContextAuthorityError,
+    SAFETY_RELATIVE_PATH as CONTEXT_SAFETY_RELATIVE_PATH,
+    load_context_authority,
 )
 
 MANIFEST_PATH = ROOT / "campaign.json"
@@ -101,9 +82,14 @@ APPARATUS_TEST_MODULES = (
 )
 APPARATUS_SUITE_LABEL = "python -m unittest " + " ".join(APPARATUS_TEST_MODULES)
 EXPECTED_CURRENT_BLOCKERS = (
-    "NO_OAUTH_CONTEXT_CAPABILITY_RECEIPT",
-    "NO_CONTEXT_SAFETY_MANIFEST",
     "NO_LAUNCH_AUTHORIZATION",
+)
+EXPECTED_CONTEXT_AUTHORITY = (
+    "OPENAI_PUBLIC_MODEL_CATALOG_SNAPSHOT_GPT_5_6_SOL_2026_08_15"
+)
+EXPECTED_CONTEXT_SEMANTICS = (
+    "OPENAI_PUBLIC_MODEL_CATALOG_DECLARATION_APPLIED_AS_TREATMENT_CONFIG_"
+    "NOT_CHATGPT_ACCOUNT_ROUTE_ACCEPTANCE"
 )
 FORBIDDEN_AGENT_FIELDS = frozenset({"recommendation", "selection_note_zh", "fit"})
 EXPECTED_REMOTE_ACTIONS = frozenset({
@@ -130,7 +116,6 @@ EXPECTED_REMOTE_ACTION_DEADLINES_MS = {
 # state under ``.launch/{authorizations,consumptions,settlements}`` is valid and
 # is audited by host.launch instead.
 FORBIDDEN_RUNTIME_PATHS = (
-    ROOT / "evidence",
     ROOT / "authorization",
     ROOT / "authorization.json",
     ROOT / ".launch" / "authorization.json",
@@ -138,9 +123,6 @@ FORBIDDEN_RUNTIME_PATHS = (
     ROOT / ".launch" / "world.git",
 )
 MAX_CONTROL_JSON_BYTES = 1_048_576
-CONTEXT_APPARATUS_PATHS = tuple(
-    ROOT / relative for relative in CONTEXT_APPARATUS_RELATIVE_PATHS
-)
 
 
 class ReadinessError(RuntimeError):
@@ -217,22 +199,6 @@ def _is_sha256(value: object) -> bool:
         and len(value) == 64
         and all(character in "0123456789abcdef" for character in value)
     )
-
-
-def _is_exact_int(value: object, expected: int) -> bool:
-    return type(value) is int and value == expected
-
-
-def context_apparatus_sha256() -> str:
-    digest = hashlib.sha256()
-    for path in CONTEXT_APPARATUS_PATHS:
-        relative = path.relative_to(ROOT).as_posix().encode("utf-8")
-        content = path.read_bytes()
-        digest.update(len(relative).to_bytes(8, "big"))
-        digest.update(relative)
-        digest.update(len(content).to_bytes(8, "big"))
-        digest.update(content)
-    return digest.hexdigest()
 
 
 def git(repo: Path, *arguments: str, text: bool = True) -> str | bytes:
@@ -451,10 +417,10 @@ def _projection_audit(
 
     targets = projection.get("targets")
     if (
-        projection.get("schema") != "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_3"
+        projection.get("schema") != "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_4"
         or projection.get("selection_stage") != "experimental_eligible"
         or projection.get("projection_policy")
-        != "EXPERIMENTAL_ELIGIBLE_AGENT_NEUTRAL_V3_OAUTH"
+        != "EXPERIMENTAL_ELIGIBLE_AGENT_NEUTRAL_V4_OFFICIAL_CONTEXT"
         or type(targets) is not list
         or any(type(item) is not dict for item in targets)
     ):
@@ -725,345 +691,81 @@ def _verifier_receipts(
     return len(valid), len(red_team_passes)
 
 
-def _context_receipt(
+def _context_authority(
     manifest: dict[str, Any], blockers: list[dict[str, str]]
-) -> bool:
-    runtime = manifest["runtime"]
-    path = Path(str(runtime["context_capability_receipt_path"]))
-    if not path.is_absolute():
-        path = ROOT / path
-    if not path.is_file():
+) -> tuple[bool, bool]:
+    """Validate the repository-local catalog authority and bound v2 safety."""
+
+    runtime = manifest.get("runtime")
+    if type(runtime) is not dict:
+        _append(blockers, "CONTEXT_AUTHORITY_INVALID", "runtime is not an object")
+        return False, False
+    if (
+        runtime.get("context_authority_path") != CONTEXT_AUTHORITY_RELATIVE_PATH
+        or runtime.get("context_safety_manifest_path")
+        != CONTEXT_SAFETY_RELATIVE_PATH
+    ):
         _append(
             blockers,
-            "NO_OAUTH_CONTEXT_CAPABILITY_RECEIPT",
-            "no server-observed openai-codex OAuth 345k lower-bound receipt is present",
+            "CONTEXT_AUTHORITY_INVALID",
+            "campaign context authority or safety path differs from v7",
         )
-        return False
-    attempt_value = runtime.get("context_capability_attempt_path")
-    if type(attempt_value) is not str or not attempt_value:
-        _append(
-            blockers,
-            "CONTEXT_CAPABILITY_RECEIPT_INVALID",
-            "the campaign attempt path is absent",
-        )
-        return False
-    attempt_path = Path(attempt_value)
-    if not attempt_path.is_absolute():
-        attempt_path = ROOT / attempt_path
-    if not attempt_path.is_file():
-        _append(
-            blockers,
-            "CONTEXT_CAPABILITY_RECEIPT_INVALID",
-            "the separately written provider-attempt marker is absent",
-        )
-        return False
+        return False, False
     try:
-        receipt, receipt_bytes = load_json_with_bytes(path)
-        attempt = load_json(attempt_path)
-    except ReadinessError as exc:
-        _append(blockers, "CONTEXT_CAPABILITY_RECEIPT_INVALID", str(exc))
-        return False
-
-    try:
-        current_head = str(git(ROOT, "rev-parse", "HEAD"))
-        current_tree = str(git(ROOT, "rev-parse", "HEAD^{tree}"))
-        committed_manifest = git(ROOT, "show", f"{current_head}:campaign.json", text=False)
-        tracked_status = str(git(ROOT, "status", "--porcelain", "--untracked-files=no"))
-    except ReadinessError:
-        current_head = current_tree = ""
-        committed_manifest = b""
-        tracked_status = "UNAVAILABLE"
-
-    sentinel_rows = receipt.get("sentinels")
-    sentinel_positions = ("TEN_PERCENT", "MIDDLE", "NINETY_PERCENT")
-    valid_sentinels = (
-        type(sentinel_rows) is list
-        and len(sentinel_rows) == 3
-        and all(type(row) is dict for row in sentinel_rows)
-        and all(
-            set(row) == {"position", "expected_sha256", "observed_sha256", "exact"}
-            and row["position"] == position
-            and _is_sha256(row["expected_sha256"])
-            and row["observed_sha256"] == row["expected_sha256"]
-            and row["exact"] is True
-            for row, position in zip(sentinel_rows, sentinel_positions, strict=True)
-        )
-        and len({row["expected_sha256"] for row in sentinel_rows}) == 3
-    )
-    try:
-        generated_at = datetime.fromisoformat(
-            str(receipt.get("generated_at", "")).replace("Z", "+00:00")
-        )
-        timestamp_valid = generated_at.tzinfo is not None
-    except ValueError:
-        timestamp_valid = False
-
-    receipt_sha256 = sha256_bytes(receipt_bytes)
-    try:
-        profile_dir = Path(str(manifest["runtime"]["pi_config_dir"]))
-        oauth_identity = openai_codex_credential_identity(
-            profile_dir,
-            minimum_validity_seconds=OAUTH_MINIMUM_VALIDITY_SECONDS,
-        )
-        pi_settings_sha256 = validate_oauth_sse_profile(profile_dir)
-        runtime_pins = canary_runtime_pins(
-            Path(str(manifest["runtime"]["node_path"])),
-            Path(str(manifest["runtime"]["pi_resolved_cli_path"])),
-            profile_dir,
-            ROOT / "extension" / "context-canary-audit.ts",
-        )
-    except Exception:
-        oauth_identity = None
-        pi_settings_sha256 = ""
-        runtime_pins = None
-    valid_attempt = (
-        set(attempt) == PASS_ATTEMPT_FIELDS
-        and attempt.get("schema") == CONTEXT_ATTEMPT_SCHEMA
-        and attempt.get("status") == "PASS"
-        and attempt.get("capability") == CANARY_CAPABILITY
-        and attempt.get("probe_thinking_level") == CANARY_PROBE_THINKING_LEVEL
-        and attempt.get("provider_reasoning_effort")
-        == CANARY_PROVIDER_REASONING_EFFORT
-        and attempt.get("thinking_level_mapping")
-        == CANARY_THINKING_LEVEL_MAPPING
-        and attempt.get("report_sha256") == receipt_sha256
-        and attempt.get("account_id_sha256") == receipt.get("account_id_sha256")
-        and attempt.get("pi_settings_sha256") == receipt.get("pi_settings_sha256")
-        and attempt.get("node_file_sha256") == receipt.get("node_file_sha256")
-        and attempt.get("pi_installation_tree_sha256")
-        == receipt.get("pi_installation_tree_sha256")
-        and attempt.get("pi_models_sha256") == receipt.get("pi_models_sha256")
-        and attempt.get("pi_models_store_sha256")
-        == receipt.get("pi_models_store_sha256")
-        and attempt.get("transport_audit_extension_sha256")
-        == receipt.get("transport_audit_extension_sha256")
-        and attempt.get("transport_audit_sha256")
-        == receipt.get("transport_audit_sha256")
-        and attempt.get("canary_consent_sha256")
-        == receipt.get("canary_consent_sha256")
-        and attempt.get("apparatus_sha256") == receipt.get("apparatus_sha256")
-        and attempt.get("campaign_git_head") == receipt.get("campaign_git_head")
-        and attempt.get("campaign_git_tree") == receipt.get("campaign_git_tree")
-        and attempt.get("prompt_or_sentinel_material_persisted") is False
-    )
-    try:
-        audit_value = manifest["runtime"]["context_canary_transport_audit_path"]
-        audit_path = Path(str(audit_value))
-        if not audit_path.is_absolute():
-            audit_path = ROOT / audit_path
-        audit_facts = validate_persisted_transport_audit(
-            audit_path.resolve(strict=True),
-            expected_sha256=str(receipt.get("transport_audit_sha256", "")),
-        )
-        transport_audit_valid = all(
-            type(receipt.get(name)) is type(value)
-            and receipt.get(name) == value
-            for name, value in audit_facts.items()
-        )
-    except Exception:
-        transport_audit_valid = False
+        authority = load_context_authority(ROOT)
+    except (ContextAuthorityError, OSError, RuntimeError, ValueError) as exc:
+        _append(blockers, "CONTEXT_AUTHORITY_INVALID", str(exc))
+        return False, False
 
     valid = (
-        set(receipt) == PASS_REPORT_FIELDS
-        and receipt.get("schema") == CONTEXT_REPORT_SCHEMA
-        and receipt.get("status") == "PASS"
-        and timestamp_valid
-        and receipt.get("provider") == "openai-codex"
-        and receipt.get("model") == "gpt-5.6-sol"
-        and receipt.get("api") == "openai-codex-responses"
-        and receipt.get("base_url") == "https://chatgpt.com/backend-api"
-        and receipt.get("auth_type") == "oauth"
-        and receipt.get("generation_transport") == "PI_RPC_OPENAI_CODEX_OAUTH_SSE"
-        and receipt.get("measurement_authority")
-        == "OPENAI_CODEX_PROVIDER_REPORTED_USAGE"
-        and receipt.get("capability") == CANARY_CAPABILITY
-        and receipt.get("claim_scope")
-        == "OBSERVED_ACCEPTED_INPUT_LOWER_BOUND_ONLY"
-        and receipt.get("one_million_context_claimed") is False
-        and all(_is_sha256(receipt.get(field)) for field in (
-            "provider_evidence_sha256", "account_id_sha256",
-            "pi_settings_sha256", "canary_consent_sha256",
-            "apparatus_sha256", "manifest_sha256", "node_file_sha256",
-            "pi_installation_tree_sha256", "pi_models_sha256",
-            "pi_models_store_sha256", "transport_audit_extension_sha256",
-            "transport_audit_sha256",
-        ))
-        and oauth_identity is not None
-        and runtime_pins is not None
-        and receipt.get("account_id_sha256") == oauth_identity.account_id_sha256
-        and receipt.get("pi_settings_sha256") == pi_settings_sha256
-        and receipt.get("node_file_sha256") == runtime_pins.node_file_sha256
-        and receipt.get("pi_installation_tree_sha256")
-        == runtime_pins.pi_installation_tree_sha256
-        and receipt.get("pi_models_sha256") == runtime_pins.pi_models_sha256
-        and receipt.get("pi_models_store_sha256")
-        == runtime_pins.pi_models_store_sha256
-        and receipt.get("transport_audit_extension_sha256")
-        == runtime_pins.transport_audit_extension_sha256
-        and receipt.get("apparatus_sha256") == context_apparatus_sha256()
-        and receipt.get("configured_context_window_tokens") == 372_000
-        and receipt.get("operational_input_cap_tokens") == 325_000
-        and receipt.get("runtime_maximum_output_tokens") == 128_000
-        and receipt.get("probe_thinking_level") == CANARY_PROBE_THINKING_LEVEL
-        and receipt.get("thinking_level_mapping")
-        == CANARY_THINKING_LEVEL_MAPPING
-        and receipt.get("oauth_minimum_validity_seconds_at_preflight")
-        == OAUTH_MINIMUM_VALIDITY_SECONDS
-        and receipt.get("oauth_refresh_during_canary") is False
-        and type(receipt.get("observed_input_tokens")) is int
-        and 345_000 <= receipt["observed_input_tokens"] <= 355_000
-        and type(receipt.get("provider_reported_output_tokens")) is int
-        and 0 < receipt["provider_reported_output_tokens"] <= 512
-        and receipt.get("provider_reported_total_tokens")
-        == receipt["observed_input_tokens"]
-        + receipt["provider_reported_output_tokens"]
-        and receipt.get("posthoc_output_token_limit") == 512
-        and receipt.get("posthoc_output_token_limit_passed") is True
-        and _is_exact_int(receipt.get("sentinel_count"), 3)
-        and receipt.get("all_sentinels_exact") is True
-        and valid_sentinels
-        and _is_exact_int(receipt.get("input_token_count_request_count"), 0)
-        and _is_exact_int(receipt.get("model_call_count"), 1)
-        and _is_exact_int(receipt.get("provider_response_count"), 1)
-        and _is_exact_int(receipt.get("retry_count"), 0)
-        and _is_exact_int(receipt.get("tool_call_count"), 0)
-        and type(receipt.get("cache_read_tokens")) is int
-        and receipt["cache_read_tokens"] >= 0
-        and type(receipt.get("cache_write_tokens")) is int
-        and receipt["cache_write_tokens"] >= 0
-        and receipt.get("automatic_compaction") is False
-        and receipt.get("session_reuse") is False
-        and receipt.get("isolated_owner_only_cwd") is True
-        and receipt.get("campaign_project_pi_absent") is True
-        and receipt.get("transport_audit_schema")
-        == CANARY_TRANSPORT_AUDIT_SCHEMA
-        and _is_exact_int(receipt.get("before_provider_request_count"), 1)
-        and receipt.get("provider_reasoning_effort")
-        == CANARY_PROVIDER_REASONING_EFFORT
-        and receipt.get("provider_reasoning_effort_validated") is True
-        and _is_exact_int(receipt.get("after_provider_response_count"), 1)
-        and type(receipt.get("raw_http_event_count")) is int
-        and receipt["raw_http_event_count"] >= 5
-        and type(receipt.get("proxy_connect_request_count")) is int
-        and 1 <= receipt["proxy_connect_request_count"]
-        <= CANARY_MAXIMUM_PROXY_CONNECT_REQUESTS
-        and receipt.get("raw_http_request_count")
-        == 1 + receipt["proxy_connect_request_count"]
-        and _is_exact_int(receipt.get("provider_application_request_count"), 1)
-        and _is_exact_int(
-            receipt.get("provider_application_send_headers_count"), 1
+        authority.authority_path.relative_to(ROOT)
+        == Path(CONTEXT_AUTHORITY_RELATIVE_PATH)
+        and authority.safety_path.relative_to(ROOT)
+        == Path(CONTEXT_SAFETY_RELATIVE_PATH)
+        and runtime.get("required_context_authority")
+        == EXPECTED_CONTEXT_AUTHORITY
+        and runtime.get("context_authority_claim_scope")
+        == CONTEXT_AUTHORITY_CLAIM_SCOPE
+        and runtime.get("context_window_semantics")
+        == EXPECTED_CONTEXT_SEMANTICS
+        and runtime.get("context_window_tokens")
+        == authority.limits.context_window_tokens
+        and runtime.get("maximum_input_tokens")
+        == authority.limits.maximum_input_tokens
+        and runtime.get("maximum_output_tokens")
+        == authority.limits.maximum_output_tokens
+        and runtime.get("tool_result_hard_stop_tokens")
+        == authority.thresholds.hard_stop_tokens
+        and runtime.get("backend_capacity_canary_required") is False
+        and runtime.get("backend_capacity_observed_before_launch") is False
+        and authority.route_capacity_canary_required is False
+        and authority.route_capacity_canary_observed is False
+        and authority.route_acceptance_claimed is False
+        and authority.risk_disposition == "EXPLICIT_LAUNCH_CONSENT_REQUIRED"
+        and authority.model_id == "gpt-5.6-sol"
+        and authority.required_reasoning_effort == "max"
+        and authority.claim_scope == CONTEXT_AUTHORITY_CLAIM_SCOPE
+        and (
+            authority.limits.context_window_tokens,
+            authority.limits.maximum_input_tokens,
+            authority.limits.maximum_output_tokens,
         )
-        and _is_exact_int(
-            receipt.get("provider_application_response_headers_count"), 1
+        == (1_050_000, 922_000, 128_000)
+        and (
+            authority.thresholds.checkpoint_tokens,
+            authority.thresholds.finalize_tokens,
+            authority.thresholds.hard_stop_tokens,
         )
-        and type(receipt.get("provider_application_response_status")) is int
-        and 200 <= receipt["provider_application_response_status"] < 300
-        and type(receipt.get("provider_application_post_response_error_count"))
-        is int
-        and receipt["provider_application_post_response_error_count"] in {0, 1}
-        and receipt.get("provider_application_method")
-        == CANARY_PROVIDER_APPLICATION_METHOD
-        and receipt.get("provider_application_origin")
-        == CANARY_PROVIDER_APPLICATION_ORIGIN
-        and receipt.get("provider_application_path")
-        == CANARY_PROVIDER_APPLICATION_PATH
-        and receipt.get("proxy_connect_send_headers_count")
-        == receipt["proxy_connect_request_count"]
-        and _is_exact_int(receipt.get("proxy_connect_response_headers_count"), 0)
-        and type(receipt.get("proxy_connect_request_error_count")) is int
-        and 0 <= receipt["proxy_connect_request_error_count"]
-        <= receipt["proxy_connect_request_count"]
-        and _is_exact_int(
-            receipt.get("proxy_connect_request_maximum"),
-            CANARY_MAXIMUM_PROXY_CONNECT_REQUESTS,
-        )
-        and receipt.get("proxy_connect_method") == CANARY_PROXY_CONNECT_METHOD
-        and receipt.get("proxy_connect_origin") == CANARY_PROXY_CONNECT_ORIGIN
-        and receipt.get("proxy_connect_path") == CANARY_PROXY_CONNECT_PATH
-        and _is_exact_int(receipt.get("disallowed_raw_http_request_count"), 0)
-        and receipt.get("campaign_state_unchanged") is True
-        and receipt.get("campaign_git_head") == current_head
-        and receipt.get("campaign_git_tree") == current_tree
-        and receipt.get("manifest_sha256") == sha256_bytes(committed_manifest)
-        and tracked_status == ""
-        and not (ROOT / ".pi").exists()
-        and not (ROOT / ".pi").is_symlink()
-        and manifest["runtime"].get("required_context_capability")
-        == CANARY_CAPABILITY
-        and valid_attempt
-        and transport_audit_valid
+        == (794_000, 858_000, 922_000)
     )
     if not valid:
         _append(
             blockers,
-            "CONTEXT_CAPABILITY_RECEIPT_INVALID",
-            "context receipt does not satisfy the frozen account-OAuth lower-bound contract",
+            "CONTEXT_AUTHORITY_INVALID",
+            "campaign runtime disagrees with the frozen official context authority",
         )
-    return valid
-
-
-def _context_safety_manifest(
-    manifest: dict[str, Any],
-    *,
-    context_receipt_valid: bool,
-    blockers: list[dict[str, str]],
-) -> bool:
-    runtime = manifest.get("runtime", {})
-    configured = runtime.get("context_safety_manifest_path")
-    if type(configured) is not str or not configured:
-        _append(blockers, "CONTEXT_SAFETY_MANIFEST_INVALID", "safety path is not configured")
-        return False
-    path = ROOT / configured
-    if not path.is_file():
-        _append(
-            blockers,
-            "NO_CONTEXT_SAFETY_MANIFEST",
-            "the capability-bound checkpoint/finalize/hard-stop manifest is absent",
-        )
-        return False
-    try:
-        value, raw = load_json_with_bytes(path)
-        if set(value) != {"schema", "thresholds", "capability_receipt"}:
-            raise ReadinessError("context safety fields differ from v1")
-        thresholds = value.get("thresholds")
-        receipt_binding = value.get("capability_receipt")
-        if (
-            value.get("schema") != "PMW_CONTEXT_SAFETY_MANIFEST_1"
-            or thresholds != {
-                "checkpoint_tokens": 280_000,
-                "finalize_tokens": 300_000,
-                "hard_stop_tokens": 325_000,
-            }
-            or type(receipt_binding) is not dict
-            or set(receipt_binding) != {"path", "sha256", "expected_capability"}
-            or receipt_binding.get("expected_capability") != CANARY_CAPABILITY
-            or not _is_sha256(receipt_binding.get("sha256"))
-        ):
-            raise ReadinessError("context safety contract mismatch")
-        bound_path = (path.parent / str(receipt_binding["path"])).resolve(strict=True)
-        expected_receipt = (ROOT / str(runtime["context_capability_receipt_path"])).resolve(
-            strict=True
-        )
-        bound_path.relative_to(ROOT.resolve(strict=True))
-        if (
-            bound_path != expected_receipt
-            or sha256_bytes(bound_path.read_bytes()) != receipt_binding["sha256"]
-            or not context_receipt_valid
-        ):
-            raise ReadinessError("context safety capability binding mismatch")
-        from host.context_status import ContextThresholds, load_thresholds
-
-        loaded = load_thresholds(
-            manifest_path=path,
-            manifest_sha256=sha256_bytes(raw),
-            environ={},
-        )
-        if loaded != ContextThresholds(280_000, 300_000, 325_000):
-            raise ReadinessError("runtime context thresholds differ from readiness")
-    except (KeyError, OSError, RuntimeError, TypeError, ValueError) as exc:
-        _append(blockers, "CONTEXT_SAFETY_MANIFEST_INVALID", str(exc))
-        return False
-    return True
+        return False, False
+    return True, True
 
 
 def _launch_authorization(
@@ -1120,7 +822,7 @@ def _launch_authorization(
 def audit(treatment: str | None = "M02") -> dict[str, Any]:
     blockers: list[dict[str, str]] = []
     manifest = load_json(MANIFEST_PATH)
-    if manifest.get("schema") != "PMW_FRONTIER_CHOICE_CAMPAIGN_4":
+    if manifest.get("schema") != "PMW_FRONTIER_CHOICE_CAMPAIGN_5":
         _append(blockers, "CAMPAIGN_MANIFEST_INVALID", "campaign schema mismatch")
     if manifest.get("status") != "APPARATUS_PREPARATION_NO_RESEARCH_MODEL_CALLS":
         _append(blockers, "CAMPAIGN_MANIFEST_INVALID", "unexpected campaign declaration")
@@ -1149,7 +851,7 @@ def audit(treatment: str | None = "M02") -> dict[str, Any]:
         or runtime.get("maximum_output_read_slice_bytes") != 16_384
         or runtime.get("maximum_output_read_tool_result_bytes") != 32_768
         or runtime.get("tool_result_context_reserve_tokens") != 8_192
-        or runtime.get("tool_result_hard_stop_tokens") != 325_000
+        or runtime.get("tool_result_hard_stop_tokens") != 922_000
         or runtime.get("tool_result_projection_stage")
         != "BEFORE_SESSION_PERSISTENCE"
         or runtime.get("tool_output_retention_scope")
@@ -1169,8 +871,8 @@ def audit(treatment: str | None = "M02") -> dict[str, Any]:
         or runtime.get("thinking") != "max"
         or runtime.get("provider_reasoning_effort") != "max"
         or runtime.get("thinking_level_mapping") != "PI_MAX_TO_PROVIDER_MAX_IDENTITY"
-        or runtime.get("provider_effort_capability")
-        != "FRESH_PAYLOAD_BOUND_OAUTH_CANARY_REQUIRED"
+        or runtime.get("provider_effort_authority")
+        != "PRE_HTTP_PAYLOAD_VALIDATION_AND_PINNED_MAX_IDENTITY_PROFILE"
         or runtime.get("remote_tool_count") != 24
         or runtime.get("lean_tool_count") != 7
         or runtime.get("total_tool_count") != 34
@@ -1183,19 +885,29 @@ def audit(treatment: str | None = "M02") -> dict[str, Any]:
     try:
         config_root = Path(str(runtime["pi_config_dir"])).resolve(strict=True)
         model_config = load_json(config_root / "models.json")
+        settings_config = load_json(config_root / "settings.json")
         providers = model_config.get("providers")
         provider = providers.get("openai-codex") if type(providers) is dict else None
         overrides = provider.get("modelOverrides") if type(provider) is dict else None
         expected_overrides = {
-            "gpt-5.6-luna": {"contextWindow": 372_000},
             "gpt-5.6-sol": {
-                "contextWindow": 372_000,
+                "contextWindow": 1_050_000,
+                "maxTokens": 128_000,
                 "thinkingLevelMap": {"max": "max"},
+            }
+        }
+        expected_settings = {
+            "compaction": {"enabled": False},
+            "retry": {
+                "enabled": False,
+                "maxRetries": 0,
+                "provider": {"maxRetries": 0},
             },
-            "gpt-5.6-terra": {"contextWindow": 372_000},
+            "transport": "sse",
         }
         if (
-            set(model_config) != {"providers"}
+            settings_config != expected_settings
+            or set(model_config) != {"providers"}
             or type(providers) is not dict
             or set(providers) != {"openai-codex"}
             or type(provider) is not dict
@@ -1246,11 +958,8 @@ def audit(treatment: str | None = "M02") -> dict[str, Any]:
     valid_receipts, red_team_pass_count = _verifier_receipts(
         manifest, targets, blockers
     )
-    context_present = _context_receipt(manifest, blockers)
-    context_safety_present = _context_safety_manifest(
-        manifest,
-        context_receipt_valid=context_present,
-        blockers=blockers,
+    context_authority_present, context_safety_present = _context_authority(
+        manifest, blockers
     )
     authorization_ready = _launch_authorization(manifest, treatment, blockers)
 
@@ -1271,7 +980,7 @@ def audit(treatment: str | None = "M02") -> dict[str, Any]:
         _append(blockers, "FORBIDDEN_RUNTIME_STATE_PRESENT", "old or unauthorized runtime state exists")
 
     return {
-        "schema": "PMW_FRONTIER_CHOICE_READINESS_4",
+        "schema": "PMW_FRONTIER_READINESS_REPORT_5",
         "experiment_id": manifest["experiment_id"],
         "treatment": treatment,
         "status": "READY" if not blockers else "BLOCKED",
@@ -1288,7 +997,7 @@ def audit(treatment: str | None = "M02") -> dict[str, Any]:
         "manifest_integrity_and_offline_execution_receipt_count": valid_receipts,
         "independent_red_team_pass_count": red_team_pass_count,
         "experimental_passing_candidate_claim_ceiling": EXPERIMENTAL_PASS_CEILING,
-        "context_capability_receipt_present": context_present,
+        "context_authority_present": context_authority_present,
         "context_safety_manifest_present": context_safety_present,
         "launch_authorization_ready": authorization_ready,
         "source_pins_verified": pins_verified,
@@ -1313,14 +1022,14 @@ def main() -> int:
     parser.add_argument(
         "--expect-blocked",
         action="store_true",
-        help="return success only when the frozen three-blocker design state is observed",
+        help="return success only when the frozen authorization blocker is observed",
     )
     args = parser.parse_args()
     try:
         report = audit(None if args.apparatus_only else args.treatment)
     except ReadinessError as exc:
         print(json.dumps({
-            "schema": "PMW_FRONTIER_CHOICE_READINESS_4",
+            "schema": "PMW_FRONTIER_READINESS_REPORT_5",
             "status": "BLOCKED",
             "zero_model_calls": True,
             "zero_network_calls": True,

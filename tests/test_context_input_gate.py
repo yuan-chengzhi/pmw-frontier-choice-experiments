@@ -53,6 +53,8 @@ if (loaded.errors.length !== 0 || loaded.extensions.length !== 1) {
   throw new Error(JSON.stringify(loaded.errors));
 }
 const extension = loaded.extensions[0];
+const contextStatusTool = new Map(extension.tools).get("context_status")?.definition;
+if (contextStatusTool === undefined) throw new Error("context_status tool missing");
 const entries = [];
 loaded.runtime.appendEntry = (customType, data) => entries.push({customType, data});
 loaded.runtime.getActiveTools = () => toolNames;
@@ -64,7 +66,7 @@ const one = (event) => {
 };
 let abortCalls = 0;
 let usedTokens = 10;
-let contextWindow = 372000;
+let contextWindow = 1050000;
 let fetchCalls = 0;
 globalThis.fetch = async () => {
   fetchCalls += 1;
@@ -81,7 +83,7 @@ const ctx = {
   getSystemPrompt: () => "fixed system prompt",
   abort: () => { abortCalls += 1; },
 };
-const setUsage = (tokens, window = 372000) => {
+const setUsage = (tokens, window = 1050000) => {
   usedTokens = tokens;
   contextWindow = window;
 };
@@ -108,6 +110,8 @@ const providerStaticBytes = Buffer.byteLength(JSON.stringify({
   instructions: payload.instructions,
   tools: payload.tools,
 }), "utf8");
+const initialStructuralMargin = 8192 + payload.input.length * 1024;
+const fullPayloadBytes = Buffer.byteLength(JSON.stringify(payload), "utf8");
 const assistant = (overrides = {}) => ({
   role: "assistant",
   provider: "openai-codex",
@@ -117,10 +121,10 @@ const assistant = (overrides = {}) => ({
   stopReason: "stop",
   usage: {
     input: 100,
-    cacheRead: 324800,
+    cacheRead: 0,
     cacheWrite: 0,
     output: 100,
-    totalTokens: 325000,
+    totalTokens: 200,
     cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0},
   },
   timestamp: 2,
@@ -129,108 +133,102 @@ const assistant = (overrides = {}) => ({
 """
 
 
-class ContextInputOAuthGateTests(unittest.TestCase):
+class ContextInputAuthorityGateTests(unittest.TestCase):
     def _run(
         self,
         body: str,
         *,
-        receipt_overrides: dict[str, object] | None = None,
+        authority_overrides: dict[str, object] | None = None,
+        snapshot_overrides: dict[str, object] | None = None,
+        safety_overrides: dict[str, object] | None = None,
         expected_returncode: int = 0,
     ) -> dict[str, object]:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            receipt: dict[str, object] = {
-                "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_6",
-                "status": "PASS",
-                "capability": (
-                    "OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_MAX_EFFORT"
+            claim_scope = (
+                "PUBLIC_OPENAI_MODEL_CATALOG_DECLARATION_NOT_CHATGPT_ACCOUNT_"
+                "OAUTH_ROUTE_ACCEPTANCE"
+            )
+            snapshot: dict[str, object] = {
+                "schema": "PMW_OPENAI_OFFICIAL_MODEL_SPEC_SNAPSHOT_1",
+                "publisher": "OpenAI",
+                "source_url": (
+                    "https://developers.openai.com/api/docs/models/gpt-5.6-sol"
                 ),
-                "provider": "openai-codex",
-                "model": "gpt-5.6-sol",
-                "api": "openai-codex-responses",
-                "base_url": "https://chatgpt.com/backend-api",
-                "auth_type": "oauth",
-                "configured_context_window_tokens": 372_000,
-                "operational_input_cap_tokens": 325_000,
-                "probe_thinking_level": "max",
-                "thinking_level_mapping": "PI_MAX_TO_PROVIDER_MAX_IDENTITY",
-                "observed_input_tokens": 350_000,
-                "provider_reported_output_tokens": 3,
-                "provider_reported_total_tokens": 350_003,
-                "posthoc_output_token_limit": 512,
-                "posthoc_output_token_limit_passed": True,
-                "generation_transport": "PI_RPC_OPENAI_CODEX_OAUTH_SSE",
-                "measurement_authority": "OPENAI_CODEX_PROVIDER_REPORTED_USAGE",
-                "claim_scope": "OBSERVED_ACCEPTED_INPUT_LOWER_BOUND_ONLY",
-                "one_million_context_claimed": False,
-                "all_sentinels_exact": True,
-                "sentinel_count": 3,
-                "input_token_count_request_count": 0,
-                "model_call_count": 1,
-                "provider_response_count": 1,
-                "retry_count": 0,
-                "tool_call_count": 0,
-                "oauth_refresh_during_canary": False,
-                "automatic_compaction": False,
-                "session_reuse": False,
-                "isolated_owner_only_cwd": True,
-                "campaign_project_pi_absent": True,
-                "transport_audit_schema": "PMW_CANARY_TRANSPORT_AUDIT_EVENT_4",
-                "node_file_sha256": "a" * 64,
-                "pi_installation_tree_sha256": "b" * 64,
-                "pi_models_sha256": "c" * 64,
-                "pi_models_store_sha256": "d" * 64,
-                "transport_audit_extension_sha256": "e" * 64,
-                "transport_audit_sha256": "f" * 64,
-                "before_provider_request_count": 1,
-                "provider_reasoning_effort": "max",
-                "provider_reasoning_effort_validated": True,
-                "after_provider_response_count": 1,
-                "raw_http_event_count": 7,
-                "raw_http_request_count": 3,
-                "provider_application_request_count": 1,
-                "provider_application_send_headers_count": 1,
-                "provider_application_response_headers_count": 1,
-                "provider_application_response_status": 200,
-                "provider_application_post_response_error_count": 0,
-                "provider_application_method": "POST",
-                "provider_application_origin": "https://chatgpt.com",
-                "provider_application_path": "/backend-api/codex/responses",
-                "proxy_connect_request_count": 2,
-                "proxy_connect_send_headers_count": 2,
-                "proxy_connect_response_headers_count": 0,
-                "proxy_connect_request_error_count": 0,
-                "proxy_connect_request_maximum": 8,
-                "proxy_connect_method": "CONNECT",
-                "proxy_connect_origin": "http://127.0.0.1:7890",
-                "proxy_connect_path": "chatgpt.com:443",
-                "disallowed_raw_http_request_count": 0,
-                "campaign_state_unchanged": True,
-            }
-            receipt.update(receipt_overrides or {})
-            receipt_raw = compact_json(receipt)
-            receipt_path = root / "context-receipt.json"
-            receipt_path.write_bytes(receipt_raw)
-            receipt_path.chmod(0o600)
-            safety = {
-                "schema": "PMW_CONTEXT_SAFETY_MANIFEST_1",
-                "thresholds": {
-                    "checkpoint_tokens": 280_000,
-                    "finalize_tokens": 300_000,
-                    "hard_stop_tokens": 325_000,
+                "retrieved_on": "2026-08-15",
+                "model_id": "gpt-5.6-sol",
+                "limits": {
+                    "context_window_tokens": 1_050_000,
+                    "maximum_input_tokens": 922_000,
+                    "maximum_output_tokens": 128_000,
                 },
-                "capability_receipt": {
-                    "path": receipt_path.name,
-                    "sha256": hashlib.sha256(receipt_raw).hexdigest(),
-                    "expected_capability": (
-                        "OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_MAX_EFFORT"
+                "supported_reasoning_efforts": [
+                    "none", "low", "medium", "high", "xhigh", "max"
+                ],
+                "claim_scope": claim_scope,
+            }
+            snapshot.update(snapshot_overrides or {})
+            snapshot_raw = compact_json(snapshot)
+            snapshot_path = (
+                root / "evidence" / "openai-model-spec"
+                / "gpt-5.6-sol-2026-08-15.json"
+            )
+            snapshot_path.parent.mkdir(parents=True)
+            snapshot_path.write_bytes(snapshot_raw)
+            authority: dict[str, object] = {
+                "schema": "PMW_CONTEXT_AUTHORITY_1",
+                "authority_kind": "OPENAI_PUBLIC_MODEL_CATALOG_SPEC",
+                "catalog_snapshot": {
+                    "path": (
+                        "evidence/openai-model-spec/"
+                        "gpt-5.6-sol-2026-08-15.json"
                     ),
+                    "sha256": hashlib.sha256(snapshot_raw).hexdigest(),
+                },
+                "claim_scope": claim_scope,
+                "model": {
+                    "publisher": "OpenAI",
+                    "model_id": "gpt-5.6-sol",
+                    "limits": {
+                        "context_window_tokens": 1_050_000,
+                        "maximum_input_tokens": 922_000,
+                        "maximum_output_tokens": 128_000,
+                    },
+                    "required_reasoning_effort": "max",
+                },
+                "route_capacity": {
+                    "route": "CHATGPT_ACCOUNT_OAUTH_OPENAI_CODEX_RESPONSES",
+                    "capacity_canary_required": False,
+                    "capacity_canary_observed": False,
+                    "acceptance_claimed": False,
+                    "risk_disposition": "EXPLICIT_LAUNCH_CONSENT_REQUIRED",
                 },
             }
+            authority.update(authority_overrides or {})
+            authority_raw = compact_json(authority)
+            authority_path = root / "policy" / "context-authority.json"
+            authority_path.parent.mkdir(parents=True)
+            authority_path.write_bytes(authority_raw)
+            safety = {
+                "schema": "PMW_CONTEXT_SAFETY_MANIFEST_2",
+                "context_authority": {
+                    "path": "policy/context-authority.json",
+                    "sha256": hashlib.sha256(authority_raw).hexdigest(),
+                },
+                "threshold_derivation": (
+                    "CHECKPOINT_INPUT_MINUS_MAX_OUTPUT_FINALIZE_INPUT_MINUS_"
+                    "HALF_MAX_OUTPUT_HARD_MAX_INPUT"
+                ),
+                "thresholds": {
+                    "checkpoint_tokens": 794_000,
+                    "finalize_tokens": 858_000,
+                    "hard_stop_tokens": 922_000,
+                },
+            }
+            safety.update(safety_overrides or {})
             safety_raw = compact_json(safety)
-            safety_path = root / "context-safety.json"
+            safety_path = root / "policy" / "context-safety.json"
             safety_path.write_bytes(safety_raw)
-            safety_path.chmod(0o600)
             auth_raw = compact_json({
                 "openai-codex": {
                     "type": "oauth",
@@ -249,6 +247,10 @@ class ContextInputOAuthGateTests(unittest.TestCase):
                 "PMW_CONTEXT_SAFETY_MANIFEST": str(safety_path),
                 "PMW_CONTEXT_SAFETY_MANIFEST_SHA256": hashlib.sha256(
                     safety_raw
+                ).hexdigest(),
+                "PMW_CONTEXT_AUTHORITY_PATH": str(authority_path),
+                "PMW_CONTEXT_AUTHORITY_SHA256": hashlib.sha256(
+                    authority_raw
                 ).hexdigest(),
                 "PI_CODING_AGENT_DIR": str(root),
                 "PMW_PI_AUTH_FILE_PATH": str(auth_path),
@@ -282,6 +284,37 @@ class ContextInputOAuthGateTests(unittest.TestCase):
                 }
             return json.loads(probe.stdout)
 
+    def test_context_status_reports_authority_scope_without_route_claim(self) -> None:
+        result = self._run(
+            r"""
+setUsage(794000);
+const toolResult = await contextStatusTool.execute(
+  "status-call", {}, undefined, undefined, ctx,
+);
+console.log(toolResult.content[0].text);
+"""
+        )
+        self.assertEqual(result["schema"], "PMW_CONTEXT_STATUS_2")
+        self.assertEqual(result["status"], "CHECKPOINT_NOW")
+        self.assertEqual(result["used_tokens"], 794_000)
+        self.assertEqual(result["context_window_tokens"], 1_050_000)
+        self.assertTrue(result["context_authority_trusted"])
+        self.assertEqual(
+            result["context_authority_claim_scope"],
+            "PUBLIC_OPENAI_MODEL_CATALOG_DECLARATION_NOT_CHATGPT_ACCOUNT_"
+            "OAUTH_ROUTE_ACCEPTANCE",
+        )
+        self.assertFalse(result["route_capacity_acceptance_claimed"])
+        self.assertEqual(
+            result["thresholds"],
+            {
+                "checkpoint_tokens": 794_000,
+                "finalize_tokens": 858_000,
+                "hard_stop_tokens": 922_000,
+            },
+        )
+        self.assertEqual(result["configuration_source"], "TRACKED_CONTEXT_AUTHORITY")
+
     def test_initial_request_adds_static_upper_bound_and_persists_usage(self) -> None:
         result = self._run(
             r"""
@@ -298,6 +331,8 @@ console.log(JSON.stringify({
   abortCalls,
   fetchCalls,
   providerStaticBytes,
+  fullPayloadBytes,
+  initialStructuralMargin,
 }));
 """
         )
@@ -316,32 +351,47 @@ console.log(JSON.stringify({
             result["providerStaticBytes"],
         )
         self.assertEqual(
-            estimate["provider_static_surface_token_upper_bound"],
-            result["providerStaticBytes"],
+            estimate["full_provider_payload_utf8_bytes"],
+            result["fullPayloadBytes"],
         )
+        self.assertIsNone(estimate["baseline_provider_input_tokens"])
+        self.assertEqual(estimate["appended_input_items"], 1)
         self.assertEqual(
-            estimate["provider_static_surface_upper_bound_applied_tokens"],
-            result["providerStaticBytes"],
-        )
-        self.assertFalse(
-            estimate["authoritative_provider_prefix_observed_before_request"]
+            estimate["structural_margin_tokens"],
+            result["initialStructuralMargin"],
         )
         self.assertEqual(
             estimate["conservative_input_upper_bound_tokens"],
-            100 + result["providerStaticBytes"],
+            result["fullPayloadBytes"] + result["initialStructuralMargin"],
         )
         self.assertEqual(
             estimate["method"],
-            "PI_ESTIMATE_PLUS_INITIAL_PROVIDER_STATIC_UTF8_UPPER_BOUND",
+            "FULL_PROVIDER_PAYLOAD_UTF8_PLUS_STRUCTURAL_MARGIN",
         )
+        self.assertRegex(estimate["authority_sha256"], r"^[0-9a-f]{64}$")
+        self.assertEqual(
+            estimate["context_authority_claim_scope"],
+            "PUBLIC_OPENAI_MODEL_CATALOG_DECLARATION_NOT_CHATGPT_ACCOUNT_"
+            "OAUTH_ROUTE_ACCEPTANCE",
+        )
+        self.assertFalse(estimate["route_capacity_acceptance_claimed"])
+        self.assertNotIn("capability_receipt_sha256", estimate)
         usage = result["entries"][1]["data"]
-        self.assertEqual(usage["provider_input_tokens"], 324_900)
+        self.assertEqual(usage["provider_input_tokens"], 100)
+        self.assertEqual(
+            usage["status"], "WITHIN_CAP_AND_PRE_DISPATCH_BOUND"
+        )
+        self.assertLessEqual(
+            usage["provider_input_minus_pre_dispatch_upper_bound_tokens"], 0
+        )
         self.assertEqual(
             usage["measurement_authority"],
             "OPENAI_CODEX_PROVIDER_REPORTED_USAGE",
         )
+        self.assertEqual(usage["authority_sha256"], estimate["authority_sha256"])
+        self.assertFalse(usage["route_capacity_acceptance_claimed"])
 
-    def test_later_request_does_not_double_count_static_provider_prefix(self) -> None:
+    def test_later_request_uses_exact_provider_baseline_without_double_count(self) -> None:
         result = self._run(
             r"""
 setUsage(100);
@@ -350,10 +400,17 @@ await one("before_provider_request")(
   {type: "before_provider_request", payload}, ctx,
 );
 await one("message_end")({type: "message_end", message: assistant()}, ctx);
-setUsage(324999);
+setUsage(921999);
 await one("context")({type: "context", messages: [user]}, ctx);
+const advanced = {
+  ...payload,
+  input: [
+    ...payload.input,
+    {role: "assistant", content: [{type: "output_text", text: "result"}]},
+  ],
+};
 const payloadResult = await one("before_provider_request")(
-  {type: "before_provider_request", payload}, ctx,
+  {type: "before_provider_request", payload: advanced}, ctx,
 );
 console.log(JSON.stringify({payloadResult: payloadResult ?? null, entries, abortCalls}));
 """
@@ -361,24 +418,40 @@ console.log(JSON.stringify({payloadResult: payloadResult ?? null, entries, abort
         self.assertIsNone(result["payloadResult"])
         self.assertEqual(result["abortCalls"], 0)
         estimate = result["entries"][-1]["data"]
-        self.assertEqual(estimate["pi_context_usage_tokens"], 324_999)
+        self.assertEqual(estimate["pi_context_usage_tokens"], 921_999)
+        self.assertEqual(estimate["baseline_provider_input_tokens"], 100)
+        self.assertEqual(estimate["appended_input_items"], 1)
+        self.assertGreater(estimate["appended_input_utf8_bytes"], 0)
+        self.assertEqual(estimate["structural_margin_tokens"], 5_120)
         self.assertEqual(
-            estimate["provider_static_surface_upper_bound_applied_tokens"], 0
-        )
-        self.assertTrue(
-            estimate["authoritative_provider_prefix_observed_before_request"]
+            estimate["replayed_provider_output_reserve_tokens"], 100
         )
         self.assertEqual(
-            estimate["conservative_input_upper_bound_tokens"], 324_999
+            estimate["conservative_input_upper_bound_tokens"],
+            100 + 100 + estimate["appended_input_utf8_bytes"] + 5_120,
+        )
+        self.assertEqual(
+            estimate["method"],
+            "PROVIDER_INPUT_BASELINE_PLUS_MONOTONE_SUFFIX_UTF8_AND_MARGIN",
         )
 
-    def test_initial_static_upper_bound_can_block_below_pi_limit(self) -> None:
+    def test_initial_full_payload_bound_blocks_independently_of_pi_estimate(self) -> None:
         result = self._run(
             r"""
-setUsage(325000 - providerStaticBytes);
+setUsage(10);
 await one("context")({type: "context", messages: [user]}, ctx);
+const boundaryTemplate = {
+  ...payload,
+  input: [{role: "user", content: ""}],
+};
+const fillBytes = 922000 - 8192 - 1024
+  - Buffer.byteLength(JSON.stringify(boundaryTemplate), "utf8");
+const exactBoundary = {
+  ...boundaryTemplate,
+  input: [{role: "user", content: "!".repeat(fillBytes)}],
+};
 const payloadResult = await one("before_provider_request")(
-  {type: "before_provider_request", payload}, ctx,
+  {type: "before_provider_request", payload: exactBoundary}, ctx,
 );
 console.log(JSON.stringify({payloadResult, entries, abortCalls, fetchCalls}));
 """
@@ -395,8 +468,8 @@ console.log(JSON.stringify({payloadResult, entries, abortCalls, fetchCalls}));
             gate["reason_code"],
             "CONSERVATIVE_CONTEXT_ESTIMATE_LIMIT_REACHED",
         )
-        self.assertEqual(gate["maximum_input_tokens"], 325_000)
-        self.assertEqual(gate["conservative_token_upper_bound"], 325_000)
+        self.assertEqual(gate["maximum_input_tokens"], 922_000)
+        self.assertEqual(gate["conservative_token_upper_bound"], 922_000)
 
     def test_provider_instruction_drift_fails_closed(self) -> None:
         result = self._run(
@@ -455,10 +528,10 @@ console.log(JSON.stringify({payloadResult, entries, abortCalls, fetchCalls}));
             gate["reason_code"], "CONTEXT_INPUT_PROVIDER_STATIC_SURFACE_DRIFT"
         )
 
-    def test_runtime_window_or_receipt_route_drift_fails_closed(self) -> None:
+    def test_runtime_window_or_authority_drift_fails_closed(self) -> None:
         wrong_window = self._run(
             r"""
-setUsage(10, 371999);
+setUsage(10, 1049999);
 const result = await one("context")({type: "context", messages: [user]}, ctx);
 console.log(JSON.stringify({result, entries, abortCalls}));
 """
@@ -466,48 +539,79 @@ console.log(JSON.stringify({result, entries, abortCalls}));
         self.assertGreaterEqual(wrong_window["abortCalls"], 1)
         self.assertEqual(wrong_window["entries"][-1]["data"]["status"], "UNTRUSTED")
 
-        wrong_receipt = self._run(
+        wrong_kind = self._run(
             r"""
 const result = await one("context")({type: "context", messages: [user]}, ctx);
 console.log(JSON.stringify({result, entries, abortCalls}));
 """,
-            receipt_overrides={"provider": "openai"},
+            authority_overrides={"authority_kind": "ACCOUNT_ROUTE_CANARY"},
         )
-        self.assertGreaterEqual(wrong_receipt["abortCalls"], 1)
-        self.assertEqual(wrong_receipt["entries"][-1]["data"]["status"], "UNTRUSTED")
+        self.assertGreaterEqual(wrong_kind["abortCalls"], 1)
+        self.assertEqual(wrong_kind["entries"][-1]["data"]["status"], "UNTRUSTED")
 
         wrong_effort = self._run(
             r"""
 const result = await one("context")({type: "context", messages: [user]}, ctx);
 console.log(JSON.stringify({result, entries, abortCalls}));
 """,
-            receipt_overrides={"provider_reasoning_effort": "ultra"},
+            authority_overrides={
+                "model": {
+                    "publisher": "OpenAI",
+                    "model_id": "gpt-5.6-sol",
+                    "limits": {
+                        "context_window_tokens": 1_050_000,
+                        "maximum_input_tokens": 922_000,
+                        "maximum_output_tokens": 128_000,
+                    },
+                    "required_reasoning_effort": "ultra",
+                }
+            },
         )
         self.assertGreaterEqual(wrong_effort["abortCalls"], 1)
         self.assertEqual(wrong_effort["entries"][-1]["data"]["status"], "UNTRUSTED")
 
-        retried_receipt = self._run(
+        route_claim = self._run(
             r"""
 const result = await one("context")({type: "context", messages: [user]}, ctx);
 console.log(JSON.stringify({result, entries, abortCalls}));
 """,
-            receipt_overrides={"raw_http_request_count": 2},
+            authority_overrides={
+                "route_capacity": {
+                    "route": "CHATGPT_ACCOUNT_OAUTH_OPENAI_CODEX_RESPONSES",
+                    "capacity_canary_required": False,
+                    "capacity_canary_observed": False,
+                    "acceptance_claimed": True,
+                    "risk_disposition": "EXPLICIT_LAUNCH_CONSENT_REQUIRED",
+                }
+            },
         )
-        self.assertGreaterEqual(retried_receipt["abortCalls"], 1)
+        self.assertGreaterEqual(route_claim["abortCalls"], 1)
         self.assertEqual(
-            retried_receipt["entries"][-1]["data"]["status"], "UNTRUSTED"
+            route_claim["entries"][-1]["data"]["status"], "UNTRUSTED"
         )
 
-        legacy_receipt = self._run(
+        legacy_authority = self._run(
             r"""
 const result = await one("context")({type: "context", messages: [user]}, ctx);
 console.log(JSON.stringify({result, entries, abortCalls}));
 """,
-            receipt_overrides={"schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_4"},
+            authority_overrides={"schema": "PMW_CONTEXT_AUTHORITY_0"},
         )
-        self.assertGreaterEqual(legacy_receipt["abortCalls"], 1)
+        self.assertGreaterEqual(legacy_authority["abortCalls"], 1)
         self.assertEqual(
-            legacy_receipt["entries"][-1]["data"]["status"], "UNTRUSTED"
+            legacy_authority["entries"][-1]["data"]["status"], "UNTRUSTED"
+        )
+
+        overstated_snapshot = self._run(
+            r"""
+const result = await one("context")({type: "context", messages: [user]}, ctx);
+console.log(JSON.stringify({result, entries, abortCalls}));
+""",
+            snapshot_overrides={"claim_scope": "ACCOUNT_ROUTE_ACCEPTANCE"},
+        )
+        self.assertGreaterEqual(overstated_snapshot["abortCalls"], 1)
+        self.assertEqual(
+            overstated_snapshot["entries"][-1]["data"]["status"], "UNTRUSTED"
         )
 
     def test_malformed_provider_usage_is_untrusted(self) -> None:
@@ -531,6 +635,205 @@ console.log(JSON.stringify({entries, abortCalls, fetchCalls}));
         gate = result["entries"][-1]["data"]
         self.assertEqual(gate["stage"], "PROVIDER_USAGE")
         self.assertEqual(gate["reason_code"], "PROVIDER_USAGE_TOTAL_INVALID")
+
+    def test_provider_usage_cannot_invalidate_the_pre_dispatch_upper_bound(self) -> None:
+        result = self._run(
+            r"""
+await one("context")({type: "context", messages: [user]}, ctx);
+await one("before_provider_request")(
+  {type: "before_provider_request", payload}, ctx,
+);
+const aboveBound = assistant({usage: {
+  input: 50000, cacheRead: 0, cacheWrite: 0, output: 1,
+  totalTokens: 50001,
+  cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0},
+}});
+await one("message_end")({type: "message_end", message: aboveBound}, ctx);
+console.log(JSON.stringify({entries, abortCalls}));
+"""
+        )
+        self.assertGreaterEqual(result["abortCalls"], 1)
+        self.assertEqual(
+            [row["customType"] for row in result["entries"]],
+            ["pmw-context-input-proof", "pmw-context-input-hard-gate"],
+        )
+        gate = result["entries"][-1]["data"]
+        self.assertEqual(gate["status"], "UNTRUSTED")
+        self.assertEqual(gate["stage"], "PROVIDER_USAGE")
+        self.assertEqual(
+            gate["reason_code"],
+            "PROVIDER_INPUT_EXCEEDED_CONSERVATIVE_BOUND",
+        )
+
+    def test_zero_usage_and_nonfinal_stop_cannot_create_a_baseline(self) -> None:
+        for stop_reason in ("stop", "aborted", "error", "deferred"):
+            with self.subTest(stop_reason=stop_reason):
+                result = self._run(
+                    rf"""
+await one("context")({{type: "context", messages: [user]}}, ctx);
+await one("before_provider_request")(
+  {{type: "before_provider_request", payload}}, ctx,
+);
+const invalid = assistant({{
+  stopReason: "{stop_reason}",
+  usage: {{
+    input: 0, cacheRead: 0, cacheWrite: 0, output: 0, totalTokens: 0,
+    cost: {{input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0}},
+  }},
+}});
+await one("message_end")({{type: "message_end", message: invalid}}, ctx);
+console.log(JSON.stringify({{entries, abortCalls}}));
+"""
+                )
+                self.assertGreaterEqual(result["abortCalls"], 1)
+                self.assertEqual(
+                    result["entries"][-1]["customType"],
+                    "pmw-context-input-hard-gate",
+                )
+                self.assertEqual(
+                    result["entries"][-1]["data"]["stage"],
+                    "PROVIDER_USAGE",
+                )
+
+    def test_cumulative_multi_item_suffix_is_bounded_before_dispatch(self) -> None:
+        result = self._run(
+            r"""
+const baselinePayload = {
+  ...payload,
+  input: [{role: "user", content: "a".repeat(800000)}],
+};
+await one("context")({type: "context", messages: [user]}, ctx);
+await one("before_provider_request")(
+  {type: "before_provider_request", payload: baselinePayload}, ctx,
+);
+await one("message_end")({type: "message_end", message: assistant({usage: {
+  input: 800000, cacheRead: 0, cacheWrite: 0, output: 1,
+  totalTokens: 800001,
+  cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0},
+}})}, ctx);
+await one("context")({type: "context", messages: [user]}, ctx);
+const nextPayload = {
+  ...baselinePayload,
+  input: [
+    ...baselinePayload.input,
+    ...Array.from({length: 4}, (_, index) => ({
+      type: "function_call_output",
+      call_id: `call-${index}`,
+      output: "!".repeat(30000),
+    })),
+  ],
+};
+const payloadResult = await one("before_provider_request")(
+  {type: "before_provider_request", payload: nextPayload}, ctx,
+);
+console.log(JSON.stringify({payloadResult, entries, abortCalls, fetchCalls}));
+"""
+        )
+        self.assertEqual(
+            result["payloadResult"]["model"],
+            "PMW_CONTEXT_INPUT_HARD_GATE_BLOCKED",
+        )
+        self.assertGreaterEqual(result["abortCalls"], 1)
+        self.assertEqual(result["fetchCalls"], 0)
+        gate = result["entries"][-1]["data"]
+        self.assertEqual(gate["status"], "HARD_STOP")
+        self.assertGreaterEqual(
+            gate["conservative_token_upper_bound"], 922_000
+        )
+
+    def test_provider_input_history_must_be_an_exact_monotone_prefix(self) -> None:
+        result = self._run(
+            r"""
+await one("context")({type: "context", messages: [user]}, ctx);
+await one("before_provider_request")(
+  {type: "before_provider_request", payload}, ctx,
+);
+await one("message_end")({type: "message_end", message: assistant()}, ctx);
+await one("context")({type: "context", messages: [user]}, ctx);
+const rewritten = {
+  ...payload,
+  input: [{role: "user", content: "rewritten history"}],
+};
+const payloadResult = await one("before_provider_request")(
+  {type: "before_provider_request", payload: rewritten}, ctx,
+);
+console.log(JSON.stringify({payloadResult, entries, abortCalls, fetchCalls}));
+"""
+        )
+        self.assertEqual(
+            result["payloadResult"]["model"],
+            "PMW_CONTEXT_INPUT_HARD_GATE_BLOCKED",
+        )
+        self.assertGreaterEqual(result["abortCalls"], 1)
+        self.assertEqual(result["fetchCalls"], 0)
+        self.assertEqual(
+            result["entries"][-1]["data"]["reason_code"],
+            "CONTEXT_INPUT_PROVIDER_HISTORY_NOT_MONOTONE",
+        )
+
+    def test_provider_input_history_must_advance_between_requests(self) -> None:
+        result = self._run(
+            r"""
+await one("context")({type: "context", messages: [user]}, ctx);
+await one("before_provider_request")(
+  {type: "before_provider_request", payload}, ctx,
+);
+await one("message_end")({type: "message_end", message: assistant()}, ctx);
+await one("context")({type: "context", messages: [user]}, ctx);
+const payloadResult = await one("before_provider_request")(
+  {type: "before_provider_request", payload}, ctx,
+);
+console.log(JSON.stringify({payloadResult, entries, abortCalls, fetchCalls}));
+"""
+        )
+        self.assertEqual(
+            result["payloadResult"]["model"],
+            "PMW_CONTEXT_INPUT_HARD_GATE_BLOCKED",
+        )
+        self.assertGreaterEqual(result["abortCalls"], 1)
+        self.assertEqual(result["fetchCalls"], 0)
+        self.assertEqual(
+            result["entries"][-1]["data"]["reason_code"],
+            "CONTEXT_INPUT_PROVIDER_HISTORY_DID_NOT_ADVANCE",
+        )
+
+    def test_provider_full_input_usage_may_not_regress(self) -> None:
+        result = self._run(
+            r"""
+const baselinePayload = {
+  ...payload,
+  input: [{role: "user", content: "a".repeat(20000)}],
+};
+await one("context")({type: "context", messages: [user]}, ctx);
+await one("before_provider_request")(
+  {type: "before_provider_request", payload: baselinePayload}, ctx,
+);
+await one("message_end")({type: "message_end", message: assistant({usage: {
+  input: 15000, cacheRead: 0, cacheWrite: 0, output: 1,
+  totalTokens: 15001,
+  cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0},
+}})}, ctx);
+await one("context")({type: "context", messages: [user]}, ctx);
+const advanced = {
+  ...baselinePayload,
+  input: [...baselinePayload.input, {role: "user", content: "next"}],
+};
+await one("before_provider_request")(
+  {type: "before_provider_request", payload: advanced}, ctx,
+);
+await one("message_end")({type: "message_end", message: assistant({usage: {
+  input: 14999, cacheRead: 0, cacheWrite: 0, output: 1,
+  totalTokens: 15000,
+  cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0},
+}})}, ctx);
+console.log(JSON.stringify({entries, abortCalls}));
+"""
+        )
+        self.assertGreaterEqual(result["abortCalls"], 1)
+        self.assertEqual(
+            result["entries"][-1]["data"]["reason_code"],
+            "PROVIDER_INPUT_BASELINE_REGRESSED",
+        )
 
     def test_oauth_credential_drift_is_checked_at_all_three_hooks(self) -> None:
         context = self._run(
@@ -633,10 +936,14 @@ loaded.runtime.appendEntry = (customType, data) => {
   }
   entries.push({customType, data});
 };
-setUsage(325000 - providerStaticBytes);
+setUsage(10);
 await one("context")({type: "context", messages: [user]}, ctx);
+const oversized = {
+  ...payload,
+  input: [{role: "user", content: "!".repeat(922000)}],
+};
 await one("before_provider_request")(
-  {type: "before_provider_request", payload}, ctx,
+  {type: "before_provider_request", payload: oversized}, ctx,
 );
 """,
         }
@@ -652,6 +959,10 @@ await one("before_provider_request")(
         self.assertNotIn("OPENAI_API_KEY", source)
         self.assertNotIn("PMW_INPUT_TOKEN_COUNT", source)
         self.assertNotIn("modelRegistry.getApiKeyAndHeaders", source)
+        self.assertNotIn("PMW_CONTEXT_CAPABILITY_RECEIPT", source)
+        self.assertNotIn("capability_receipt_sha256", source)
+        self.assertIn("PMW_CONTEXT_AUTHORITY_PATH", source)
+        self.assertIn("authority_sha256", source)
 
 
 if __name__ == "__main__":

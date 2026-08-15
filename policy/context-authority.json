@@ -1,0 +1,26 @@
+{
+  "authority_kind": "OPENAI_PUBLIC_MODEL_CATALOG_SPEC",
+  "catalog_snapshot": {
+    "path": "evidence/openai-model-spec/gpt-5.6-sol-2026-08-15.json",
+    "sha256": "a41ec6bc09d82a810017d3ae7a64307d96f21c15c3556d741ccf6a39a869ce85"
+  },
+  "claim_scope": "PUBLIC_OPENAI_MODEL_CATALOG_DECLARATION_NOT_CHATGPT_ACCOUNT_OAUTH_ROUTE_ACCEPTANCE",
+  "model": {
+    "limits": {
+      "context_window_tokens": 1050000,
+      "maximum_input_tokens": 922000,
+      "maximum_output_tokens": 128000
+    },
+    "model_id": "gpt-5.6-sol",
+    "publisher": "OpenAI",
+    "required_reasoning_effort": "max"
+  },
+  "route_capacity": {
+    "acceptance_claimed": false,
+    "capacity_canary_observed": false,
+    "capacity_canary_required": false,
+    "risk_disposition": "EXPLICIT_LAUNCH_CONSENT_REQUIRED",
+    "route": "CHATGPT_ACCOUNT_OAUTH_OPENAI_CODEX_RESPONSES"
+  },
+  "schema": "PMW_CONTEXT_AUTHORITY_1"
+}

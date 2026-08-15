@@ -1,0 +1,13 @@
+{
+  "context_authority": {
+    "path": "policy/context-authority.json",
+    "sha256": "cefec6fc2d8d86ee2c8b94a9ca726d0a79063149dac3821edc3c79e2753fd31a"
+  },
+  "schema": "PMW_CONTEXT_SAFETY_MANIFEST_2",
+  "threshold_derivation": "CHECKPOINT_INPUT_MINUS_MAX_OUTPUT_FINALIZE_INPUT_MINUS_HALF_MAX_OUTPUT_HARD_MAX_INPUT",
+  "thresholds": {
+    "checkpoint_tokens": 794000,
+    "finalize_tokens": 858000,
+    "hard_stop_tokens": 922000
+  }
+}

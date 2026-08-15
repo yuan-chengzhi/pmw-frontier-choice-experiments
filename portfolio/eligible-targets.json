@@ -1,6 +1,6 @@
 {
   "audited_active_count": 3,
-  "campaign_id": "pmw-live-pi-frontier-choice-14-m02-v6-oauth-2026-08-15",
+  "campaign_id": "pmw-live-pi-frontier-choice-14-m02-v7-official-context-2026-08-15",
   "eligible_target_count": 14,
   "excluded_fields": [
     "fit",
@@ -9,8 +9,8 @@
   ],
   "experimental_active_count": 11,
   "ordering": "TARGET_ID_ASCENDING",
-  "projection_policy": "EXPERIMENTAL_ELIGIBLE_AGENT_NEUTRAL_V3_OAUTH",
-  "schema": "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_3",
+  "projection_policy": "EXPERIMENTAL_ELIGIBLE_AGENT_NEUTRAL_V4_OFFICIAL_CONTEXT",
+  "schema": "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_4",
   "selection_stage": "experimental_eligible",
   "source": {
     "audited_active_portfolio_path": "data/active-portfolio.json",
@@ -28,10 +28,10 @@
     {
       "budget_contract": {
         "limits": {
-          "context_tokens": 372000,
+          "context_tokens": 1050000,
           "host_context_steers": 2,
           "host_phase_prompts": 2,
-          "input_tokens_per_provider_request": 325000,
+          "input_tokens_per_provider_request": 922000,
           "output_tokens_per_provider_request": 128000,
           "provider_request_attempts": 516,
           "tool_calls": 512,
@@ -47,7 +47,8 @@
           "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
           "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
           "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
-          "The host aborts before another provider request when trusted Pi context usage reaches the 325,000-token operational gate; the configured 372,000-token catalog value is not claimed as a backend hard limit.",
+          "Tool results are projected or externalized before session persistence. Independently, the pre-dispatch extension permits a provider request only when its full-payload bound on the first request, or its provider-usage baseline plus monotone-suffix bound on later requests, is strictly below the 922,000-token operational gate; Pi context usage is soft-status evidence only.",
+          "The 1,050,000/922,000/128,000 limits are bound to a frozen OpenAI public model-catalog snapshot and are a treatment configuration, not a pre-launch observation that the ChatGPT account route accepts the full capacity.",
           "The Pi runtime catalog advertises a 128,000-token maximum output value, but the OAuth adapter does not enforce it as a provider request cap; provider-reported output is recorded after each response, and the complete life may invoke its target verifier at most 8 times.",
           "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
           "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
@@ -280,10 +281,10 @@
     {
       "budget_contract": {
         "limits": {
-          "context_tokens": 372000,
+          "context_tokens": 1050000,
           "host_context_steers": 2,
           "host_phase_prompts": 2,
-          "input_tokens_per_provider_request": 325000,
+          "input_tokens_per_provider_request": 922000,
           "output_tokens_per_provider_request": 128000,
           "provider_request_attempts": 516,
           "tool_calls": 512,
@@ -299,7 +300,8 @@
           "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
           "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
           "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
-          "The host aborts before another provider request when trusted Pi context usage reaches the 325,000-token operational gate; the configured 372,000-token catalog value is not claimed as a backend hard limit.",
+          "Tool results are projected or externalized before session persistence. Independently, the pre-dispatch extension permits a provider request only when its full-payload bound on the first request, or its provider-usage baseline plus monotone-suffix bound on later requests, is strictly below the 922,000-token operational gate; Pi context usage is soft-status evidence only.",
+          "The 1,050,000/922,000/128,000 limits are bound to a frozen OpenAI public model-catalog snapshot and are a treatment configuration, not a pre-launch observation that the ChatGPT account route accepts the full capacity.",
           "The Pi runtime catalog advertises a 128,000-token maximum output value, but the OAuth adapter does not enforce it as a provider request cap; provider-reported output is recorded after each response, and the complete life may invoke its target verifier at most 8 times.",
           "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
           "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
@@ -424,10 +426,10 @@
     {
       "budget_contract": {
         "limits": {
-          "context_tokens": 372000,
+          "context_tokens": 1050000,
           "host_context_steers": 2,
           "host_phase_prompts": 2,
-          "input_tokens_per_provider_request": 325000,
+          "input_tokens_per_provider_request": 922000,
           "output_tokens_per_provider_request": 128000,
           "provider_request_attempts": 516,
           "tool_calls": 512,
@@ -443,7 +445,8 @@
           "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
           "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
           "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
-          "The host aborts before another provider request when trusted Pi context usage reaches the 325,000-token operational gate; the configured 372,000-token catalog value is not claimed as a backend hard limit.",
+          "Tool results are projected or externalized before session persistence. Independently, the pre-dispatch extension permits a provider request only when its full-payload bound on the first request, or its provider-usage baseline plus monotone-suffix bound on later requests, is strictly below the 922,000-token operational gate; Pi context usage is soft-status evidence only.",
+          "The 1,050,000/922,000/128,000 limits are bound to a frozen OpenAI public model-catalog snapshot and are a treatment configuration, not a pre-launch observation that the ChatGPT account route accepts the full capacity.",
           "The Pi runtime catalog advertises a 128,000-token maximum output value, but the OAuth adapter does not enforce it as a provider request cap; provider-reported output is recorded after each response, and the complete life may invoke its target verifier at most 8 times.",
           "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
           "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
@@ -558,10 +561,10 @@
     {
       "budget_contract": {
         "limits": {
-          "context_tokens": 372000,
+          "context_tokens": 1050000,
           "host_context_steers": 2,
           "host_phase_prompts": 2,
-          "input_tokens_per_provider_request": 325000,
+          "input_tokens_per_provider_request": 922000,
           "output_tokens_per_provider_request": 128000,
           "provider_request_attempts": 516,
           "tool_calls": 512,
@@ -577,7 +580,8 @@
           "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
           "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
           "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
-          "The host aborts before another provider request when trusted Pi context usage reaches the 325,000-token operational gate; the configured 372,000-token catalog value is not claimed as a backend hard limit.",
+          "Tool results are projected or externalized before session persistence. Independently, the pre-dispatch extension permits a provider request only when its full-payload bound on the first request, or its provider-usage baseline plus monotone-suffix bound on later requests, is strictly below the 922,000-token operational gate; Pi context usage is soft-status evidence only.",
+          "The 1,050,000/922,000/128,000 limits are bound to a frozen OpenAI public model-catalog snapshot and are a treatment configuration, not a pre-launch observation that the ChatGPT account route accepts the full capacity.",
           "The Pi runtime catalog advertises a 128,000-token maximum output value, but the OAuth adapter does not enforce it as a provider request cap; provider-reported output is recorded after each response, and the complete life may invoke its target verifier at most 8 times.",
           "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
           "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
@@ -724,10 +728,10 @@
     {
       "budget_contract": {
         "limits": {
-          "context_tokens": 372000,
+          "context_tokens": 1050000,
           "host_context_steers": 2,
           "host_phase_prompts": 2,
-          "input_tokens_per_provider_request": 325000,
+          "input_tokens_per_provider_request": 922000,
           "output_tokens_per_provider_request": 128000,
           "provider_request_attempts": 516,
           "tool_calls": 512,
@@ -743,7 +747,8 @@
           "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
           "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
           "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
-          "The host aborts before another provider request when trusted Pi context usage reaches the 325,000-token operational gate; the configured 372,000-token catalog value is not claimed as a backend hard limit.",
+          "Tool results are projected or externalized before session persistence. Independently, the pre-dispatch extension permits a provider request only when its full-payload bound on the first request, or its provider-usage baseline plus monotone-suffix bound on later requests, is strictly below the 922,000-token operational gate; Pi context usage is soft-status evidence only.",
+          "The 1,050,000/922,000/128,000 limits are bound to a frozen OpenAI public model-catalog snapshot and are a treatment configuration, not a pre-launch observation that the ChatGPT account route accepts the full capacity.",
           "The Pi runtime catalog advertises a 128,000-token maximum output value, but the OAuth adapter does not enforce it as a provider request cap; provider-reported output is recorded after each response, and the complete life may invoke its target verifier at most 8 times.",
           "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
           "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
@@ -886,10 +891,10 @@
     {
       "budget_contract": {
         "limits": {
-          "context_tokens": 372000,
+          "context_tokens": 1050000,
           "host_context_steers": 2,
           "host_phase_prompts": 2,
-          "input_tokens_per_provider_request": 325000,
+          "input_tokens_per_provider_request": 922000,
           "output_tokens_per_provider_request": 128000,
           "provider_request_attempts": 516,
           "tool_calls": 512,
@@ -905,7 +910,8 @@
           "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
           "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
           "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
-          "The host aborts before another provider request when trusted Pi context usage reaches the 325,000-token operational gate; the configured 372,000-token catalog value is not claimed as a backend hard limit.",
+          "Tool results are projected or externalized before session persistence. Independently, the pre-dispatch extension permits a provider request only when its full-payload bound on the first request, or its provider-usage baseline plus monotone-suffix bound on later requests, is strictly below the 922,000-token operational gate; Pi context usage is soft-status evidence only.",
+          "The 1,050,000/922,000/128,000 limits are bound to a frozen OpenAI public model-catalog snapshot and are a treatment configuration, not a pre-launch observation that the ChatGPT account route accepts the full capacity.",
           "The Pi runtime catalog advertises a 128,000-token maximum output value, but the OAuth adapter does not enforce it as a provider request cap; provider-reported output is recorded after each response, and the complete life may invoke its target verifier at most 8 times.",
           "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
           "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
@@ -1072,10 +1078,10 @@
     {
       "budget_contract": {
         "limits": {
-          "context_tokens": 372000,
+          "context_tokens": 1050000,
           "host_context_steers": 2,
           "host_phase_prompts": 2,
-          "input_tokens_per_provider_request": 325000,
+          "input_tokens_per_provider_request": 922000,
           "output_tokens_per_provider_request": 128000,
           "provider_request_attempts": 516,
           "tool_calls": 512,
@@ -1091,7 +1097,8 @@
           "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
           "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
           "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
-          "The host aborts before another provider request when trusted Pi context usage reaches the 325,000-token operational gate; the configured 372,000-token catalog value is not claimed as a backend hard limit.",
+          "Tool results are projected or externalized before session persistence. Independently, the pre-dispatch extension permits a provider request only when its full-payload bound on the first request, or its provider-usage baseline plus monotone-suffix bound on later requests, is strictly below the 922,000-token operational gate; Pi context usage is soft-status evidence only.",
+          "The 1,050,000/922,000/128,000 limits are bound to a frozen OpenAI public model-catalog snapshot and are a treatment configuration, not a pre-launch observation that the ChatGPT account route accepts the full capacity.",
           "The Pi runtime catalog advertises a 128,000-token maximum output value, but the OAuth adapter does not enforce it as a provider request cap; provider-reported output is recorded after each response, and the complete life may invoke its target verifier at most 8 times.",
           "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
           "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
@@ -1253,10 +1260,10 @@
     {
       "budget_contract": {
         "limits": {
-          "context_tokens": 372000,
+          "context_tokens": 1050000,
           "host_context_steers": 2,
           "host_phase_prompts": 2,
-          "input_tokens_per_provider_request": 325000,
+          "input_tokens_per_provider_request": 922000,
           "output_tokens_per_provider_request": 128000,
           "provider_request_attempts": 516,
           "tool_calls": 512,
@@ -1272,7 +1279,8 @@
           "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
           "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
           "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
-          "The host aborts before another provider request when trusted Pi context usage reaches the 325,000-token operational gate; the configured 372,000-token catalog value is not claimed as a backend hard limit.",
+          "Tool results are projected or externalized before session persistence. Independently, the pre-dispatch extension permits a provider request only when its full-payload bound on the first request, or its provider-usage baseline plus monotone-suffix bound on later requests, is strictly below the 922,000-token operational gate; Pi context usage is soft-status evidence only.",
+          "The 1,050,000/922,000/128,000 limits are bound to a frozen OpenAI public model-catalog snapshot and are a treatment configuration, not a pre-launch observation that the ChatGPT account route accepts the full capacity.",
           "The Pi runtime catalog advertises a 128,000-token maximum output value, but the OAuth adapter does not enforce it as a provider request cap; provider-reported output is recorded after each response, and the complete life may invoke its target verifier at most 8 times.",
           "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
           "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
@@ -1396,10 +1404,10 @@
     {
       "budget_contract": {
         "limits": {
-          "context_tokens": 372000,
+          "context_tokens": 1050000,
           "host_context_steers": 2,
           "host_phase_prompts": 2,
-          "input_tokens_per_provider_request": 325000,
+          "input_tokens_per_provider_request": 922000,
           "output_tokens_per_provider_request": 128000,
           "provider_request_attempts": 516,
           "tool_calls": 512,
@@ -1415,7 +1423,8 @@
           "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
           "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
           "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
-          "The host aborts before another provider request when trusted Pi context usage reaches the 325,000-token operational gate; the configured 372,000-token catalog value is not claimed as a backend hard limit.",
+          "Tool results are projected or externalized before session persistence. Independently, the pre-dispatch extension permits a provider request only when its full-payload bound on the first request, or its provider-usage baseline plus monotone-suffix bound on later requests, is strictly below the 922,000-token operational gate; Pi context usage is soft-status evidence only.",
+          "The 1,050,000/922,000/128,000 limits are bound to a frozen OpenAI public model-catalog snapshot and are a treatment configuration, not a pre-launch observation that the ChatGPT account route accepts the full capacity.",
           "The Pi runtime catalog advertises a 128,000-token maximum output value, but the OAuth adapter does not enforce it as a provider request cap; provider-reported output is recorded after each response, and the complete life may invoke its target verifier at most 8 times.",
           "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
           "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
@@ -1527,10 +1536,10 @@
     {
       "budget_contract": {
         "limits": {
-          "context_tokens": 372000,
+          "context_tokens": 1050000,
           "host_context_steers": 2,
           "host_phase_prompts": 2,
-          "input_tokens_per_provider_request": 325000,
+          "input_tokens_per_provider_request": 922000,
           "output_tokens_per_provider_request": 128000,
           "provider_request_attempts": 516,
           "tool_calls": 512,
@@ -1546,7 +1555,8 @@
           "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
           "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
           "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
-          "The host aborts before another provider request when trusted Pi context usage reaches the 325,000-token operational gate; the configured 372,000-token catalog value is not claimed as a backend hard limit.",
+          "Tool results are projected or externalized before session persistence. Independently, the pre-dispatch extension permits a provider request only when its full-payload bound on the first request, or its provider-usage baseline plus monotone-suffix bound on later requests, is strictly below the 922,000-token operational gate; Pi context usage is soft-status evidence only.",
+          "The 1,050,000/922,000/128,000 limits are bound to a frozen OpenAI public model-catalog snapshot and are a treatment configuration, not a pre-launch observation that the ChatGPT account route accepts the full capacity.",
           "The Pi runtime catalog advertises a 128,000-token maximum output value, but the OAuth adapter does not enforce it as a provider request cap; provider-reported output is recorded after each response, and the complete life may invoke its target verifier at most 8 times.",
           "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
           "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
@@ -1662,10 +1672,10 @@
     {
       "budget_contract": {
         "limits": {
-          "context_tokens": 372000,
+          "context_tokens": 1050000,
           "host_context_steers": 2,
           "host_phase_prompts": 2,
-          "input_tokens_per_provider_request": 325000,
+          "input_tokens_per_provider_request": 922000,
           "output_tokens_per_provider_request": 128000,
           "provider_request_attempts": 516,
           "tool_calls": 512,
@@ -1681,7 +1691,8 @@
           "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
           "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
           "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
-          "The host aborts before another provider request when trusted Pi context usage reaches the 325,000-token operational gate; the configured 372,000-token catalog value is not claimed as a backend hard limit.",
+          "Tool results are projected or externalized before session persistence. Independently, the pre-dispatch extension permits a provider request only when its full-payload bound on the first request, or its provider-usage baseline plus monotone-suffix bound on later requests, is strictly below the 922,000-token operational gate; Pi context usage is soft-status evidence only.",
+          "The 1,050,000/922,000/128,000 limits are bound to a frozen OpenAI public model-catalog snapshot and are a treatment configuration, not a pre-launch observation that the ChatGPT account route accepts the full capacity.",
           "The Pi runtime catalog advertises a 128,000-token maximum output value, but the OAuth adapter does not enforce it as a provider request cap; provider-reported output is recorded after each response, and the complete life may invoke its target verifier at most 8 times.",
           "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
           "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
@@ -1812,10 +1823,10 @@
     {
       "budget_contract": {
         "limits": {
-          "context_tokens": 372000,
+          "context_tokens": 1050000,
           "host_context_steers": 2,
           "host_phase_prompts": 2,
-          "input_tokens_per_provider_request": 325000,
+          "input_tokens_per_provider_request": 922000,
           "output_tokens_per_provider_request": 128000,
           "provider_request_attempts": 516,
           "tool_calls": 512,
@@ -1831,7 +1842,8 @@
           "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
           "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
           "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
-          "The host aborts before another provider request when trusted Pi context usage reaches the 325,000-token operational gate; the configured 372,000-token catalog value is not claimed as a backend hard limit.",
+          "Tool results are projected or externalized before session persistence. Independently, the pre-dispatch extension permits a provider request only when its full-payload bound on the first request, or its provider-usage baseline plus monotone-suffix bound on later requests, is strictly below the 922,000-token operational gate; Pi context usage is soft-status evidence only.",
+          "The 1,050,000/922,000/128,000 limits are bound to a frozen OpenAI public model-catalog snapshot and are a treatment configuration, not a pre-launch observation that the ChatGPT account route accepts the full capacity.",
           "The Pi runtime catalog advertises a 128,000-token maximum output value, but the OAuth adapter does not enforce it as a provider request cap; provider-reported output is recorded after each response, and the complete life may invoke its target verifier at most 8 times.",
           "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
           "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
@@ -2027,10 +2039,10 @@
     {
       "budget_contract": {
         "limits": {
-          "context_tokens": 372000,
+          "context_tokens": 1050000,
           "host_context_steers": 2,
           "host_phase_prompts": 2,
-          "input_tokens_per_provider_request": 325000,
+          "input_tokens_per_provider_request": 922000,
           "output_tokens_per_provider_request": 128000,
           "provider_request_attempts": 516,
           "tool_calls": 512,
@@ -2046,7 +2058,8 @@
           "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
           "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
           "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
-          "The host aborts before another provider request when trusted Pi context usage reaches the 325,000-token operational gate; the configured 372,000-token catalog value is not claimed as a backend hard limit.",
+          "Tool results are projected or externalized before session persistence. Independently, the pre-dispatch extension permits a provider request only when its full-payload bound on the first request, or its provider-usage baseline plus monotone-suffix bound on later requests, is strictly below the 922,000-token operational gate; Pi context usage is soft-status evidence only.",
+          "The 1,050,000/922,000/128,000 limits are bound to a frozen OpenAI public model-catalog snapshot and are a treatment configuration, not a pre-launch observation that the ChatGPT account route accepts the full capacity.",
           "The Pi runtime catalog advertises a 128,000-token maximum output value, but the OAuth adapter does not enforce it as a provider request cap; provider-reported output is recorded after each response, and the complete life may invoke its target verifier at most 8 times.",
           "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
           "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
@@ -2172,10 +2185,10 @@
     {
       "budget_contract": {
         "limits": {
-          "context_tokens": 372000,
+          "context_tokens": 1050000,
           "host_context_steers": 2,
           "host_phase_prompts": 2,
-          "input_tokens_per_provider_request": 325000,
+          "input_tokens_per_provider_request": 922000,
           "output_tokens_per_provider_request": 128000,
           "provider_request_attempts": 516,
           "tool_calls": 512,
@@ -2191,7 +2204,8 @@
           "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
           "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
           "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
-          "The host aborts before another provider request when trusted Pi context usage reaches the 325,000-token operational gate; the configured 372,000-token catalog value is not claimed as a backend hard limit.",
+          "Tool results are projected or externalized before session persistence. Independently, the pre-dispatch extension permits a provider request only when its full-payload bound on the first request, or its provider-usage baseline plus monotone-suffix bound on later requests, is strictly below the 922,000-token operational gate; Pi context usage is soft-status evidence only.",
+          "The 1,050,000/922,000/128,000 limits are bound to a frozen OpenAI public model-catalog snapshot and are a treatment configuration, not a pre-launch observation that the ChatGPT account route accepts the full capacity.",
           "The Pi runtime catalog advertises a 128,000-token maximum output value, but the OAuth adapter does not enforce it as a provider request cap; provider-reported output is recorded after each response, and the complete life may invoke its target verifier at most 8 times.",
           "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
           "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",

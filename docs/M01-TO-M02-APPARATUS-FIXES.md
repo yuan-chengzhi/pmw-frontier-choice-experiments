@@ -136,7 +136,7 @@ authorized or launched. The evidence boundary, hashes, comparison with the
 earlier successful v4 canary, and the required fresh-revision rule are recorded
 in `docs/M02-V5-ULTRA-CANARY-FAILURE-2026-08-15.md`.
 
-## V6 max successor (current)
+## V6 max successor (historical)
 
 After the v5 failure, the owner selected ordinary provider `max` for M02. The
 v6 apparatus uses a separate campaign identity, separate owner-only Pi profile,
@@ -152,3 +152,13 @@ This is a fresh apparatus revision, not a retry or reinterpretation of v5. It
 requires a new clean commit and separately authorized one-shot v6 canary. Only
 a v6 PASS may support a newly derived safety manifest; treatment billing
 consent and launch authorization remain separate later gates.
+
+## V7 official-context successor (current)
+
+V7 keeps ChatGPT account OAuth, `gpt-5.6-sol`, and literal provider `max`, but
+does not require or claim a near-922k route-capacity canary. The tracked public
+catalog declaration is treatment configuration authority only. Owner consent
+explicitly acknowledges that route acceptance near the configured maximum is
+unobserved. A complete-payload/provider-baseline monotone-suffix gate, bounded
+tool-result projection, zero retry, and disabled compaction remain independent
+runtime protections. Historical v3--v6 canary records cannot authorize M02 v7.

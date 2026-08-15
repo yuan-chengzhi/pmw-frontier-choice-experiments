@@ -1,6 +1,6 @@
 {
-  "schema": "PMW_FRONTIER_CHOICE_CAMPAIGN_4",
-  "experiment_id": "pmw-live-pi-frontier-choice-14-m02-v6-oauth-2026-08-15",
+  "schema": "PMW_FRONTIER_CHOICE_CAMPAIGN_5",
+  "experiment_id": "pmw-live-pi-frontier-choice-14-m02-v7-official-context-2026-08-15",
   "status": "APPARATUS_PREPARATION_NO_RESEARCH_MODEL_CALLS",
   "design_class": "EXPLORATORY_FRONTIER_SELECTION_AND_LIVE_COORDINATION_NOT_CAUSAL_ATTRIBUTION",
   "source_pins": {
@@ -133,7 +133,8 @@
       "categories": [
         "PINNED_PYPI_WHEEL_FETCH",
         "NO_MODEL_SAFE_WEB_TRANSPORT_SMOKE",
-        "ACCIDENTAL_NPX_VERSION_PROBE_POSSIBLE_NPM_REGISTRY_NO_INSTALL"
+        "ACCIDENTAL_NPX_VERSION_PROBE_POSSIBLE_NPM_REGISTRY_NO_INSTALL",
+        "OPENAI_DEVELOPER_DOCS_MODEL_SPEC_FETCH"
       ]
     },
     "compute_kit_manifest_path": "compute-kit/manifest.json",
@@ -141,7 +142,7 @@
     "compute_kit_runtime_tree_sha256": "af195fc42b0221a3ab8ff9d86592801b37cd605573356a7562ba12a6504da873",
     "pi_resolved_cli_path": "/Users/ycz/.local/lib/node_modules/@earendil-works/pi-coding-agent/dist/cli.js",
     "node_path": "/usr/local/bin/node",
-    "pi_config_dir": "/Users/ycz/.pi/pmw-openai-m02-max",
+    "pi_config_dir": "/Users/ycz/.pi/pmw-openai-m02-official-context",
     "sandbox_exec_path": "/usr/bin/sandbox-exec",
     "loogle_bin_path": "/Users/ycz/Documents/loogle/.lake/build/bin/loogle",
     "lean_package_source": "/Users/ycz/Documents/loogle/.lake/packages",
@@ -155,13 +156,15 @@
     "thinking": "max",
     "provider_reasoning_effort": "max",
     "thinking_level_mapping": "PI_MAX_TO_PROVIDER_MAX_IDENTITY",
-    "provider_effort_capability": "FRESH_PAYLOAD_BOUND_OAUTH_CANARY_REQUIRED",
-    "context_window_tokens": 372000,
-    "context_window_semantics": "PI_CONFIGURED_CATALOG_VALUE_NOT_A_BACKEND_HARD_LIMIT",
-    "maximum_input_tokens": 325000,
-    "pre_generation_context_gate_method": "TRUSTED_PI_ESTIMATE_PLUS_INITIAL_PROVIDER_STATIC_UTF8_UPPER_BOUND",
+    "provider_effort_authority": "PRE_HTTP_PAYLOAD_VALIDATION_AND_PINNED_MAX_IDENTITY_PROFILE",
+    "context_window_tokens": 1050000,
+    "context_window_semantics": "OPENAI_PUBLIC_MODEL_CATALOG_DECLARATION_APPLIED_AS_TREATMENT_CONFIG_NOT_CHATGPT_ACCOUNT_ROUTE_ACCEPTANCE",
+    "maximum_input_tokens": 922000,
+    "pre_generation_context_gate_method": "FULL_PAYLOAD_THEN_PROVIDER_BASELINE_PLUS_MONOTONE_SUFFIX_BOUND",
     "provider_usage_post_response_required": true,
-    "capability_lower_bound_only": true,
+    "backend_capacity_canary_required": false,
+    "backend_capacity_observed_before_launch": false,
+    "context_authority_claim_scope": "PUBLIC_OPENAI_MODEL_CATALOG_DECLARATION_NOT_CHATGPT_ACCOUNT_OAUTH_ROUTE_ACCEPTANCE",
     "maximum_output_tokens": 128000,
     "provider_request_output_cap_enforced": false,
     "maximum_artifact_bytes_per_submission": 67108864,
@@ -177,7 +180,7 @@
     "maximum_output_read_slice_bytes": 16384,
     "maximum_output_read_tool_result_bytes": 32768,
     "tool_result_context_reserve_tokens": 8192,
-    "tool_result_hard_stop_tokens": 325000,
+    "tool_result_hard_stop_tokens": 922000,
     "tool_result_projection_stage": "BEFORE_SESSION_PERSISTENCE",
     "tool_output_retention_scope": "LIFE_LOCAL_PROTECTED_WORKSPACE",
     "tool_output_capture_audit": "APPEND_ONLY_HASH_CHAIN_OUTSIDE_WORKSPACE_EXACT_TERMINAL_RECONCILIATION",
@@ -222,19 +225,14 @@
       "web_fetch": 195000,
       "web_search": 45000
     },
-    "minimum_capability_probe_input_tokens": 345000,
-    "maximum_capability_probe_input_tokens": 355000,
     "http_proxy": "http://127.0.0.1:7890",
     "https_proxy": "http://127.0.0.1:7890",
     "no_proxy": "127.0.0.1,localhost",
     "tls_ca_bundle_path": "/etc/ssl/cert.pem",
     "tls_ca_bundle_sha256": "9dae8d76e55cb08991f2b672d58999ea15560d910759c16b544f843bdffbb994",
-    "context_capability_receipt_path": ".launch/context-capability-probe-v6.json",
-    "context_capability_attempt_path": ".launch/context-capability-probe-v6-attempt.json",
-    "context_canary_consent_path": ".launch/context-canary-consent-v6.json",
-    "context_canary_transport_audit_path": ".launch/context-canary-transport-audit-v6.jsonl",
-    "context_safety_manifest_path": ".launch/context-safety.json",
-    "required_context_capability": "OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_MAX_EFFORT",
+    "context_authority_path": "policy/context-authority.json",
+    "context_safety_manifest_path": "policy/context-safety.json",
+    "required_context_authority": "OPENAI_PUBLIC_MODEL_CATALOG_SNAPSHOT_GPT_5_6_SOL_2026_08_15",
     "context_status_tool_required": true,
     "host_soft_landing_required": true,
     "automatic_compaction": false,
@@ -280,11 +278,7 @@
     "readiness_schema_path": "schemas/readiness-report.schema.json",
     "authorization_created": false,
     "launch_permitted": false,
-    "required_blockers_at_this_commit": [
-      "NO_OAUTH_CONTEXT_CAPABILITY_RECEIPT",
-      "NO_CONTEXT_SAFETY_MANIFEST",
-      "NO_LAUNCH_AUTHORIZATION"
-    ]
+    "required_blockers_at_this_commit": ["NO_LAUNCH_AUTHORIZATION"]
   },
   "claim_ceiling": "DESCRIPTIVE_SELECTION_AND_COORDINATION_BEHAVIOR_ONLY_UNTIL_A_SEPARATE_CONTROLLED_TREATMENT_IS_AUTHORIZED"
 }

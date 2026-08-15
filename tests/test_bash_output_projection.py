@@ -122,7 +122,7 @@ Object.assign(process.env, {
   PMW_TOOL_OUTPUT_READ_MAXIMUM_BYTES: "16384",
   PMW_TOOL_RESULT_CONTEXT_MAXIMUM_BYTES: "32768",
   PMW_TOOL_RESULT_CONTEXT_RESERVE_TOKENS: "8192",
-  PMW_TOOL_RESULT_HARD_STOP_TOKENS: "325000",
+  PMW_TOOL_RESULT_HARD_STOP_TOKENS: "922000",
   PMW_WORKSPACE_MAXIMUM_FILE_BYTES: "67108864",
   PMW_TOOL_OUTPUT_DIR: join(workspace, ".pmw-tool-output"),
   PMW_TOOL_OUTPUT_AUDIT_PATH: join(workspace, "..", "tool-output-capture.jsonl"),
@@ -230,7 +230,7 @@ const messageEndHandlers = extension.handlers.get("message_end") ?? [];
 if (messageEndHandlers.length !== 1) throw new Error("message_end hook missing");
 let abortCount = 0;
 const hookContext = {
-  getContextUsage: () => ({tokens: 100000, contextWindow: 372000, percent: 26.9}),
+  getContextUsage: () => ({tokens: 100000, contextWindow: 1050000, percent: 9.52}),
   abort: () => { abortCount += 1; },
 };
 const persistedMessage = (event, hookResult) => {
@@ -335,7 +335,7 @@ const reserveEvent = {
   usage: undefined,
 };
 const reserveProbe = await runHook(reserveEvent, {
-  getContextUsage: () => ({tokens: 317000, contextWindow: 372000, percent: 85.2}),
+  getContextUsage: () => ({tokens: 914000, contextWindow: 1050000, percent: 87.05}),
   abort: () => { abortCount += 1; },
 });
 const reserveExhausted = reserveProbe.result;
@@ -384,7 +384,7 @@ const truncatedMessage = {
   timestamp: 9999999999999,
 };
 const truncatedAtReserve = await externalizedMessageEnd(truncatedMessage, {
-  getContextUsage: () => ({tokens: 317000, contextWindow: 372000, percent: 85.2}),
+  getContextUsage: () => ({tokens: 914000, contextWindow: 1050000, percent: 87.05}),
   abort: () => { abortCount += 1; },
 });
 

@@ -5,35 +5,60 @@ import { dirname, isAbsolute, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
-const SAFETY_SCHEMA = "PMW_CONTEXT_SAFETY_MANIFEST_1";
-const CAMPAIGN_SCHEMA = "PMW_FRONTIER_CHOICE_CAMPAIGN_4";
-const RECEIPT_SCHEMA = "PMW_PI_CONTEXT_CAPABILITY_PROBE_6";
-const STATUS_SCHEMA = "PMW_CONTEXT_STATUS_1";
+const SAFETY_SCHEMA = "PMW_CONTEXT_SAFETY_MANIFEST_2";
+const AUTHORITY_SCHEMA = "PMW_CONTEXT_AUTHORITY_1";
+const CATALOG_SCHEMA = "PMW_OPENAI_OFFICIAL_MODEL_SPEC_SNAPSHOT_1";
+const STATUS_SCHEMA = "PMW_CONTEXT_STATUS_2";
 const HARD_GATE_SCHEMA = "PMW_CONTEXT_INPUT_HARD_GATE_1";
 const HARD_GATE_ENTRY_TYPE = "pmw-context-input-hard-gate";
-const INPUT_ESTIMATE_SCHEMA = "PMW_CONTEXT_INPUT_ESTIMATE_PROOF_1";
+const INPUT_ESTIMATE_SCHEMA = "PMW_CONTEXT_INPUT_ESTIMATE_PROOF_2";
 const INPUT_ESTIMATE_ENTRY_TYPE = "pmw-context-input-proof";
-const PROVIDER_USAGE_SCHEMA = "PMW_CONTEXT_PROVIDER_USAGE_PROOF_1";
+const PROVIDER_USAGE_SCHEMA = "PMW_CONTEXT_PROVIDER_USAGE_PROOF_2";
 const PROVIDER_USAGE_ENTRY_TYPE = "pmw-context-provider-usage-proof";
 
-const OAUTH_CAPABILITY = "OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_MAX_EFFORT";
-const CANARY_PROBE_THINKING_LEVEL = "max";
-const CANARY_PROVIDER_REASONING_EFFORT = "max";
-const CANARY_THINKING_LEVEL_MAPPING = "PI_MAX_TO_PROVIDER_MAX_IDENTITY";
+const AUTHORITY_KIND = "OPENAI_PUBLIC_MODEL_CATALOG_SPEC";
+const AUTHORITY_CLAIM_SCOPE =
+  "PUBLIC_OPENAI_MODEL_CATALOG_DECLARATION_NOT_CHATGPT_ACCOUNT_OAUTH_ROUTE_ACCEPTANCE";
+const CATALOG_SNAPSHOT_PATH =
+  "evidence/openai-model-spec/gpt-5.6-sol-2026-08-15.json";
+const CONTEXT_AUTHORITY_PATH = "policy/context-authority.json";
+const CONTEXT_SAFETY_PATH = "policy/context-safety.json";
+const CATALOG_SOURCE_URL = "https://developers.openai.com/api/docs/models/gpt-5.6-sol";
+const CATALOG_RETRIEVED_ON = "2026-08-15";
+const PINNED_PUBLISHER = "OpenAI";
+const REQUIRED_REASONING_EFFORT = "max";
+const SUPPORTED_REASONING_EFFORTS = Object.freeze([
+  "none", "low", "medium", "high", "xhigh", "max",
+]);
+const RUNTIME_ROUTE = "CHATGPT_ACCOUNT_OAUTH_OPENAI_CODEX_RESPONSES";
+const ROUTE_RISK_DISPOSITION = "EXPLICIT_LAUNCH_CONSENT_REQUIRED";
+const THRESHOLD_DERIVATION =
+  "CHECKPOINT_INPUT_MINUS_MAX_OUTPUT_FINALIZE_INPUT_MINUS_HALF_MAX_OUTPUT_HARD_MAX_INPUT";
 const PINNED_PROVIDER = "openai-codex";
 const PINNED_API = "openai-codex-responses";
 const PINNED_BASE_URL = "https://chatgpt.com/backend-api";
 const PINNED_MODEL = "gpt-5.6-sol";
-const PINNED_CONTEXT_WINDOW_TOKENS = 372_000;
+const PINNED_CONTEXT_WINDOW_TOKENS = 1_050_000;
+const PINNED_MAXIMUM_INPUT_TOKENS = 922_000;
+const PINNED_MAXIMUM_OUTPUT_TOKENS = 128_000;
 const PINNED_THRESHOLDS = Object.freeze({
-  checkpoint_tokens: 280_000,
-  finalize_tokens: 300_000,
-  hard_stop_tokens: 325_000,
+  checkpoint_tokens: 794_000,
+  finalize_tokens: 858_000,
+  hard_stop_tokens: 922_000,
 });
-const MINIMUM_CANARY_INPUT_TOKENS = 345_000;
-const MAXIMUM_CANARY_INPUT_TOKENS = 355_000;
-const CANARY_GENERATION_TRANSPORT = "PI_RPC_OPENAI_CODEX_OAUTH_SSE";
 const PROVIDER_USAGE_AUTHORITY = "OPENAI_CODEX_PROVIDER_REPORTED_USAGE";
+// Provider tokenization and message framing are not a public local contract on
+// the ChatGPT account route.  The first request is therefore operationally
+// bounded by every UTF-8 byte in the final provider payload plus a fixed/per-
+// item allowance.
+// Once a response supplies authoritative full-input usage, later requests use
+// that exact baseline plus the UTF-8 bytes of the monotonically appended input
+// suffix and a deliberately large per-item framing allowance.  This avoids
+// Pi's non-conservative chars/4 heuristic; it is a pinned-adapter safety bound,
+// not a claim to reproduce an unpublished provider tokenizer or item format.
+const PROVIDER_INITIAL_FIXED_MARGIN_TOKENS = 8_192;
+const PROVIDER_APPENDED_FIXED_MARGIN_TOKENS = 4_096;
+const PROVIDER_INPUT_ITEM_MARGIN_TOKENS = 1_024;
 const MAX_CONTROL_FILE_BYTES = 1_048_576;
 const DIGEST_RE = /^[0-9a-f]{64}$/;
 const REASON_RE = /^[A-Z][A-Z0-9_]{0,95}$/;
@@ -58,17 +83,15 @@ type Thresholds = {
   hard_stop_tokens: number;
 };
 
-type ReceiptPin = {
+type AuthorityPin = {
   path: string;
   sha256: string;
-  expected_capability: string;
 };
 
 type SafetyConfig = {
-  source: "MANIFEST" | "ENV";
+  source: "TRACKED_CONTEXT_AUTHORITY";
   thresholds: Thresholds;
-  receipt: ReceiptPin | null;
-  receiptConfigurationReason: string | null;
+  authority: AuthorityPin;
 };
 
 type RuntimeModelBinding = {
@@ -83,9 +106,11 @@ type ContextStatusObservation = {
   status: ContextStatus;
   used_tokens: number | null;
   context_window_tokens: number | null;
-  capability_receipt_trusted: boolean;
+  context_authority_trusted: boolean;
+  context_authority_claim_scope: string | null;
+  route_capacity_acceptance_claimed: boolean | null;
   thresholds: Thresholds | null;
-  configuration_source: "MANIFEST" | "ENV" | null;
+  configuration_source: "TRACKED_CONTEXT_AUTHORITY" | null;
   reason_code: string;
 };
 
@@ -111,15 +136,34 @@ type PendingProviderRequest = {
   requestOrdinal: number;
   conservativeInputUpperBoundTokens: number;
   providerStaticSurfaceSha256: string;
-  providerStaticSurfaceUpperBoundAppliedTokens: number;
+  inputBoundMethod: string;
+  baselineProviderInputTokens: number | null;
+  appendedInputItems: number;
+  appendedInputUtf8Bytes: number;
+  structuralMarginTokens: number;
+  replayedProviderOutputReserveTokens: number;
   contextMessagesSha256: string;
   generationPayloadSha256: string;
-  capabilityReceiptSha256: string;
+  authoritySha256: string;
+  payloadProfile: ProviderPayloadProfile;
 };
 
 type ProviderStaticSurface = {
   sha256: string;
   utf8Bytes: number;
+};
+
+type ProviderPayloadProfile = {
+  nonInputSha256: string;
+  inputItemSha256: string[];
+  inputItemUtf8Bytes: number[];
+  fullPayloadUtf8Bytes: number;
+};
+
+type VerifiedProviderBaseline = {
+  providerInputTokens: number;
+  providerOutputTokens: number;
+  payloadProfile: ProviderPayloadProfile;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -221,16 +265,6 @@ function parsePositiveInteger(value: unknown, field: string): number {
   return value;
 }
 
-function positiveIntegerEnvironment(name: string): number {
-  const raw = process.env[name];
-  if (raw === undefined || !/^[1-9][0-9]*$/u.test(raw)) {
-    throw new Error(`${name}_INVALID`);
-  }
-  const value = Number(raw);
-  if (!Number.isSafeInteger(value)) throw new Error(`${name}_INVALID`);
-  return value;
-}
-
 function parseThresholds(value: unknown): Thresholds {
   if (!isRecord(value)) throw new Error("CONTEXT_THRESHOLDS_INVALID");
   const thresholds = {
@@ -247,26 +281,6 @@ function parseThresholds(value: unknown): Thresholds {
   return thresholds;
 }
 
-function parseReceiptPin(value: unknown, baseDirectory: string): ReceiptPin | null {
-  if (value === null || value === undefined) return null;
-  if (!isRecord(value)) throw new Error("CAPABILITY_RECEIPT_BINDING_INVALID");
-  if (
-    typeof value.path !== "string"
-    || value.path.length === 0
-    || typeof value.sha256 !== "string"
-    || !DIGEST_RE.test(value.sha256)
-    || typeof value.expected_capability !== "string"
-    || value.expected_capability.length === 0
-  ) {
-    throw new Error("CAPABILITY_RECEIPT_BINDING_INVALID");
-  }
-  return {
-    path: isAbsolute(value.path) ? value.path : resolve(baseDirectory, value.path),
-    sha256: value.sha256,
-    expected_capability: value.expected_capability,
-  };
-}
-
 function parseJsonObject(raw: Buffer, label: string): Record<string, unknown> {
   let value: unknown;
   try {
@@ -278,70 +292,107 @@ function parseJsonObject(raw: Buffer, label: string): Record<string, unknown> {
   return value;
 }
 
-function loadManifestConfig(path: string): SafetyConfig {
-  const expectedSha256 = process.env.PMW_CONTEXT_SAFETY_MANIFEST_SHA256;
-  if (expectedSha256 === undefined || !DIGEST_RE.test(expectedSha256)) {
-    throw new Error("CONTEXT_SAFETY_MANIFEST_SHA256_REQUIRED");
-  }
-  const raw = readPinnedRegularFile(
-    path, expectedSha256, "CONTEXT_SAFETY_MANIFEST", true,
+function requireExactKeys(
+  value: unknown,
+  keys: readonly string[],
+  reason: string,
+): Record<string, unknown> {
+  if (!isRecord(value)) throw new Error(reason);
+  const observed = Object.keys(value).sort();
+  const expected = [...keys].sort();
+  if (
+    observed.length !== expected.length
+    || observed.some((key, index) => key !== expected[index])
+  ) throw new Error(reason);
+  return value;
+}
+
+function parseLimits(value: unknown, reason: string): {
+  context_window_tokens: number;
+  maximum_input_tokens: number;
+  maximum_output_tokens: number;
+} {
+  const limits = requireExactKeys(
+    value,
+    ["context_window_tokens", "maximum_input_tokens", "maximum_output_tokens"],
+    reason,
   );
-  const parsed = parseJsonObject(raw, "CONTEXT_SAFETY_MANIFEST");
-  let section: unknown;
-  if (parsed.schema === SAFETY_SCHEMA) {
-    section = parsed;
-  } else if (parsed.schema === CAMPAIGN_SCHEMA && isRecord(parsed.runtime)) {
-    section = parsed.runtime.context_safety;
-  } else {
-    throw new Error("CONTEXT_SAFETY_MANIFEST_SCHEMA_INVALID");
+  if (
+    limits.context_window_tokens !== PINNED_CONTEXT_WINDOW_TOKENS
+    || limits.maximum_input_tokens !== PINNED_MAXIMUM_INPUT_TOKENS
+    || limits.maximum_output_tokens !== PINNED_MAXIMUM_OUTPUT_TOKENS
+    || (limits.maximum_input_tokens as number) + (limits.maximum_output_tokens as number)
+      !== limits.context_window_tokens
+  ) throw new Error(reason);
+  return limits as {
+    context_window_tokens: number;
+    maximum_input_tokens: number;
+    maximum_output_tokens: number;
+  };
+}
+
+function trackedRoot(authorityPath: string, safetyPath: string): string {
+  if (!isAbsolute(authorityPath) || !isAbsolute(safetyPath)) {
+    throw new Error("CONTEXT_AUTHORITY_PATH_INVALID");
   }
-  if (!isRecord(section)) throw new Error("CONTEXT_SAFETY_CONFIG_MISSING");
-  const receipt = parseReceiptPin(section.capability_receipt, dirname(path));
-  return {
-    source: "MANIFEST",
-    thresholds: parseThresholds(section.thresholds),
-    receipt,
-    receiptConfigurationReason: receipt === null
-      ? "CAPABILITY_RECEIPT_NOT_CONFIGURED"
-      : null,
-  };
+  const root = dirname(dirname(authorityPath));
+  if (
+    resolve(root, CONTEXT_AUTHORITY_PATH) !== authorityPath
+    || resolve(root, CONTEXT_SAFETY_PATH) !== safetyPath
+  ) throw new Error("CONTEXT_AUTHORITY_PATH_INVALID");
+  return root;
 }
 
-function loadEnvironmentConfig(cwd: string): SafetyConfig {
-  const thresholds = parseThresholds({
-    checkpoint_tokens: positiveIntegerEnvironment("PMW_CONTEXT_CHECKPOINT_TOKENS"),
-    finalize_tokens: positiveIntegerEnvironment("PMW_CONTEXT_FINALIZE_TOKENS"),
-    hard_stop_tokens: positiveIntegerEnvironment("PMW_CONTEXT_HARD_STOP_TOKENS"),
-  });
-  const path = process.env.PMW_CONTEXT_CAPABILITY_RECEIPT_PATH;
-  const sha256 = process.env.PMW_CONTEXT_CAPABILITY_RECEIPT_SHA256;
-  const expectedCapability = process.env.PMW_CONTEXT_EXPECTED_CAPABILITY;
-  const allAbsent = path === undefined && sha256 === undefined
-    && expectedCapability === undefined;
-  const allPresent = path !== undefined && sha256 !== undefined
-    && expectedCapability !== undefined;
-  const receipt = allPresent
-    ? parseReceiptPin(
-        { path, sha256, expected_capability: expectedCapability }, cwd,
-      )
-    : null;
+function loadConfig(_cwd: string): SafetyConfig {
+  const authorityPath = process.env.PMW_CONTEXT_AUTHORITY_PATH;
+  const authoritySha256 = process.env.PMW_CONTEXT_AUTHORITY_SHA256;
+  const safetyPath = process.env.PMW_CONTEXT_SAFETY_MANIFEST;
+  const safetySha256 = process.env.PMW_CONTEXT_SAFETY_MANIFEST_SHA256;
+  if (
+    authorityPath === undefined
+    || authoritySha256 === undefined
+    || safetyPath === undefined
+    || safetySha256 === undefined
+    || !DIGEST_RE.test(authoritySha256)
+    || !DIGEST_RE.test(safetySha256)
+  ) throw new Error("CONTEXT_AUTHORITY_CONFIGURATION_INCOMPLETE");
+  const root = trackedRoot(authorityPath, safetyPath);
+  const safety = parseJsonObject(
+    readPinnedRegularFile(
+      safetyPath, safetySha256, "CONTEXT_SAFETY_MANIFEST", false,
+    ),
+    "CONTEXT_SAFETY_MANIFEST",
+  );
+  requireExactKeys(
+    safety,
+    ["schema", "context_authority", "threshold_derivation", "thresholds"],
+    "CONTEXT_SAFETY_MANIFEST_FIELDS_INVALID",
+  );
+  const binding = requireExactKeys(
+    safety.context_authority,
+    ["path", "sha256"],
+    "CONTEXT_AUTHORITY_BINDING_INVALID",
+  );
+  if (
+    safety.schema !== SAFETY_SCHEMA
+    || safety.threshold_derivation !== THRESHOLD_DERIVATION
+    || binding.path !== CONTEXT_AUTHORITY_PATH
+    || binding.sha256 !== authoritySha256
+    || resolve(root, String(binding.path)) !== authorityPath
+  ) throw new Error("CONTEXT_SAFETY_MANIFEST_SEMANTICS_INVALID");
+  const thresholds = parseThresholds(requireExactKeys(
+    safety.thresholds,
+    ["checkpoint_tokens", "finalize_tokens", "hard_stop_tokens"],
+    "CONTEXT_THRESHOLDS_INVALID",
+  ));
+  if (!thresholdsArePinned(thresholds)) {
+    throw new Error("CONTEXT_THRESHOLDS_DRIFT");
+  }
   return {
-    source: "ENV",
+    source: "TRACKED_CONTEXT_AUTHORITY",
     thresholds,
-    receipt,
-    receiptConfigurationReason: allAbsent
-      ? "CAPABILITY_RECEIPT_NOT_CONFIGURED"
-      : allPresent
-        ? null
-        : "CAPABILITY_RECEIPT_CONFIGURATION_INCOMPLETE",
+    authority: { path: authorityPath, sha256: authoritySha256 },
   };
-}
-
-function loadConfig(cwd: string): SafetyConfig {
-  const manifestPath = process.env.PMW_CONTEXT_SAFETY_MANIFEST;
-  return manifestPath === undefined
-    ? loadEnvironmentConfig(cwd)
-    : loadManifestConfig(manifestPath);
 }
 
 function runtimeModelBinding(ctx: {
@@ -356,21 +407,11 @@ function runtimeModelBinding(ctx: {
   };
 }
 
-function verifyReceipt(
+function verifyAuthority(
   config: SafetyConfig,
   contextWindowTokens: number | null,
   runtimeModel: RuntimeModelBinding | null,
 ): { trusted: boolean; reason: string; sha256: string | null } {
-  if (config.receipt === null) {
-    return {
-      trusted: false,
-      reason: config.receiptConfigurationReason ?? "CAPABILITY_RECEIPT_NOT_CONFIGURED",
-      sha256: null,
-    };
-  }
-  if (config.receipt.expected_capability !== OAUTH_CAPABILITY) {
-    return { trusted: false, reason: "EXPECTED_CAPABILITY_UNSUPPORTED", sha256: null };
-  }
   if (contextWindowTokens !== PINNED_CONTEXT_WINDOW_TOKENS) {
     return { trusted: false, reason: "CONTEXT_WINDOW_MISMATCH", sha256: null };
   }
@@ -386,125 +427,105 @@ function verifyReceipt(
     return { trusted: false, reason: "RUNTIME_MODEL_MISMATCH", sha256: null };
   }
 
-  let receipt: Record<string, unknown>;
+  let authority: Record<string, unknown>;
   try {
-    receipt = parseJsonObject(
+    authority = parseJsonObject(
       readPinnedRegularFile(
-        config.receipt.path,
-        config.receipt.sha256,
-        "CAPABILITY_RECEIPT",
-        true,
+        config.authority.path,
+        config.authority.sha256,
+        "CONTEXT_AUTHORITY",
+        false,
       ),
-      "CAPABILITY_RECEIPT",
+      "CONTEXT_AUTHORITY",
     );
   } catch (error) {
     return {
       trusted: false,
-      reason: error instanceof Error ? error.message : "CAPABILITY_RECEIPT_READ_FAILED",
+      reason: error instanceof Error ? error.message : "CONTEXT_AUTHORITY_READ_FAILED",
       sha256: null,
     };
   }
-
-  const observedInput = receipt.observed_input_tokens;
-  const observedOutput = receipt.provider_reported_output_tokens;
-  if (
-    receipt.schema !== RECEIPT_SCHEMA
-    || receipt.status !== "PASS"
-    || receipt.provider !== PINNED_PROVIDER
-    || receipt.model !== PINNED_MODEL
-    || receipt.api !== PINNED_API
-    || normalizeBaseUrl(String(receipt.base_url ?? "")) !== PINNED_BASE_URL
-    || receipt.auth_type !== "oauth"
-    || receipt.configured_context_window_tokens !== PINNED_CONTEXT_WINDOW_TOKENS
-    || receipt.operational_input_cap_tokens !== PINNED_THRESHOLDS.hard_stop_tokens
-    || receipt.probe_thinking_level !== CANARY_PROBE_THINKING_LEVEL
-    || receipt.thinking_level_mapping !== CANARY_THINKING_LEVEL_MAPPING
-    || receipt.generation_transport !== CANARY_GENERATION_TRANSPORT
-    || receipt.measurement_authority !== PROVIDER_USAGE_AUTHORITY
-    || receipt.capability !== OAUTH_CAPABILITY
-    || receipt.claim_scope !== "OBSERVED_ACCEPTED_INPUT_LOWER_BOUND_ONLY"
-    || receipt.one_million_context_claimed !== false
-    || typeof observedInput !== "number"
-    || !Number.isSafeInteger(observedInput)
-    || observedInput < MINIMUM_CANARY_INPUT_TOKENS
-    || observedInput > MAXIMUM_CANARY_INPUT_TOKENS
-    || typeof observedOutput !== "number"
-    || !Number.isSafeInteger(observedOutput)
-    || observedOutput < 1
-    || observedOutput > 512
-    || receipt.provider_reported_total_tokens !== observedInput + observedOutput
-    || receipt.posthoc_output_token_limit !== 512
-    || receipt.posthoc_output_token_limit_passed !== true
-    || receipt.all_sentinels_exact !== true
-    || receipt.sentinel_count !== 3
-    || receipt.input_token_count_request_count !== 0
-    || receipt.model_call_count !== 1
-    || receipt.provider_response_count !== 1
-    || receipt.retry_count !== 0
-    || receipt.tool_call_count !== 0
-    || receipt.oauth_refresh_during_canary !== false
-    || receipt.automatic_compaction !== false
-    || receipt.session_reuse !== false
-    || receipt.isolated_owner_only_cwd !== true
-    || receipt.campaign_project_pi_absent !== true
-    || receipt.transport_audit_schema !== "PMW_CANARY_TRANSPORT_AUDIT_EVENT_4"
-    || !DIGEST_RE.test(String(receipt.node_file_sha256 ?? ""))
-    || !DIGEST_RE.test(String(receipt.pi_installation_tree_sha256 ?? ""))
-    || !DIGEST_RE.test(String(receipt.pi_models_sha256 ?? ""))
-    || !DIGEST_RE.test(String(receipt.pi_models_store_sha256 ?? ""))
-    || !DIGEST_RE.test(String(receipt.transport_audit_extension_sha256 ?? ""))
-    || !DIGEST_RE.test(String(receipt.transport_audit_sha256 ?? ""))
-    || receipt.before_provider_request_count !== 1
-    || receipt.provider_reasoning_effort !== CANARY_PROVIDER_REASONING_EFFORT
-    || receipt.provider_reasoning_effort_validated !== true
-    || receipt.after_provider_response_count !== 1
-    || typeof receipt.raw_http_event_count !== "number"
-    || !Number.isSafeInteger(receipt.raw_http_event_count)
-    || receipt.raw_http_event_count < 5
-    || receipt.raw_http_event_count > 28
-    || typeof receipt.proxy_connect_request_count !== "number"
-    || !Number.isSafeInteger(receipt.proxy_connect_request_count)
-    || receipt.proxy_connect_request_count < 1
-    || receipt.proxy_connect_request_count > 8
-    || receipt.raw_http_request_count !== 1 + receipt.proxy_connect_request_count
-    || receipt.provider_application_request_count !== 1
-    || receipt.provider_application_send_headers_count !== 1
-    || receipt.provider_application_response_headers_count !== 1
-    || typeof receipt.provider_application_response_status !== "number"
-    || !Number.isSafeInteger(receipt.provider_application_response_status)
-    || receipt.provider_application_response_status < 200
-    || receipt.provider_application_response_status >= 300
-    || (receipt.provider_application_post_response_error_count !== 0
-      && receipt.provider_application_post_response_error_count !== 1)
-    || receipt.provider_application_method !== "POST"
-    || receipt.provider_application_origin !== "https://chatgpt.com"
-    || receipt.provider_application_path !== "/backend-api/codex/responses"
-    || receipt.proxy_connect_send_headers_count !== receipt.proxy_connect_request_count
-    || receipt.proxy_connect_response_headers_count !== 0
-    || typeof receipt.proxy_connect_request_error_count !== "number"
-    || !Number.isSafeInteger(receipt.proxy_connect_request_error_count)
-    || receipt.proxy_connect_request_error_count < 0
-    || receipt.proxy_connect_request_error_count > receipt.proxy_connect_request_count
-    || receipt.raw_http_event_count !== receipt.raw_http_request_count
-      + receipt.provider_application_send_headers_count
-      + receipt.provider_application_response_headers_count
-      + receipt.provider_application_post_response_error_count
-      + receipt.proxy_connect_send_headers_count
-      + receipt.proxy_connect_response_headers_count
-      + receipt.proxy_connect_request_error_count
-    || receipt.proxy_connect_request_maximum !== 8
-    || receipt.proxy_connect_method !== "CONNECT"
-    || receipt.proxy_connect_origin !== "http://127.0.0.1:7890"
-    || receipt.proxy_connect_path !== "chatgpt.com:443"
-    || receipt.disallowed_raw_http_request_count !== 0
-    || receipt.campaign_state_unchanged !== true
-  ) {
-    return { trusted: false, reason: "CAPABILITY_RECEIPT_SEMANTICS_INVALID", sha256: null };
+  try {
+    requireExactKeys(
+      authority,
+      ["schema", "authority_kind", "catalog_snapshot", "claim_scope", "model", "route_capacity"],
+      "CONTEXT_AUTHORITY_FIELDS_INVALID",
+    );
+    const catalogBinding = requireExactKeys(
+      authority.catalog_snapshot,
+      ["path", "sha256"],
+      "CONTEXT_CATALOG_BINDING_INVALID",
+    );
+    const model = requireExactKeys(
+      authority.model,
+      ["publisher", "model_id", "limits", "required_reasoning_effort"],
+      "CONTEXT_AUTHORITY_MODEL_INVALID",
+    );
+    const route = requireExactKeys(
+      authority.route_capacity,
+      ["route", "capacity_canary_required", "capacity_canary_observed", "acceptance_claimed", "risk_disposition"],
+      "CONTEXT_AUTHORITY_ROUTE_INVALID",
+    );
+    const authorityLimits = parseLimits(model.limits, "CONTEXT_AUTHORITY_LIMITS_INVALID");
+    const root = dirname(dirname(config.authority.path));
+    if (
+      authority.schema !== AUTHORITY_SCHEMA
+      || authority.authority_kind !== AUTHORITY_KIND
+      || authority.claim_scope !== AUTHORITY_CLAIM_SCOPE
+      || catalogBinding.path !== CATALOG_SNAPSHOT_PATH
+      || typeof catalogBinding.sha256 !== "string"
+      || !DIGEST_RE.test(catalogBinding.sha256)
+      || model.publisher !== PINNED_PUBLISHER
+      || model.model_id !== PINNED_MODEL
+      || model.required_reasoning_effort !== REQUIRED_REASONING_EFFORT
+      || route.route !== RUNTIME_ROUTE
+      || route.capacity_canary_required !== false
+      || route.capacity_canary_observed !== false
+      || route.acceptance_claimed !== false
+      || route.risk_disposition !== ROUTE_RISK_DISPOSITION
+      || authorityLimits.maximum_input_tokens + authorityLimits.maximum_output_tokens
+        !== authorityLimits.context_window_tokens
+    ) throw new Error("CONTEXT_AUTHORITY_SEMANTICS_INVALID");
+    const snapshot = parseJsonObject(
+      readPinnedRegularFile(
+        resolve(root, CATALOG_SNAPSHOT_PATH),
+        catalogBinding.sha256,
+        "CONTEXT_CATALOG_SNAPSHOT",
+        false,
+      ),
+      "CONTEXT_CATALOG_SNAPSHOT",
+    );
+    requireExactKeys(
+      snapshot,
+      ["schema", "publisher", "source_url", "retrieved_on", "model_id", "limits", "supported_reasoning_efforts", "claim_scope"],
+      "CONTEXT_CATALOG_FIELDS_INVALID",
+    );
+    const snapshotLimits = parseLimits(snapshot.limits, "CONTEXT_CATALOG_LIMITS_INVALID");
+    if (
+      snapshot.schema !== CATALOG_SCHEMA
+      || snapshot.publisher !== PINNED_PUBLISHER
+      || snapshot.source_url !== CATALOG_SOURCE_URL
+      || snapshot.retrieved_on !== CATALOG_RETRIEVED_ON
+      || snapshot.model_id !== PINNED_MODEL
+      || snapshot.claim_scope !== AUTHORITY_CLAIM_SCOPE
+      || !Array.isArray(snapshot.supported_reasoning_efforts)
+      || snapshot.supported_reasoning_efforts.length !== SUPPORTED_REASONING_EFFORTS.length
+      || snapshot.supported_reasoning_efforts.some(
+        (effort, index) => effort !== SUPPORTED_REASONING_EFFORTS[index],
+      )
+      || JSON.stringify(snapshotLimits) !== JSON.stringify(authorityLimits)
+    ) throw new Error("CONTEXT_CATALOG_SEMANTICS_INVALID");
+  } catch (error) {
+    return {
+      trusted: false,
+      reason: error instanceof Error ? error.message : "CONTEXT_AUTHORITY_INVALID",
+      sha256: null,
+    };
   }
   return {
     trusted: true,
-    reason: "CAPABILITY_RECEIPT_VERIFIED",
-    sha256: config.receipt.sha256,
+    reason: "CONTEXT_AUTHORITY_VERIFIED",
+    sha256: config.authority.sha256,
   };
 }
 
@@ -517,11 +538,11 @@ function thresholdsArePinned(value: Thresholds): boolean {
 function classify(
   usedTokens: number | null,
   contextWindowTokens: number | null,
-  receiptTrusted: boolean,
+  authorityTrusted: boolean,
   thresholds: Thresholds,
 ): { status: ContextStatus; reason: string } {
-  if (!receiptTrusted) {
-    return { status: "UNTRUSTED", reason: "CAPABILITY_RECEIPT_UNTRUSTED" };
+  if (!authorityTrusted) {
+    return { status: "UNTRUSTED", reason: "CONTEXT_AUTHORITY_UNTRUSTED" };
   }
   if (
     usedTokens === null
@@ -621,7 +642,9 @@ function untrustedObservation(
     status: "UNTRUSTED",
     used_tokens: usedTokens,
     context_window_tokens: contextWindowTokens,
-    capability_receipt_trusted: false,
+    context_authority_trusted: false,
+    context_authority_claim_scope: null,
+    route_capacity_acceptance_claimed: null,
     thresholds: null,
     configuration_source: null,
     reason_code: REASON_RE.test(reason) ? reason : "CONTEXT_SAFETY_CONFIG_ERROR",
@@ -631,7 +654,7 @@ function untrustedObservation(
 export default function registerContextStatus(pi: ExtensionAPI) {
   let hardGateLatched = false;
   let requestOrdinal = 0;
-  let authoritativeProviderPrefixObserved = false;
+  let verifiedProviderBaseline: VerifiedProviderBaseline | null = null;
   let pendingContextMessagesSha256: string | null = null;
   let pendingProviderRequest: PendingProviderRequest | null = null;
   let contextStaticSha256: string | null = null;
@@ -669,7 +692,7 @@ export default function registerContextStatus(pi: ExtensionAPI) {
   }): {
     config: SafetyConfig;
     usedTokens: number;
-    receiptSha256: string;
+    authoritySha256: string;
   } => {
     const usage = ctx.getContextUsage();
     if (
@@ -683,16 +706,18 @@ export default function registerContextStatus(pi: ExtensionAPI) {
     if (!thresholdsArePinned(config.thresholds)) {
       throw new Error("CONTEXT_THRESHOLDS_DRIFT");
     }
-    const receipt = verifyReceipt(
+    const authority = verifyAuthority(
       config,
       usage.contextWindow,
       runtimeModelBinding(ctx),
     );
-    if (!receipt.trusted || receipt.sha256 === null) throw new Error(receipt.reason);
+    if (!authority.trusted || authority.sha256 === null) {
+      throw new Error(authority.reason);
+    }
     return {
       config,
       usedTokens: usage.tokens,
-      receiptSha256: receipt.sha256,
+      authoritySha256: authority.sha256,
     };
   };
 
@@ -730,6 +755,103 @@ export default function registerContextStatus(pi: ExtensionAPI) {
     return {
       sha256: createHash("sha256").update(raw).digest("hex"),
       utf8Bytes: raw.length,
+    };
+  };
+
+  const providerPayloadProfile = (payload: unknown): ProviderPayloadProfile => {
+    if (!isRecord(payload) || !Array.isArray(payload.input)) {
+      throw new Error("CONTEXT_INPUT_PROVIDER_PAYLOAD_INVALID");
+    }
+    const nonInput: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(payload)) {
+      if (key !== "input") nonInput[key] = value;
+    }
+    const inputItemBytes = payload.input.map((item) => jsonUtf8(item));
+    const fullPayload = jsonUtf8(payload);
+    if (
+      fullPayload.length <= 0
+      || !Number.isSafeInteger(fullPayload.length)
+      || inputItemBytes.some((item) => !Number.isSafeInteger(item.length))
+    ) throw new Error("CONTEXT_INPUT_PROVIDER_PAYLOAD_INVALID");
+    return {
+      nonInputSha256: jsonSha256(nonInput),
+      inputItemSha256: inputItemBytes.map((item) =>
+        createHash("sha256").update(item).digest("hex")
+      ),
+      inputItemUtf8Bytes: inputItemBytes.map((item) => item.length),
+      fullPayloadUtf8Bytes: fullPayload.length,
+    };
+  };
+
+  const conservativeProviderInputBound = (
+    current: ProviderPayloadProfile,
+    baseline: VerifiedProviderBaseline | null,
+  ): {
+    method: string;
+    upperBoundTokens: number;
+    appendedInputItems: number;
+    appendedInputUtf8Bytes: number;
+    structuralMarginTokens: number;
+    baselineProviderInputTokens: number | null;
+    replayedProviderOutputReserveTokens: number;
+  } => {
+    if (baseline === null) {
+      const structuralMarginTokens = PROVIDER_INITIAL_FIXED_MARGIN_TOKENS
+        + current.inputItemSha256.length * PROVIDER_INPUT_ITEM_MARGIN_TOKENS;
+      const upperBoundTokens = current.fullPayloadUtf8Bytes + structuralMarginTokens;
+      if (!Number.isSafeInteger(upperBoundTokens)) {
+        throw new Error("CONTEXT_INPUT_CONSERVATIVE_ESTIMATE_INVALID");
+      }
+      return {
+        method: "FULL_PROVIDER_PAYLOAD_UTF8_PLUS_STRUCTURAL_MARGIN",
+        upperBoundTokens,
+        appendedInputItems: current.inputItemSha256.length,
+        appendedInputUtf8Bytes: current.inputItemUtf8Bytes.reduce(
+          (total, value) => total + value, 0,
+        ),
+        structuralMarginTokens,
+        baselineProviderInputTokens: null,
+        replayedProviderOutputReserveTokens: 0,
+      };
+    }
+    const previous = baseline.payloadProfile;
+    if (current.nonInputSha256 !== previous.nonInputSha256) {
+      throw new Error("CONTEXT_INPUT_PROVIDER_NON_INPUT_SURFACE_DRIFT");
+    }
+    if (current.inputItemSha256.length < previous.inputItemSha256.length) {
+      throw new Error("CONTEXT_INPUT_PROVIDER_HISTORY_NOT_MONOTONE");
+    }
+    for (let index = 0; index < previous.inputItemSha256.length; index += 1) {
+      if (current.inputItemSha256[index] !== previous.inputItemSha256[index]) {
+        throw new Error("CONTEXT_INPUT_PROVIDER_HISTORY_NOT_MONOTONE");
+      }
+    }
+    const appendedInputItems = current.inputItemSha256.length
+      - previous.inputItemSha256.length;
+    if (appendedInputItems <= 0) {
+      throw new Error("CONTEXT_INPUT_PROVIDER_HISTORY_DID_NOT_ADVANCE");
+    }
+    const appendedInputUtf8Bytes = current.fullPayloadUtf8Bytes
+      - previous.fullPayloadUtf8Bytes;
+    if (!Number.isSafeInteger(appendedInputUtf8Bytes) || appendedInputUtf8Bytes <= 0) {
+      throw new Error("CONTEXT_INPUT_PROVIDER_PAYLOAD_DELTA_INVALID");
+    }
+    const structuralMarginTokens = PROVIDER_APPENDED_FIXED_MARGIN_TOKENS
+      + appendedInputItems * PROVIDER_INPUT_ITEM_MARGIN_TOKENS;
+    const upperBoundTokens = baseline.providerInputTokens
+      + baseline.providerOutputTokens
+      + appendedInputUtf8Bytes + structuralMarginTokens;
+    if (!Number.isSafeInteger(upperBoundTokens)) {
+      throw new Error("CONTEXT_INPUT_CONSERVATIVE_ESTIMATE_INVALID");
+    }
+    return {
+      method: "PROVIDER_INPUT_BASELINE_PLUS_MONOTONE_SUFFIX_UTF8_AND_MARGIN",
+      upperBoundTokens,
+      appendedInputItems,
+      appendedInputUtf8Bytes,
+      structuralMarginTokens,
+      baselineProviderInputTokens: baseline.providerInputTokens,
+      replayedProviderOutputReserveTokens: baseline.providerOutputTokens,
     };
   };
 
@@ -815,13 +937,11 @@ export default function registerContextStatus(pi: ExtensionAPI) {
       if (contextStaticSha256 === null) {
         throw new Error("CONTEXT_INPUT_STATIC_SURFACE_MISSING");
       }
-      const staticUpperBoundApplied = authoritativeProviderPrefixObserved
-        ? 0
-        : staticSurface.utf8Bytes;
-      const conservativeInputUpperBound = safety.usedTokens + staticUpperBoundApplied;
-      if (!Number.isSafeInteger(conservativeInputUpperBound)) {
-        throw new Error("CONTEXT_INPUT_CONSERVATIVE_ESTIMATE_INVALID");
-      }
+      const payloadProfile = providerPayloadProfile(event.payload);
+      const bound = conservativeProviderInputBound(
+        payloadProfile, verifiedProviderBaseline,
+      );
+      const conservativeInputUpperBound = bound.upperBoundTokens;
       if (conservativeInputUpperBound >= PINNED_THRESHOLDS.hard_stop_tokens) {
         latch(
           ctx,
@@ -837,20 +957,28 @@ export default function registerContextStatus(pi: ExtensionAPI) {
       const proof = {
         schema: INPUT_ESTIMATE_SCHEMA,
         status: "PASS",
-        capability: OAUTH_CAPABILITY,
-        capability_receipt_sha256: safety.receiptSha256,
+        authority_sha256: safety.authoritySha256,
+        context_authority_claim_scope: AUTHORITY_CLAIM_SCOPE,
+        route_capacity_acceptance_claimed: false,
         request_ordinal: ordinal,
-        method: "PI_ESTIMATE_PLUS_INITIAL_PROVIDER_STATIC_UTF8_UPPER_BOUND",
+        method: bound.method,
         configured_context_window_tokens: PINNED_CONTEXT_WINDOW_TOKENS,
         maximum_input_tokens: PINNED_THRESHOLDS.hard_stop_tokens,
+        maximum_output_tokens: PINNED_MAXIMUM_OUTPUT_TOKENS,
         pi_context_usage_tokens: safety.usedTokens,
         pi_static_surface_sha256: contextStaticSha256,
         provider_static_surface_sha256: staticSurface.sha256,
         provider_static_surface_utf8_bytes: staticSurface.utf8Bytes,
-        provider_static_surface_token_upper_bound: staticSurface.utf8Bytes,
-        provider_static_surface_upper_bound_applied_tokens: staticUpperBoundApplied,
-        authoritative_provider_prefix_observed_before_request:
-          authoritativeProviderPrefixObserved,
+        full_provider_payload_utf8_bytes: payloadProfile.fullPayloadUtf8Bytes,
+        baseline_provider_input_tokens: bound.baselineProviderInputTokens,
+        baseline_input_items: verifiedProviderBaseline?.payloadProfile
+          .inputItemSha256.length ?? 0,
+        current_input_items: payloadProfile.inputItemSha256.length,
+        appended_input_items: bound.appendedInputItems,
+        appended_input_utf8_bytes: bound.appendedInputUtf8Bytes,
+        structural_margin_tokens: bound.structuralMarginTokens,
+        replayed_provider_output_reserve_tokens:
+          bound.replayedProviderOutputReserveTokens,
         conservative_input_upper_bound_tokens: conservativeInputUpperBound,
         context_messages_sha256: pendingContextMessagesSha256,
         generation_payload_sha256: generationPayloadSha256,
@@ -865,10 +993,17 @@ export default function registerContextStatus(pi: ExtensionAPI) {
         requestOrdinal: ordinal,
         conservativeInputUpperBoundTokens: conservativeInputUpperBound,
         providerStaticSurfaceSha256: staticSurface.sha256,
-        providerStaticSurfaceUpperBoundAppliedTokens: staticUpperBoundApplied,
+        inputBoundMethod: bound.method,
+        baselineProviderInputTokens: bound.baselineProviderInputTokens,
+        appendedInputItems: bound.appendedInputItems,
+        appendedInputUtf8Bytes: bound.appendedInputUtf8Bytes,
+        structuralMarginTokens: bound.structuralMarginTokens,
+        replayedProviderOutputReserveTokens:
+          bound.replayedProviderOutputReserveTokens,
         contextMessagesSha256: pendingContextMessagesSha256,
         generationPayloadSha256,
-        capabilityReceiptSha256: safety.receiptSha256,
+        authoritySha256: safety.authoritySha256,
+        payloadProfile,
       };
       requestOrdinal = ordinal;
       pendingContextMessagesSha256 = null;
@@ -910,12 +1045,51 @@ export default function registerContextStatus(pi: ExtensionAPI) {
       const stopReason = message.stopReason;
       if (
         typeof stopReason !== "string"
-        || !new Set(["stop", "length", "toolUse", "error", "aborted", "deferred"])
+        || !new Set(["stop", "length", "toolUse"])
           .has(stopReason)
       ) throw new Error("PROVIDER_STOP_REASON_INVALID");
+      if (usage.providerInput <= 0) {
+        throw new Error("PROVIDER_USAGE_NOT_AUTHORITATIVE");
+      }
+      if (usage.providerInput > pending.conservativeInputUpperBoundTokens) {
+        pendingProviderRequest = null;
+        latch(
+          ctx,
+          "UNTRUSTED",
+          "PROVIDER_USAGE",
+          "PROVIDER_INPUT_EXCEEDED_CONSERVATIVE_BOUND",
+        );
+        return;
+      }
+      if (
+        verifiedProviderBaseline !== null
+        && usage.providerInput < verifiedProviderBaseline.providerInputTokens
+      ) {
+        pendingProviderRequest = null;
+        latch(
+          ctx,
+          "UNTRUSTED",
+          "PROVIDER_USAGE",
+          "PROVIDER_INPUT_BASELINE_REGRESSED",
+        );
+        return;
+      }
+      if (usage.providerInput >= PINNED_THRESHOLDS.hard_stop_tokens) {
+        // This is unreachable for a sound pre-dispatch bound because every
+        // dispatched bound is strictly below the cap. Keep a fail-closed guard
+        // in case the invariants above are changed in a future apparatus.
+        pendingProviderRequest = null;
+        latch(
+          ctx,
+          "UNTRUSTED",
+          "PROVIDER_USAGE",
+          "PROVIDER_INPUT_EXCEEDED_OPERATIONAL_CAP",
+        );
+        return;
+      }
       const proof = {
         schema: PROVIDER_USAGE_SCHEMA,
-        status: "PASS",
+        status: "WITHIN_CAP_AND_PRE_DISPATCH_BOUND",
         request_ordinal: pending.requestOrdinal,
         measurement_authority: PROVIDER_USAGE_AUTHORITY,
         provider: PINNED_PROVIDER,
@@ -930,15 +1104,22 @@ export default function registerContextStatus(pi: ExtensionAPI) {
         provider_total_tokens: usage.total,
         pre_dispatch_conservative_input_upper_bound_tokens:
           pending.conservativeInputUpperBoundTokens,
+        pre_dispatch_input_bound_method: pending.inputBoundMethod,
+        baseline_provider_input_tokens: pending.baselineProviderInputTokens,
+        appended_input_items: pending.appendedInputItems,
+        appended_input_utf8_bytes: pending.appendedInputUtf8Bytes,
+        structural_margin_tokens: pending.structuralMarginTokens,
+        replayed_provider_output_reserve_tokens:
+          pending.replayedProviderOutputReserveTokens,
         provider_static_surface_sha256: pending.providerStaticSurfaceSha256,
-        provider_static_surface_upper_bound_applied_tokens:
-          pending.providerStaticSurfaceUpperBoundAppliedTokens,
         provider_input_minus_pre_dispatch_upper_bound_tokens:
           usage.providerInput - pending.conservativeInputUpperBoundTokens,
         context_messages_sha256: pending.contextMessagesSha256,
         generation_payload_sha256: pending.generationPayloadSha256,
         assistant_message_sha256: jsonSha256(message),
-        capability_receipt_sha256: pending.capabilityReceiptSha256,
+        authority_sha256: pending.authoritySha256,
+        context_authority_claim_scope: AUTHORITY_CLAIM_SCOPE,
+        route_capacity_acceptance_claimed: false,
       } as const;
       appendCriticalEntry(
         ctx,
@@ -947,16 +1128,11 @@ export default function registerContextStatus(pi: ExtensionAPI) {
         "PROVIDER_USAGE_PROOF_PERSIST_FAILED",
       );
       pendingProviderRequest = null;
-      authoritativeProviderPrefixObserved = true;
-      if (usage.providerInput >= PINNED_THRESHOLDS.hard_stop_tokens) {
-        latch(
-          ctx,
-          "HARD_STOP",
-          "PROVIDER_USAGE",
-          "PROVIDER_REPORTED_INPUT_LIMIT_REACHED",
-          usage.providerInput,
-        );
-      }
+      verifiedProviderBaseline = {
+        providerInputTokens: usage.providerInput,
+        providerOutputTokens: usage.output,
+        payloadProfile: pending.payloadProfile,
+      };
     } catch (error) {
       pendingProviderRequest = null;
       latch(
@@ -978,8 +1154,9 @@ export default function registerContextStatus(pi: ExtensionAPI) {
     executionMode: "sequential",
     label: "Context Status",
     description:
-      "Report Pi's current estimated context occupancy, the pinned OAuth capability "
-      + "receipt trust result, and the frozen soft-landing thresholds. The tool does "
+      "Report Pi's current estimated context occupancy, the tracked public-catalog "
+      + "authority trust result, and the frozen soft-landing thresholds. Catalog "
+      + "authority does not claim ChatGPT account-route capacity. The tool does "
       + "not compact, steer, finalize, or stop the session.",
     parameters: Type.Object({}, { additionalProperties: false }),
     async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
@@ -991,7 +1168,7 @@ export default function registerContextStatus(pi: ExtensionAPI) {
         usedTokens = usage?.tokens ?? null;
         contextWindowTokens = usage?.contextWindow ?? null;
         const config = loadConfig(ctx.cwd);
-        const receipt = verifyReceipt(
+        const authority = verifyAuthority(
           config,
           contextWindowTokens,
           runtimeModelBinding(ctx),
@@ -999,7 +1176,7 @@ export default function registerContextStatus(pi: ExtensionAPI) {
         const classification = classify(
           usedTokens,
           contextWindowTokens,
-          receipt.trusted,
+          authority.trusted,
           config.thresholds,
         );
         observation = {
@@ -1007,10 +1184,14 @@ export default function registerContextStatus(pi: ExtensionAPI) {
           status: classification.status,
           used_tokens: usedTokens,
           context_window_tokens: contextWindowTokens,
-          capability_receipt_trusted: receipt.trusted,
+          context_authority_trusted: authority.trusted,
+          context_authority_claim_scope: authority.trusted
+            ? AUTHORITY_CLAIM_SCOPE
+            : null,
+          route_capacity_acceptance_claimed: authority.trusted ? false : null,
           thresholds: thresholdsArePinned(config.thresholds) ? config.thresholds : null,
           configuration_source: config.source,
-          reason_code: receipt.trusted ? classification.reason : receipt.reason,
+          reason_code: authority.trusted ? classification.reason : authority.reason,
         };
       } catch (error) {
         observation = untrustedObservation(

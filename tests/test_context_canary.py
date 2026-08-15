@@ -654,8 +654,11 @@ class ContextCanaryControllerTests(unittest.TestCase):
             / "extension"
             / "context-status.ts"
         ).read_text(encoding="utf-8")
+        # Historical canary control remains separately testable, but the v7
+        # runtime extension must no longer consume its receipt as authority.
+        self.assertNotIn("RECEIPT_SCHEMA", extension)
         self.assertIn(
-            f'const RECEIPT_SCHEMA = "{REPORT_SCHEMA}";',
+            'const AUTHORITY_SCHEMA = "PMW_CONTEXT_AUTHORITY_1";',
             extension,
         )
 

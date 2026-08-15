@@ -112,17 +112,21 @@ S0 prompt and, after the barrier, an S1 prompt into that same session. Tool
 results can cause many provider requests, so two host prompts never mean two
 model calls.
 
-The provider route is the existing account-based `openai-codex` OAuth adapter
-over SSE; no API key is requested or exposed to a life. Before every generation,
-the awaited context hooks bind the exact context-message projection and
-provider-payload hashes, sample Pi's heuristic current-context estimate, and
-on the first request add the outgoing instructions/tools UTF-8-byte upper
-bound. Dispatch is blocked when the combined bound reaches 325,000 tokens.
-After valid provider usage establishes a prefix-inclusive base, the static
-surface is not added again. Soft landing begins at 280,000 with a
-checkpoint steer and 300,000 with a finalize steer. The account route has no
-independent exact preflight token-count endpoint, so this is a conservative
-operational estimate gate rather than a provider hard-limit measurement.
+The provider route is bound exactly to the existing account-based
+`openai-codex` OAuth adapter, `gpt-5.6-sol`, `openai-codex-responses`,
+`https://chatgpt.com/backend-api`, and SSE, with Pi `thinking=max` mapped to
+provider `reasoning.effort=max`. No API key is requested or exposed to a life.
+Before every generation, the awaited context hooks bind the exact
+context-message projection and provider-payload hashes. The first complete
+payload is bounded by UTF-8 bytes plus structural margins; later requests use
+the provider-reported full-input baseline, a prior-output replay reserve, and
+bytes and margins for an exact monotone appended suffix. Dispatch is permitted
+only while this conservative bound is strictly below 922,000 tokens: 921,999
+may pass and 922,000 is blocked. Soft landing
+begins at 794,000 with a checkpoint steer and 858,000 with a finalize steer.
+The account route has no independent exact preflight token-count endpoint, so
+this is a conservative operational estimate gate rather than a provider
+hard-limit measurement.
 
 After each response, the extension binds `openai-codex` provider-reported
 input/cache/output usage to the same request. There is one provider-operation
@@ -136,23 +140,27 @@ path and digest are checked at every context, pre-provider and assistant-end
 hook, so credential drift fails closed; unchanged bytes are not an absolute
 wire-level proof that no refresh request occurred.
 
-A separately consented fresh-session canary must observe one accepted
-345,000--355,000-token input before launch. For M02 its final pre-dispatch hook
-must also observe literal provider `reasoning.effort=max`, under an explicit
-identity mapping from Pi's CLI-facing `max`. The accepted input remains a
-lower-bound observation, not a stable limit. Pi's configured 372,000 window is catalog metadata with the
-same caveat. The configured 128,000 maximum-output value is also not claimed as
-a provider request cap: the OAuth adapter does not guarantee that enforcement,
-so output usage is recorded post-response.
-The canary starts in a fresh owner-only empty cwd, rejects campaign-local `.pi`,
-and binds the Node file, Pi installation tree, and both model catalogs. Its only
-extension records logical provider hooks, the bounded effort scalar, and every
-raw Undici request without headers or bodies and never persists query values.
-PASS and later M01 or M02 validation require exactly one target POST
-create/send/2xx lifecycle. One to
-eight exact local-proxy CONNECT requests to `chatgpt.com:443` are separately
-counted as transport plumbing; any other application request is forbidden.
-The owner-only sanitized audit is retained and reparsed.
+M02 v7 has no capacity canary. Instead it tracks and hash-binds the official
+OpenAI `gpt-5.6-sol` model-spec snapshot, `context-authority.json`, and
+`context-safety.json` v2. The public catalog declares a 1,050,000-token context
+window, 922,000 maximum input, and 128,000 maximum output. Those declarations
+are treatment configuration authority; they do not establish that the ChatGPT
+account-OAuth route will accept a request near 922,000. Route capacity is
+unobserved before launch and `route_acceptance_claimed=false`. The owner must
+explicitly acknowledge that risk in the same account/billing consent that
+binds the lives and request budget. Context authority alone never grants
+account use. A route rejection below the local gate is preserved as a
+provider/runtime outcome and does not rewrite the catalog authority.
+
+A separate `PMW_PI_RUNTIME_BINDING_1` binds the actual Node and complete Pi
+installation identities, isolated profile settings and model catalogs, the
+1.05M/922k/128k values, the exact `max` identity map, and disabled retry and
+compaction. The catalog's 128,000 maximum output is not represented as an
+OAuth-adapter-enforced request cap; actual output usage is recorded after each
+response. Historical v3--v6 canaries, including the v4 PASS receipt used around
+M01, remain useful historical observations and incident evidence. None belongs
+to the v7 authority chain, authorizes M02, or supports a 922k route-capacity
+claim.
 
 The 15,600,000-ms research wall limit is likewise one cumulative limit, not a
 fresh timer for each phase. Its monotonic watchdog starts immediately before
@@ -193,7 +201,7 @@ control calls still pass through the same sequential authority.
 | Long-job start/status/cancel | 3 | run bounded SAT, graph search, CAS, compilation, or certificate generation beyond one model tool turn |
 | `bash` | 1 | use Git, Lean, compilers, scripts, and the pinned offline Python kit; exact captured streams stay in protected life-local files while only bounded tails enter context |
 | `output_read` | 1 | deliberately page one verified same-life byte slice from captured/externalized output instead of replaying the whole transcript into context |
-| `context_status` | 1 | inspect Pi-estimated occupancy and the trusted OAuth receipt; soft actions occur at 280k/300k, while a separate awaited hook adds a first-request provider-static UTF-8 upper bound and blocks the combined bound at 325k before generation; provider usage is recorded afterward |
+| `context_status` | 1 | inspect Pi-estimated occupancy, the tracked catalog authority claim scope, and the 794k/858k/922k thresholds; it explicitly reports that account-route capacity is not claimed, while a separate awaited hook permits generation only when the combined conservative bound is strictly below 922k and records provider usage afterward |
 | `pi-lean-tools` scouts | 7 | search Mathlib declarations/premises, check names and snippets, try tactics, query Loogle, and explain Lean errors |
 | **Total** | **34** | |
 
@@ -230,11 +238,12 @@ compiler lock links.
 Because M02 changes the frozen apparatus, no M01 context receipt or treatment
 authorization carries forward. Pi remains configured as `thinking=max`, while
 the isolated M02 model override pins an explicit provider-`max` identity map.
-M02 requires a new clean commit, a separately consented v6 canary that observes
-that literal on the actual pre-dispatch payload as well as the 345k input lower
-bound, a PASS receipt, derived safety manifest and launch authorization. Until
-that canary passes, backend acceptance of the exact 345k/max request is not
-claimed.
+M02 v7 requires a new clean commit, the tracked official catalog snapshot,
+context authority, safety manifest v2, and exact Pi runtime identity, followed
+by new account-use consent and launch authorization. It runs no capacity
+canary and makes no pre-launch 922k account-route acceptance claim; the owner's
+explicit acknowledgment of that unobserved capacity is part of launch
+authority.
 
 ## 3. Coordination lifecycle
 
@@ -328,17 +337,24 @@ campaign commit and frozen projection:
    three audited targets' independent red-team evidence also passes, and the
    resulting tier-preserving apparatus attestations are committed in the clean
    campaign tree;
-3. a separately consented fresh `openai-codex` OAuth/SSE canary attests one
-   accepted 345k--355k input as a lower bound only and, for M02, records literal
-   `reasoning.effort=max` on the actual final pre-dispatch payload;
-4. a pinned context-safety manifest is derived from that receipt;
+3. the tracked official OpenAI model-spec snapshot, context authority, and
+   safety manifest v2 pass exact-field, hash, claim-scope, and independent
+   794k/858k/922k derivation checks;
+4. the exact Pi runtime binding pins
+   `openai-codex`/`gpt-5.6-sol`/`openai-codex-responses`, the ChatGPT base URL,
+   1.05M/922k/128k, literal provider `reasoning.effort=max`, and disabled
+   retry/compaction;
 5. the isolated Pi profile's account OAuth identity, SSE policy, remaining
    validity window and owner-held credential digest pass;
-6. treatment-specific account-use consent and launch authorization bind the
-   516-per-life generation-attempt cap, the 325k operational estimate gate,
-   retained-evidence budgets, workspace quota, and independent runtime-cache
-   quota;
+6. treatment-specific account-use consent explicitly acknowledges that route
+   capacity was not observed before launch, and consent plus launch
+   authorization bind the 516-per-life generation-attempt cap, strict `<922k`
+   operational estimate gate, retained-evidence budgets, workspace quota, and
+   independent runtime-cache quota;
 7. the operator supplies the exact one-shot consumption confirmation.
+
+There is no v7 capacity canary. Historical canary receipts are not part of this
+launch-authority chain.
 
 C0, M01 and M02 require separate authorization and settlement. Earlier
 treatments do not automatically authorize or seed M02.

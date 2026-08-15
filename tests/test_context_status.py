@@ -14,9 +14,12 @@ from host.context_status import (
     HostAction,
     OAUTH_API,
     OAUTH_BASE_URL,
-    OAUTH_CONTEXT_CAPABILITY,
+    OAUTH_CONTEXT_AUTHORITY,
     OAUTH_CONTEXT_WINDOW_TOKENS,
+    OAUTH_MAXIMUM_INPUT_TOKENS,
+    OAUTH_MAXIMUM_OUTPUT_TOKENS,
     OAUTH_PROVIDER,
+    STATUS_SCHEMA,
     classify_context,
     load_thresholds,
     pinned_oauth_thresholds,
@@ -37,8 +40,8 @@ def observation(
 class ThresholdTests(unittest.TestCase):
     def test_frozen_oauth_context_contract(self) -> None:
         self.assertEqual(
-            OAUTH_CONTEXT_CAPABILITY,
-            "OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_MAX_EFFORT",
+            OAUTH_CONTEXT_AUTHORITY,
+            "OPENAI_PUBLIC_MODEL_CATALOG_SNAPSHOT_GPT_5_6_SOL_2026_08_15",
         )
         self.assertEqual(
             (OAUTH_PROVIDER, OAUTH_API, OAUTH_BASE_URL),
@@ -48,10 +51,16 @@ class ThresholdTests(unittest.TestCase):
                 "https://chatgpt.com/backend-api",
             ),
         )
-        self.assertEqual(OAUTH_CONTEXT_WINDOW_TOKENS, 372_000)
+        self.assertEqual(OAUTH_CONTEXT_WINDOW_TOKENS, 1_050_000)
+        self.assertEqual(OAUTH_MAXIMUM_INPUT_TOKENS, 922_000)
+        self.assertEqual(OAUTH_MAXIMUM_OUTPUT_TOKENS, 128_000)
+        self.assertEqual(
+            OAUTH_MAXIMUM_INPUT_TOKENS + OAUTH_MAXIMUM_OUTPUT_TOKENS,
+            OAUTH_CONTEXT_WINDOW_TOKENS,
+        )
         self.assertEqual(
             pinned_oauth_thresholds(),
-            ContextThresholds(280_000, 300_000, 325_000),
+            ContextThresholds(794_000, 858_000, 922_000),
         )
 
     def test_threshold_order_is_strict(self) -> None:
@@ -74,7 +83,7 @@ class ThresholdTests(unittest.TestCase):
 
     def test_loads_thresholds_from_campaign_manifest(self) -> None:
         payload = {
-            "schema": "PMW_FRONTIER_CHOICE_CAMPAIGN_4",
+            "schema": "PMW_FRONTIER_CHOICE_CAMPAIGN_5",
             "runtime": {
                 "context_safety": {
                     "thresholds": {
@@ -99,7 +108,7 @@ class ThresholdTests(unittest.TestCase):
 
     def test_manifest_requires_exact_external_hash_pin(self) -> None:
         payload = {
-            "schema": "PMW_CONTEXT_SAFETY_MANIFEST_1",
+            "schema": "PMW_CONTEXT_SAFETY_MANIFEST_2",
             "thresholds": {
                 "checkpoint_tokens": 10,
                 "finalize_tokens": 20,
@@ -124,7 +133,7 @@ class ClassificationTests(unittest.TestCase):
         return classify_context(
             used_tokens=used,
             context_window_tokens=window,
-            capability_receipt_trusted=trusted,
+            context_authority_trusted=trusted,
             thresholds=self.thresholds,
         )
 
@@ -142,8 +151,26 @@ class ClassificationTests(unittest.TestCase):
             with self.subTest(used=used):
                 self.assertIs(self.classify(used), expected)
 
-    def test_missing_receipt_is_untrusted(self) -> None:
+    def test_missing_authority_is_untrusted(self) -> None:
         self.assertIs(self.classify(50, trusted=False), ContextStatus.UNTRUSTED)
+
+    def test_official_hard_stop_boundary_is_closed(self) -> None:
+        thresholds = pinned_oauth_thresholds()
+        for used, expected in (
+            (921_999, ContextStatus.FINALIZE_NOW),
+            (922_000, ContextStatus.HARD_STOP),
+            (922_001, ContextStatus.HARD_STOP),
+        ):
+            with self.subTest(used=used):
+                self.assertIs(
+                    classify_context(
+                        used_tokens=used,
+                        context_window_tokens=OAUTH_CONTEXT_WINDOW_TOKENS,
+                        context_authority_trusted=True,
+                        thresholds=thresholds,
+                    ),
+                    expected,
+                )
 
     def test_missing_usage_or_unusable_window_is_untrusted(self) -> None:
         self.assertIs(self.classify(None), ContextStatus.UNTRUSTED)
@@ -239,6 +266,26 @@ class StateMachineTests(unittest.TestCase):
         decision = self.machine.observe({"schema": "wrong"})
         self.assertIs(decision.effective_status, ContextStatus.UNTRUSTED)
         self.assertIs(decision.action, HostAction.STOP_UNTRUSTED)
+
+    def test_mapping_requires_tracked_context_authority_trust(self) -> None:
+        valid = {
+            "schema": STATUS_SCHEMA,
+            "status": ContextStatus.NORMAL.value,
+            "used_tokens": 10,
+            "context_window_tokens": 1_000,
+            "context_authority_trusted": True,
+            "thresholds": self.thresholds.as_dict(),
+        }
+        accepted = self.machine.observe(valid)
+        self.assertIs(accepted.effective_status, ContextStatus.NORMAL)
+
+        legacy_machine = ContextSafetyMachine(self.thresholds)
+        legacy = dict(valid)
+        legacy.pop("context_authority_trusted")
+        legacy["capability_receipt_trusted"] = True
+        rejected = legacy_machine.observe(legacy)
+        self.assertIs(rejected.effective_status, ContextStatus.UNTRUSTED)
+        self.assertIs(rejected.action, HostAction.STOP_UNTRUSTED)
 
 
 if __name__ == "__main__":

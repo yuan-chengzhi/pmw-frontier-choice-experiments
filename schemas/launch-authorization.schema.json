@@ -5,14 +5,14 @@
   "required": [
     "schema", "status", "campaign_id", "treatment", "mode", "purpose",
     "campaign_git_head", "campaign_git_tree", "manifest_sha256",
-    "projection_sha256", "projection_source_sha256", "context_safety",
-    "context_canary", "verifier_receipts", "pi_credential",
+    "projection_sha256", "projection_source_sha256", "pi_runtime",
+    "context_safety", "context_authority", "verifier_receipts", "pi_credential",
     "provider_profile", "life_ids", "fixed_target_id", "budget",
     "isolation", "billing_consent", "issued_at", "expires_at",
     "authorization_ref"
   ],
   "properties": {
-    "schema": {"const": "PMW_FRONTIER_LAUNCH_AUTHORIZATION_5"},
+    "schema": {"const": "PMW_FRONTIER_LAUNCH_AUTHORIZATION_6"},
     "status": {"const": "AUTHORIZED"},
     "campaign_id": {"type": "string", "minLength": 1, "maxLength": 160},
     "treatment": {"enum": ["C0", "M01", "M02"]},
@@ -23,16 +23,9 @@
     "manifest_sha256": {"$ref": "#/$defs/sha256"},
     "projection_sha256": {"$ref": "#/$defs/sha256"},
     "projection_source_sha256": {"$ref": "#/$defs/sha256"},
+    "pi_runtime": {"$ref": "#/$defs/piRuntime"},
     "context_safety": {"$ref": "#/$defs/binding"},
-    "context_canary": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["receipt", "attempt"],
-      "properties": {
-        "receipt": {"$ref": "#/$defs/binding"},
-        "attempt": {"$ref": "#/$defs/binding"}
-      }
-    },
+    "context_authority": {"$ref": "#/$defs/binding"},
     "verifier_receipts": {
       "type": "array",
       "minItems": 14,
@@ -94,6 +87,37 @@
         "thinking_level_mapping": {"const": "PI_MAX_TO_PROVIDER_MAX_IDENTITY"}
       }
     },
+    "piRuntime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema", "node_path", "node_file_sha256", "pi_entrypoint_path",
+        "pi_installation_root", "pi_installation_tree_sha256", "pi_config_dir",
+        "pi_settings_sha256", "pi_models_sha256", "pi_models_store_sha256",
+        "configured_context_window_tokens", "configured_maximum_output_tokens",
+        "maximum_input_gate_tokens", "thinking_level_mapping",
+        "automatic_retry", "automatic_compaction", "identity_sha256"
+      ],
+      "properties": {
+        "schema": {"const": "PMW_PI_RUNTIME_BINDING_1"},
+        "node_path": {"type": "string", "minLength": 1, "maxLength": 4096},
+        "node_file_sha256": {"$ref": "#/$defs/sha256"},
+        "pi_entrypoint_path": {"type": "string", "minLength": 1, "maxLength": 4096},
+        "pi_installation_root": {"type": "string", "minLength": 1, "maxLength": 4096},
+        "pi_installation_tree_sha256": {"$ref": "#/$defs/sha256"},
+        "pi_config_dir": {"type": "string", "minLength": 1, "maxLength": 4096},
+        "pi_settings_sha256": {"$ref": "#/$defs/sha256"},
+        "pi_models_sha256": {"$ref": "#/$defs/sha256"},
+        "pi_models_store_sha256": {"$ref": "#/$defs/sha256"},
+        "configured_context_window_tokens": {"const": 1050000},
+        "configured_maximum_output_tokens": {"const": 128000},
+        "maximum_input_gate_tokens": {"const": 922000},
+        "thinking_level_mapping": {"const": "PI_MAX_TO_PROVIDER_MAX_IDENTITY"},
+        "automatic_retry": {"const": false},
+        "automatic_compaction": {"const": false},
+        "identity_sha256": {"$ref": "#/$defs/sha256"}
+      }
+    },
     "budget": {
       "type": "object",
       "additionalProperties": false,
@@ -109,7 +133,11 @@
         "context_input_operational_cap", "context_input_gate_method",
         "context_input_gate_semantics", "provider_usage_measurement_authority",
         "provider_usage_post_response_required",
-        "capability_receipt_is_lower_bound_only",
+        "context_authority_claim_scope",
+        "backend_capacity_canary_required",
+        "backend_capacity_observed_before_launch",
+        "route_acceptance_claimed",
+        "catalog_limits_are_treatment_configuration",
         "provider_request_output_cap_enforced",
         "maximum_tool_calls_per_life",
         "maximum_verifier_calls_per_life", "maximum_wall_ms_per_life",
@@ -142,8 +170,8 @@
         "automatic_compaction", "host_summary"
       ],
       "properties": {
-        "context_tokens_per_life": {"const": 372000},
-        "maximum_input_tokens_per_provider_request": {"const": 325000},
+        "context_tokens_per_life": {"const": 1050000},
+        "maximum_input_tokens_per_provider_request": {"const": 922000},
         "maximum_output_tokens_per_provider_request": {"const": 128000},
         "maximum_host_phase_prompts_per_life": {"const": 2},
         "maximum_host_phase_prompts_total": {"enum": [2, 8]},
@@ -154,12 +182,16 @@
         "provider_request_cap_basis": {"const": "HOST_PHASE_PROMPTS_PLUS_TOOL_CONTINUATIONS_PLUS_HOST_CONTEXT_STEERS"},
         "provider_request_measurement_point": {"const": "AWAITED_PRE_HTTP_DISPATCH_AFTER_CONTEXT_GATE_BEFORE_CLIENT_REQUEST"},
         "provider_request_cap_enforcement": {"const": "PRE_HTTP_HOOK_APPENDS_BUDGET_BLOCKED_ABORTS_AND_RETURNS_BLOCKED_PAYLOAD"},
-        "context_input_operational_cap": {"const": 325000},
-        "context_input_gate_method": {"const": "TRUSTED_PI_ESTIMATE_PLUS_INITIAL_PROVIDER_STATIC_UTF8_UPPER_BOUND"},
+        "context_input_operational_cap": {"const": 922000},
+        "context_input_gate_method": {"const": "FULL_PAYLOAD_THEN_PROVIDER_BASELINE_PLUS_MONOTONE_SUFFIX_BOUND"},
         "context_input_gate_semantics": {"const": "CONSERVATIVE_INPUT_UPPER_BOUND_MUST_BE_STRICTLY_LESS_THAN_OPERATIONAL_CAP_BEFORE_DISPATCH"},
         "provider_usage_measurement_authority": {"const": "OPENAI_CODEX_PROVIDER_REPORTED_USAGE"},
         "provider_usage_post_response_required": {"const": true},
-        "capability_receipt_is_lower_bound_only": {"const": true},
+        "context_authority_claim_scope": {"const": "PUBLIC_OPENAI_MODEL_CATALOG_DECLARATION_NOT_CHATGPT_ACCOUNT_OAUTH_ROUTE_ACCEPTANCE"},
+        "backend_capacity_canary_required": {"const": false},
+        "backend_capacity_observed_before_launch": {"const": false},
+        "route_acceptance_claimed": {"const": false},
+        "catalog_limits_are_treatment_configuration": {"const": true},
         "provider_request_output_cap_enforced": {"const": false},
         "maximum_tool_calls_per_life": {"const": 512},
         "maximum_verifier_calls_per_life": {"const": 8},
@@ -178,7 +210,7 @@
         "maximum_output_read_slice_bytes": {"const": 16384},
         "maximum_output_read_tool_result_bytes": {"const": 32768},
         "tool_result_context_reserve_tokens": {"const": 8192},
-        "tool_result_hard_stop_tokens": {"const": 325000},
+        "tool_result_hard_stop_tokens": {"const": 922000},
         "tool_result_projection_stage": {"const": "BEFORE_SESSION_PERSISTENCE"},
         "tool_output_retention_scope": {"const": "LIFE_LOCAL_PROTECTED_WORKSPACE"},
         "tool_output_capture_audit": {"const": "APPEND_ONLY_HASH_CHAIN_OUTSIDE_WORKSPACE_EXACT_TERMINAL_RECONCILIATION"},

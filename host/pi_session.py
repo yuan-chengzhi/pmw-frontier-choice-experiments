@@ -148,11 +148,10 @@ CONTEXT_INPUT_HARD_GATE_FIELDS = {
     "structural_margin_bytes",
     "conservative_token_upper_bound",
 }
-CONTEXT_INPUT_MAXIMUM_TOKENS = 325_000
 CONTEXT_INPUT_REASON_RE = re.compile(r"[A-Z][A-Z0-9_]{0,159}\Z")
 OAUTH_PROVIDER_USAGE_SCHEMA = "PMW_PI_OAUTH_PROVIDER_USAGE_ACCOUNTING_1"
 OAUTH_PROVIDER_USAGE_AUTHORITY = "OPENAI_CODEX_PROVIDER_REPORTED_USAGE"
-OAUTH_PROVIDER_USAGE_PROOF_SCHEMA = "PMW_CONTEXT_PROVIDER_USAGE_PROOF_1"
+OAUTH_PROVIDER_USAGE_PROOF_SCHEMA = "PMW_CONTEXT_PROVIDER_USAGE_PROOF_2"
 OAUTH_PROVIDER_USAGE_PROOF_ENTRY_TYPE = "pmw-context-provider-usage-proof"
 
 
@@ -546,8 +545,8 @@ class PiSessionConfig:
     context_window_tokens: int
     maximum_output_tokens: int
     context_thresholds: ContextThresholds
-    context_capability_trusted: bool
-    context_capability_receipt: FilePin | None
+    context_authority_trusted: bool
+    context_authority: FilePin | None
     pi_config_dir: Path
     workspace: Path
     session_dir: Path
@@ -678,12 +677,10 @@ class PiSessionConfig:
             not self.settings.owner_only
             or not self.credential.owner_only
             or any(not pin.owner_only for pin in self.models)
-            or (
-                self.context_capability_receipt is not None
-                and not self.context_capability_receipt.owner_only
-            )
         ):
-            raise ValueError("settings, model, credential, and capability pins must be owner-held")
+            raise ValueError("settings, model, and credential pins must be owner-held")
+        if self.context_authority is not None and self.context_authority.owner_only:
+            raise ValueError("context authority must be a non-owner-only regular file pin")
         if tuple(sorted(set(self.expected_tool_names))) != self.expected_tool_names:
             raise ValueError("tool names must be sorted and unique")
         if not self.expected_tool_names:
@@ -751,10 +748,10 @@ class PiSessionConfig:
             raise ValueError("provider request cap is below the structural upper bound")
         if self.context_thresholds.hard_stop_tokens > self.context_window_tokens:
             raise ValueError("context thresholds exceed configured window")
-        if self.context_capability_trusted and self.context_capability_receipt is None:
-            raise ValueError("trusted context capability requires a pinned receipt")
-        if not self.context_capability_trusted and self.context_capability_receipt is not None:
-            raise ValueError("untrusted context capability cannot carry a trusted receipt pin")
+        if self.context_authority_trusted and self.context_authority is None:
+            raise ValueError("trusted context authority requires a pinned authority")
+        if not self.context_authority_trusted and self.context_authority is not None:
+            raise ValueError("untrusted context authority cannot carry an authority pin")
         if (
             self.s0_phase_timeout_seconds <= 0
             or self.s1_phase_timeout_seconds <= 0
@@ -852,8 +849,8 @@ class PiSessionConfig:
                 != self.expected_tool_allowlist_sha256
             ):
                 raise ValueError("tool allowlist drift")
-            if self.context_capability_receipt is not None:
-                self.context_capability_receipt.verify()
+            if self.context_authority is not None:
+                self.context_authority.verify()
             if any(
                 (self.workspace / relative).exists()
                 for relative in (".pi/settings.json", ".pi/models.json", ".pi/auth.json")
@@ -1402,6 +1399,8 @@ def _provider_failure(frame: Mapping[str, object]) -> RpcFailure | None:
 
 def _context_input_hard_gate(
     frame: Mapping[str, object],
+    *,
+    hard_stop_tokens: int,
 ) -> dict[str, object] | None:
     """Parse the extension's fail-closed input gate evidence.
 
@@ -1439,7 +1438,7 @@ def _context_input_hard_gate(
         }
         or type(reason) is not str
         or CONTEXT_INPUT_REASON_RE.fullmatch(reason) is None
-        or data.get("maximum_input_tokens") != CONTEXT_INPUT_MAXIMUM_TOKENS
+        or data.get("maximum_input_tokens") != hard_stop_tokens
         or data.get("structural_margin_bytes") is not None
         or (observed is not None and (type(observed) is not int or observed < 0))
         or (
@@ -1455,14 +1454,14 @@ def _context_input_hard_gate(
             and reason == "CONSERVATIVE_CONTEXT_ESTIMATE_LIMIT_REACHED"
             and observed is None
             and type(upper_bound) is int
-            and upper_bound >= CONTEXT_INPUT_MAXIMUM_TOKENS
+            and upper_bound >= hard_stop_tokens
         )
         provider_limit = (
             stage == "PROVIDER_USAGE"
             and reason == "PROVIDER_REPORTED_INPUT_LIMIT_REACHED"
             and observed is None
             and type(upper_bound) is int
-            and upper_bound >= CONTEXT_INPUT_MAXIMUM_TOKENS
+            and upper_bound >= hard_stop_tokens
         )
         if not estimated_limit and not provider_limit:
             raise RpcFailure("CONTEXT_UNTRUSTED", "hard gate stop semantics")
@@ -2216,7 +2215,12 @@ class PersistentPiSession:
             self._record_event(frame, phase=phase)
             event_type = str(frame["type"])
             try:
-                context_input_gate = _context_input_hard_gate(frame)
+                context_input_gate = _context_input_hard_gate(
+                    frame,
+                    hard_stop_tokens=(
+                        self.config.context_thresholds.hard_stop_tokens
+                    ),
+                )
             except RpcFailure:
                 self._context_input_hard_gate = {
                     "schema": "PMW_CONTEXT_INPUT_HARD_GATE_HOST_OBSERVATION_1",
@@ -2504,14 +2508,14 @@ class PersistentPiSession:
             status = classify_context(
                 used_tokens=used,
                 context_window_tokens=window,
-                capability_receipt_trusted=self.config.context_capability_trusted,
+                context_authority_trusted=self.config.context_authority_trusted,
                 thresholds=self.config.context_thresholds,
             )
             observation = ContextObservation(
                 status,
                 used,
                 window,
-                self.config.context_capability_trusted,
+                self.config.context_authority_trusted,
                 self.config.context_thresholds,
             )
         except (RpcFailure, ValueError, TypeError):
@@ -2692,7 +2696,9 @@ class PersistentPiSession:
                 "pre_generation_estimate_hook": "before_provider_request",
                 "post_response_usage_hook": "message_end",
                 "measurement_authority": OAUTH_PROVIDER_USAGE_AUTHORITY,
-                "operational_maximum_input_tokens": CONTEXT_INPUT_MAXIMUM_TOKENS,
+                "operational_maximum_input_tokens": (
+                    self.config.context_thresholds.hard_stop_tokens
+                ),
                 "independent_input_count_request": False,
             },
             "provider_transport_audit_path": str(
@@ -2704,11 +2710,12 @@ class PersistentPiSession:
             },
             "life_wall_timeout_seconds": self.config.life_wall_timeout_seconds,
             "life_wall_clock_basis": "MONOTONIC_ACROSS_S0_BARRIER_AND_S1",
-            "context_capability_receipt_sha256": (
-                self.config.context_capability_receipt.sha256
-                if self.config.context_capability_receipt is not None
+            "context_authority_sha256": (
+                self.config.context_authority.sha256
+                if self.config.context_authority is not None
                 else None
             ),
+            "context_authority_trusted": self.config.context_authority_trusted,
             "provider": self.config.provider,
             "api": self.config.api,
             "base_url": self.config.base_url.rstrip("/"),

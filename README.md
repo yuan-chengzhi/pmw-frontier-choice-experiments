@@ -1,4 +1,4 @@
-# PMW Frontier Choice v3 (account OAuth)
+# PMW Frontier Choice M02 v7 (official-context account OAuth)
 
 This is the launch-gated campaign for a real multi-problem mathematical
 research experiment. Four persistent Pi research lives will independently
@@ -44,42 +44,35 @@ model, provider canary, C0/M01 life, or M02 life. Every eligible target has a fr
 offline verifier path. The three audited targets additionally retain their
 independent verifier/red-team apparatus receipts; passing the other eleven
 paths does not upgrade them to that tier.
-Launch remains fail-closed until a separately consented real Pi canary succeeds
-through the existing `openai-codex` account-OAuth route, a derived
-context-safety manifest is bound to that receipt, the isolated SSE profile and
-long-valid owner-held OAuth identity remain digest-stable, and explicit
-treatment account-use consent/authorization pass. No API key is used or requested.
-The canary itself uses a fresh owner-only empty cwd, rejects campaign-local
-`.pi`, and pins the actual Node binary, Pi installation tree, `models.json`,
-and `models-store.json`. A dedicated no-tool audit extension records exactly
-one logical provider request/response and every raw Undici dispatch; its
-query-redacted 0600 JSONL is retained and revalidated before launch. For M02,
-the v6 audit additionally requires literal `reasoning.effort=max` on the
-actual final pre-dispatch payload. Admission
-requires exactly one target POST create/send/2xx lifecycle. One to eight exact
-`127.0.0.1:7890 -> chatgpt.com:443` CONNECT requests are counted separately as
-proxy plumbing; any other application request, including OAuth refresh, fails.
-The consumed v2 failure, valid v3 PASS evidence, readiness false-negative, and
-non-destructive v4 apparatus revision are recorded in
-[`docs/CANARY-INCIDENT-2026-08-15.md`](docs/CANARY-INCIDENT-2026-08-15.md).
-The separately authorized v5 attempt proved that literal provider `ultra`
-reached the request but received HTTP 400; it was not retried and did not
-authorize M02. Its evidence boundary is recorded in
-[`docs/M02-V5-ULTRA-CANARY-FAILURE-2026-08-15.md`](docs/M02-V5-ULTRA-CANARY-FAILURE-2026-08-15.md).
+Launch remains fail-closed until the tracked official model-spec authority,
+derived context-safety policy, exact isolated Pi runtime, long-valid owner-held
+OAuth identity, and explicit treatment account-use consent/authorization all
+agree. No API key is used or requested. The public OpenAI model catalog fixes
+the treatment configuration at a 1,050,000-token context window, at most
+922,000 input tokens, and at most 128,000 output tokens. This is deliberately
+recorded as a catalog declaration, not as a pre-launch observation that the
+ChatGPT account route accepts the full capacity. The user has chosen to skip a
+new capacity canary; billing consent must acknowledge that unobserved-route
+risk explicitly. Historical canary incidents remain archived in
+[`docs/CANARY-INCIDENT-2026-08-15.md`](docs/CANARY-INCIDENT-2026-08-15.md) and
+[`docs/M02-V5-ULTRA-CANARY-FAILURE-2026-08-15.md`](docs/M02-V5-ULTRA-CANARY-FAILURE-2026-08-15.md),
+but their receipts are not launch authority for this version.
 
-The OAuth backend does not expose the direct API's `/responses/input_tokens`
-preflight endpoint. Before each generation, the Pi extension freezes the
-projected messages and blocks at 325,000 using Pi's heuristic current-context
-estimate plus a first-request UTF-8-byte upper bound for the outgoing system
-prompt/tool surface. After each response it
-records the `openai-codex` provider-reported usage and binds it to the same
-request. Generation attempts have a durable 516-per-life pre-dispatch ledger
+The account route does not expose an exact request-token preflight endpoint.
+Before each generation, the Pi extension freezes the projected messages and
+blocks when its conservative input upper bound reaches 922,000. The first
+request is bounded by the complete final provider-payload UTF-8 length plus
+fixed/per-item framing margins. After a valid response, later requests use the
+provider-reported full-input count and prior output count as a baseline/reserve,
+then add the UTF-8 bytes and margins of the exact monotonically appended input
+suffix. Rewritten history or a provider count above the pre-dispatch bound
+fails closed. Generation attempts have a durable 516-per-life pre-dispatch ledger
 and no retries: C0 authorizes at most 516 attempts, while either four-life M01
-or M02 authorizes at most 2,064 total. A successful 345k--355k canary establishes only an observed lower
-bound; neither that result nor the 372k configured catalog value is represented
-as a stable backend hard limit. The configured 128k maximum-output value is
-runtime/catalog identity only: the OAuth adapter does not guarantee it as a
-provider request cap, and output usage is checked post-response. Workspace
+or M02 authorizes at most 2,064 total. Soft landing occurs at 794,000 and
+858,000; these are checkpoint/finalization points, not smaller context caps.
+The configured 128k maximum-output value is runtime/catalog identity: the OAuth
+adapter does not guarantee it as a provider request cap, and output usage is
+checked post-response. Workspace
 limits are authorization-bound, and
 clean settlement also requires intact artifact, long-job, verifier, workspace,
 OAuth-usage, and detached-process cleanup evidence.
@@ -109,14 +102,14 @@ continues to reject every non-frozen symlink. Thus compiler lock-link churn is
 not reclassified as research evidence and cannot weaken workspace policy.
 
 Because this changes the extension tree, tool surface, runtime manifest and
-authorization schema, the receipt used for M01—including its v4 OAuth canary
-receipt—cannot authorize M02. M02 keeps Pi's public thinking setting at `max`
+authorization schema, no M01 or historical canary receipt can authorize M02.
+M02 keeps Pi's public thinking setting at `max`
 and pins an explicit `max`-to-`max` identity map in the isolated profile; that
 configuration is not treated as a backend capability claim. A launch requires
-a clean committed M02 apparatus, a separately consented fresh v6 OAuth canary whose actual
-pre-dispatch payload is observed with literal `reasoning.effort=max`, a new
-PASS receipt, and newly derived safety and treatment authorization. None is
-generated automatically by the implementation or its offline tests.
+a clean committed M02 apparatus, the tracked official-context authority and
+safety policy, an exact Pi runtime binding, and new treatment-specific billing
+consent and authorization. None is generated automatically by implementation
+or offline tests.
 
 The concrete M01 failure modes and the non-retroactive M02 repairs are recorded
 in [docs/M01-TO-M02-APPARATUS-FIXES.md](docs/M01-TO-M02-APPARATUS-FIXES.md).
@@ -139,7 +132,7 @@ status, novelty, or Lean closure. Results are kept separate by evidence tier,
 closure mechanism, and claim scope rather than summed into a “problems solved”
 number.
 
-In this v3 portfolio, all fourteen current `TARGET_CANDIDATE` closure paths are
+In this v4 portfolio, all fourteen current `TARGET_CANDIDATE` closure paths are
 the frozen executable verifiers. The six `proof_assistant` labels mean that a
 pinned upstream Lean statement exists; they do not create a Lean-root
 admission path here. Agent-written Lean remains valuable auxiliary research,
@@ -157,16 +150,18 @@ These commands make no model call:
 make check
 python3 scripts/verifier_preflight.py
 python3 scripts/readiness.py --apparatus-only
-python3 scripts/context_canary.py consent-template
+python3 scripts/experiment.py consent-template M02
 ```
 
 The consent template defaults its account-use acknowledgement to `false` and
 binds the currently committed runtime pins; printing it neither persists
 authority nor contacts the provider.
 
-`scripts/context_canary.py execute` and `scripts/experiment.py run` are the
-only charged entrypoints. Both require owner-held consent plus an exact
-one-shot confirmation. There is no retry or replacement command.
+For this v7 treatment, `scripts/experiment.py run M02` is the only active
+charged entrypoint. It requires owner-held consent, launch authorization, and
+an exact one-shot confirmation. The historical `context_canary.py` entrypoint
+is not v7 launch authority and is not part of the current procedure. There is
+no retry or replacement command.
 
 ## Treatments
 

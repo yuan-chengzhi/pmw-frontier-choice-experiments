@@ -143,7 +143,7 @@ Object.assign(process.env, {
   PMW_TOOL_OUTPUT_READ_MAXIMUM_BYTES: "16384",
   PMW_TOOL_RESULT_CONTEXT_MAXIMUM_BYTES: "32768",
   PMW_TOOL_RESULT_CONTEXT_RESERVE_TOKENS: "8192",
-  PMW_TOOL_RESULT_HARD_STOP_TOKENS: "325000",
+  PMW_TOOL_RESULT_HARD_STOP_TOKENS: "922000",
   PMW_WORKSPACE_MAXIMUM_FILE_BYTES: "67108864",
   PMW_TOOL_OUTPUT_DIR: join(workspace, ".pmw-tool-output"),
   PMW_TOOL_OUTPUT_AUDIT_PATH: join(workspace, "..", "tool-output-capture.jsonl"),
@@ -238,81 +238,82 @@ process.stdout.write(JSON.stringify({ordinaryError, first:JSON.parse(first.conte
                 },
                 input=r"""
 import { createHash } from "node:crypto";
-import { fstatSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { fstatSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const [extensionPath, contextExtensionPath, leanExtensionPath, piPackage, workspace, runtimeCache, tokenPath, allowlist] = process.argv.slice(2);
 const tokenFd = openSync(tokenPath, "r");
-const contextReceiptPath = join(workspace, "context-receipt.json");
-const contextReceipt = JSON.stringify({
-  schema: "PMW_PI_CONTEXT_CAPABILITY_PROBE_6",
-  status: "PASS",
-  capability: "OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_MAX_EFFORT",
-  provider: "openai-codex",
-  model: "gpt-5.6-sol",
-  api: "openai-codex-responses",
-  base_url: "https://chatgpt.com/backend-api",
-  auth_type: "oauth",
-  configured_context_window_tokens: 372000,
-  operational_input_cap_tokens: 325000,
-  probe_thinking_level: "max",
-  thinking_level_mapping: "PI_MAX_TO_PROVIDER_MAX_IDENTITY",
-  observed_input_tokens: 350000,
-  provider_reported_output_tokens: 3,
-  provider_reported_total_tokens: 350003,
-  posthoc_output_token_limit: 512,
-  posthoc_output_token_limit_passed: true,
-  generation_transport: "PI_RPC_OPENAI_CODEX_OAUTH_SSE",
-  measurement_authority: "OPENAI_CODEX_PROVIDER_REPORTED_USAGE",
-  claim_scope: "OBSERVED_ACCEPTED_INPUT_LOWER_BOUND_ONLY",
-  one_million_context_claimed: false,
-  all_sentinels_exact: true,
-  sentinel_count: 3,
-  input_token_count_request_count: 0,
-  model_call_count: 1,
-  provider_response_count: 1,
-  retry_count: 0,
-  tool_call_count: 0,
-  oauth_refresh_during_canary: false,
-  automatic_compaction: false,
-  session_reuse: false,
-  isolated_owner_only_cwd: true,
-  campaign_project_pi_absent: true,
-  transport_audit_schema: "PMW_CANARY_TRANSPORT_AUDIT_EVENT_4",
-  node_file_sha256: "a".repeat(64),
-  pi_installation_tree_sha256: "b".repeat(64),
-  pi_models_sha256: "c".repeat(64),
-  pi_models_store_sha256: "d".repeat(64),
-  transport_audit_extension_sha256: "e".repeat(64),
-  transport_audit_sha256: "f".repeat(64),
-  before_provider_request_count: 1,
-  provider_reasoning_effort: "max",
-  provider_reasoning_effort_validated: true,
-  after_provider_response_count: 1,
-  raw_http_event_count: 7,
-  raw_http_request_count: 3,
-  provider_application_request_count: 1,
-  provider_application_send_headers_count: 1,
-  provider_application_response_headers_count: 1,
-  provider_application_response_status: 200,
-  provider_application_post_response_error_count: 0,
-  provider_application_method: "POST",
-  provider_application_origin: "https://chatgpt.com",
-  provider_application_path: "/backend-api/codex/responses",
-  proxy_connect_request_count: 2,
-  proxy_connect_send_headers_count: 2,
-  proxy_connect_response_headers_count: 0,
-  proxy_connect_request_error_count: 0,
-  proxy_connect_request_maximum: 8,
-  proxy_connect_method: "CONNECT",
-  proxy_connect_origin: "http://127.0.0.1:7890",
-  proxy_connect_path: "chatgpt.com:443",
-  disallowed_raw_http_request_count: 0,
-  campaign_state_unchanged: true,
+const claimScope = "PUBLIC_OPENAI_MODEL_CATALOG_DECLARATION_NOT_CHATGPT_ACCOUNT_OAUTH_ROUTE_ACCEPTANCE";
+const snapshotDirectory = join(workspace, "evidence", "openai-model-spec");
+const policyDirectory = join(workspace, "policy");
+mkdirSync(snapshotDirectory, {recursive: true});
+mkdirSync(policyDirectory, {recursive: true});
+const contextSnapshotPath = join(snapshotDirectory, "gpt-5.6-sol-2026-08-15.json");
+const contextSnapshot = JSON.stringify({
+  schema: "PMW_OPENAI_OFFICIAL_MODEL_SPEC_SNAPSHOT_1",
+  publisher: "OpenAI",
+  source_url: "https://developers.openai.com/api/docs/models/gpt-5.6-sol",
+  retrieved_on: "2026-08-15",
+  model_id: "gpt-5.6-sol",
+  limits: {
+    context_window_tokens: 1050000,
+    maximum_input_tokens: 922000,
+    maximum_output_tokens: 128000,
+  },
+  supported_reasoning_efforts: ["none", "low", "medium", "high", "xhigh", "max"],
+  claim_scope: claimScope,
 });
-writeFileSync(contextReceiptPath, contextReceipt, {encoding: "utf8", mode: 0o600});
-const contextReceiptSha256 = createHash("sha256").update(contextReceipt, "utf8").digest("hex");
+writeFileSync(contextSnapshotPath, contextSnapshot, {encoding: "utf8"});
+const contextSnapshotSha256 = createHash("sha256")
+  .update(contextSnapshot, "utf8").digest("hex");
+const contextAuthorityPath = join(policyDirectory, "context-authority.json");
+const contextAuthority = JSON.stringify({
+  schema: "PMW_CONTEXT_AUTHORITY_1",
+  authority_kind: "OPENAI_PUBLIC_MODEL_CATALOG_SPEC",
+  catalog_snapshot: {
+    path: "evidence/openai-model-spec/gpt-5.6-sol-2026-08-15.json",
+    sha256: contextSnapshotSha256,
+  },
+  claim_scope: claimScope,
+  model: {
+    publisher: "OpenAI",
+    model_id: "gpt-5.6-sol",
+    limits: {
+      context_window_tokens: 1050000,
+      maximum_input_tokens: 922000,
+      maximum_output_tokens: 128000,
+    },
+    required_reasoning_effort: "max",
+  },
+  route_capacity: {
+    route: "CHATGPT_ACCOUNT_OAUTH_OPENAI_CODEX_RESPONSES",
+    capacity_canary_required: false,
+    capacity_canary_observed: false,
+    acceptance_claimed: false,
+    risk_disposition: "EXPLICIT_LAUNCH_CONSENT_REQUIRED",
+  },
+});
+writeFileSync(contextAuthorityPath, contextAuthority, {encoding: "utf8"});
+const contextAuthoritySha256 = createHash("sha256")
+  .update(contextAuthority, "utf8").digest("hex");
+const contextSafetyPath = join(policyDirectory, "context-safety.json");
+const contextSafety = JSON.stringify({
+  schema: "PMW_CONTEXT_SAFETY_MANIFEST_2",
+  context_authority: {
+    path: "policy/context-authority.json",
+    sha256: contextAuthoritySha256,
+  },
+  threshold_derivation: "CHECKPOINT_INPUT_MINUS_MAX_OUTPUT_FINALIZE_INPUT_MINUS_HALF_MAX_OUTPUT_HARD_MAX_INPUT",
+  thresholds: {
+    checkpoint_tokens: 794000,
+    finalize_tokens: 858000,
+    hard_stop_tokens: 922000,
+  },
+});
+writeFileSync(contextSafetyPath, contextSafety, {encoding: "utf8"});
+const contextSafetySha256 = createHash("sha256")
+  .update(contextSafety, "utf8").digest("hex");
 const authPath = join(workspace, "auth.json");
 const authBytes = JSON.stringify({"openai-codex": {
   type: "oauth", access: "fixture-access", refresh: "fixture-refresh",
@@ -344,17 +345,15 @@ Object.assign(process.env, {
   PMW_TOOL_OUTPUT_READ_MAXIMUM_BYTES: "16384",
   PMW_TOOL_RESULT_CONTEXT_MAXIMUM_BYTES: "32768",
   PMW_TOOL_RESULT_CONTEXT_RESERVE_TOKENS: "8192",
-  PMW_TOOL_RESULT_HARD_STOP_TOKENS: "325000",
+  PMW_TOOL_RESULT_HARD_STOP_TOKENS: "922000",
   PMW_WORKSPACE_MAXIMUM_FILE_BYTES: "67108864",
   PMW_TOOL_OUTPUT_DIR: join(workspace, ".pmw-tool-output"),
   PMW_TOOL_OUTPUT_AUDIT_PATH: join(workspace, "..", "tool-output-capture.jsonl"),
   PMW_REMOTE_ACTION_DEADLINES_JSON: process.env.PMW_TEST_REMOTE_DEADLINES,
-  PMW_CONTEXT_CHECKPOINT_TOKENS: "280000",
-  PMW_CONTEXT_FINALIZE_TOKENS: "300000",
-  PMW_CONTEXT_HARD_STOP_TOKENS: "325000",
-  PMW_CONTEXT_CAPABILITY_RECEIPT_PATH: contextReceiptPath,
-  PMW_CONTEXT_CAPABILITY_RECEIPT_SHA256: contextReceiptSha256,
-  PMW_CONTEXT_EXPECTED_CAPABILITY: "OAUTH_CODEX_345K_INPUT_ACCEPTED_WITH_LITERAL_MAX_EFFORT",
+  PMW_CONTEXT_SAFETY_MANIFEST: contextSafetyPath,
+  PMW_CONTEXT_SAFETY_MANIFEST_SHA256: contextSafetySha256,
+  PMW_CONTEXT_AUTHORITY_PATH: contextAuthorityPath,
+  PMW_CONTEXT_AUTHORITY_SHA256: contextAuthoritySha256,
   PMW_LIFE_ID: "contract-life",
   PMW_CAMPAIGN_ID: "contract-campaign",
   PMW_PROVIDER_TRANSPORT_AUDIT_PATH: join(workspace, "provider-transport.jsonl"),
@@ -486,7 +485,7 @@ extensionRunner.bindCore({
   abort: () => { runnerAbortCount += 1; },
   hasPendingMessages: () => false,
   shutdown: () => {},
-  getContextUsage: () => ({tokens: 325000, contextWindow: 372000, percent: 87.36}),
+  getContextUsage: () => ({tokens: 922000, contextWindow: 1050000, percent: 87.81}),
   compact: () => {},
   getSystemPrompt: () => "fixed system prompt",
 });
@@ -719,10 +718,14 @@ process.stdout.write(JSON.stringify({
     def test_exact_surface_and_zero_model_load_contract(self) -> None:
         context_source = CONTEXT_EXTENSION.read_text(encoding="utf-8")
         self.assertIn(
-            'const CAMPAIGN_SCHEMA = "PMW_FRONTIER_CHOICE_CAMPAIGN_4";',
+            'const SAFETY_SCHEMA = "PMW_CONTEXT_SAFETY_MANIFEST_2";',
             context_source,
         )
-        self.assertNotIn("PMW_FRONTIER_CHOICE_CAMPAIGN_1", context_source)
+        self.assertIn(
+            'const AUTHORITY_SCHEMA = "PMW_CONTEXT_AUTHORITY_1";',
+            context_source,
+        )
+        self.assertNotIn("PMW_PI_CONTEXT_CAPABILITY_PROBE", context_source)
         result = self.run_probe()
         self.assertEqual(
             result["extensionOrder"],

@@ -18,7 +18,7 @@
     "targets"
   ],
   "properties": {
-    "schema": {"const": "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_3"},
+    "schema": {"const": "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_4"},
     "campaign_id": {"type": "string", "minLength": 1, "maxLength": 160},
     "source": {
       "type": "object",
@@ -49,7 +49,7 @@
       }
     },
     "selection_stage": {"const": "experimental_eligible"},
-    "projection_policy": {"const": "EXPERIMENTAL_ELIGIBLE_AGENT_NEUTRAL_V3_OAUTH"},
+    "projection_policy": {"const": "EXPERIMENTAL_ELIGIBLE_AGENT_NEUTRAL_V4_OFFICIAL_CONTEXT"},
     "ordering": {"const": "TARGET_ID_ASCENDING"},
     "excluded_fields": {
       "type": "array",
@@ -294,10 +294,10 @@
           "additionalProperties": false,
           "required": ["context_tokens", "host_context_steers", "host_phase_prompts", "input_tokens_per_provider_request", "output_tokens_per_provider_request", "provider_request_attempts", "tool_calls", "verifier_calls", "wall_ms"],
           "properties": {
-            "context_tokens": {"const": 372000},
+            "context_tokens": {"const": 1050000},
             "host_context_steers": {"const": 2},
             "host_phase_prompts": {"const": 2},
-            "input_tokens_per_provider_request": {"const": 325000},
+            "input_tokens_per_provider_request": {"const": 922000},
             "output_tokens_per_provider_request": {"const": 128000},
             "provider_request_attempts": {"const": 516},
             "tool_calls": {"const": 512},
@@ -309,15 +309,16 @@
         "retain_failures": {"const": true},
         "stop_conditions": {
           "type": "array",
-          "minItems": 10,
-          "maxItems": 10,
+          "minItems": 11,
+          "maxItems": 11,
           "prefixItems": [
             {"const": "Each life uses exactly one persistent Pi RPC session with at most two host-issued phase prompts: S0 then S1; these prompts are not a count of provider requests."},
             {"const": "Actual provider-request attempts include tool-result and host-steering continuations, are counted separately, and stop at 516 per life."},
             {"const": "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled."},
             {"const": "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first."},
             {"const": "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first."},
-            {"const": "The host aborts before another provider request when trusted Pi context usage reaches the 325,000-token operational gate; the configured 372,000-token catalog value is not claimed as a backend hard limit."},
+            {"const": "The host aborts before another provider request whenever trusted Pi context plus a conservative pending-result bound cannot prove that input remains below the 922,000-token operational gate; the configured context window is 1,050,000 tokens."},
+            {"const": "The 1,050,000/922,000/128,000 limits are bound to a frozen OpenAI public model-catalog snapshot and are a treatment configuration, not a pre-launch observation that the ChatGPT account route accepts the full capacity."},
             {"const": "The Pi runtime catalog advertises a 128,000-token maximum output value, but the OAuth adapter does not enforce it as a provider request cap; provider-reported output is recorded after each response, and the complete life may invoke its target verifier at most 8 times."},
             {"const": "No automatic retry, replacement life, context compaction, or host-authored summary is permitted."},
             {"const": "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection."},

@@ -3,11 +3,10 @@ from __future__ import annotations
 import importlib.util
 import json
 from pathlib import Path
-import tempfile
 import unittest
 from unittest import mock
 
-from host.context_canary import APPARATUS_PATHS, context_apparatus_sha256
+from host.context_authority import ContextAuthorityError
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,24 +19,35 @@ SPEC.loader.exec_module(readiness)
 
 
 class ReadinessTests(unittest.TestCase):
-    def test_readiness_reuses_the_canonical_canary_apparatus_set(self) -> None:
-        self.assertEqual(
-            tuple(
-                path.relative_to(ROOT).as_posix()
-                for path in readiness.CONTEXT_APPARATUS_PATHS
-            ),
-            APPARATUS_PATHS,
+    def test_readiness_uses_official_context_authority_without_canary(self) -> None:
+        manifest = readiness.load_json(ROOT / "campaign.json")
+        blockers: list[dict[str, str]] = []
+        authority_present, safety_present = readiness._context_authority(
+            manifest, blockers
         )
-        self.assertEqual(
-            readiness.context_apparatus_sha256(),
-            context_apparatus_sha256(ROOT),
-        )
+        self.assertTrue(authority_present)
+        self.assertTrue(safety_present)
+        self.assertEqual(blockers, [])
+
+        source = (ROOT / "scripts" / "readiness.py").read_text(encoding="utf-8")
+        for legacy in (
+            "host.context_canary",
+            "host.context_probe",
+            "context_capability_receipt_path",
+            "context_capability_attempt_path",
+            "context_canary_transport_audit_path",
+        ):
+            with self.subTest(legacy=legacy):
+                self.assertNotIn(legacy, source)
 
     def test_every_tracked_contract_json_parses(self) -> None:
         manifest = readiness.load_json(ROOT / "campaign.json")
         paths = [
             ROOT / "campaign.json",
             ROOT / manifest["portfolio"]["projection_path"],
+            ROOT / manifest["runtime"]["context_authority_path"],
+            ROOT / manifest["runtime"]["context_safety_manifest_path"],
+            ROOT / "evidence/openai-model-spec/gpt-5.6-sol-2026-08-15.json",
         ]
         paths.extend(sorted((ROOT / "schemas").glob("*.json")))
         for path in paths:
@@ -47,6 +57,7 @@ class ReadinessTests(unittest.TestCase):
 
     def test_readiness_has_exact_frozen_blockers(self) -> None:
         report = readiness.audit()
+        self.assertEqual(report["schema"], "PMW_FRONTIER_READINESS_REPORT_5")
         self.assertEqual(report["status"], "BLOCKED")
         self.assertTrue(report["zero_model_calls"])
         self.assertTrue(report["zero_network_calls"])
@@ -64,8 +75,8 @@ class ReadinessTests(unittest.TestCase):
             report["experimental_passing_candidate_claim_ceiling"],
             "EXACT_FROZEN_PREDICATE_ACCEPTED_NOT_STRICT_RESEARCH_CONCLUSION",
         )
-        self.assertFalse(report["context_capability_receipt_present"])
-        self.assertFalse(report["context_safety_manifest_present"])
+        self.assertTrue(report["context_authority_present"])
+        self.assertTrue(report["context_safety_manifest_present"])
         self.assertFalse(report["launch_authorization_ready"])
         self.assertTrue(report["source_pins_verified"])
         self.assertTrue(report["compute_kit_ready"])
@@ -80,40 +91,45 @@ class ReadinessTests(unittest.TestCase):
             readiness.EXPECTED_CURRENT_BLOCKERS,
         )
 
-    def test_handwritten_minimal_context_receipt_is_rejected(self) -> None:
-        forged = {
-            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_1",
-            "status": "PASS",
-            "capability": "OAUTH_CODEX_345K_SERVER_OBSERVED_INPUT_ACCEPTED",
-            "provider": "openai-codex",
-            "api": "openai-codex-responses",
-            "configured_context_window_tokens": 372_000,
-            "operational_input_cap_tokens": 325_000,
-            "observed_input_tokens": 350_000,
-            "claim_scope": "OBSERVED_ACCEPTED_INPUT_LOWER_BOUND_ONLY",
-            "one_million_context_claimed": False,
-            "all_sentinels_exact": True,
-            "input_token_count_request_count": 0,
-            "retry_count": 0,
-            "tool_call_count": 0,
-            "automatic_compaction": False,
-            "session_reuse": False,
-        }
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "context-capability-probe-v6.json"
-            path.write_text(json.dumps(forged), encoding="utf-8")
-            manifest = readiness.load_json(ROOT / "campaign.json")
-            manifest["runtime"]["context_capability_receipt_path"] = str(path)
-            blockers: list[dict[str, str]] = []
-            self.assertFalse(readiness._context_receipt(manifest, blockers))
-        self.assertEqual(blockers[0]["code"], "CONTEXT_CAPABILITY_RECEIPT_INVALID")
+    def test_context_authority_and_runtime_drift_fail_closed(self) -> None:
+        mutations = (
+            ("context_window_tokens", 1_049_999),
+            ("maximum_input_tokens", 921_999),
+            ("maximum_output_tokens", 127_999),
+            ("backend_capacity_canary_required", True),
+            ("backend_capacity_observed_before_launch", True),
+            ("required_context_authority", "UNREVIEWED_ROUTE_CLAIM"),
+        )
+        for field, replacement in mutations:
+            with self.subTest(field=field):
+                manifest = readiness.load_json(ROOT / "campaign.json")
+                manifest["runtime"][field] = replacement
+                blockers: list[dict[str, str]] = []
+                self.assertEqual(
+                    readiness._context_authority(manifest, blockers),
+                    (False, False),
+                )
+                self.assertEqual(blockers[0]["code"], "CONTEXT_AUTHORITY_INVALID")
+
+        manifest = readiness.load_json(ROOT / "campaign.json")
+        blockers = []
+        with mock.patch.object(
+            readiness,
+            "load_context_authority",
+            side_effect=ContextAuthorityError("hash drift"),
+        ):
+            self.assertEqual(
+                readiness._context_authority(manifest, blockers),
+                (False, False),
+            )
+        self.assertEqual(blockers[0]["code"], "CONTEXT_AUTHORITY_INVALID")
 
     def test_projection_is_complete_neutral_and_candidate_executable(self) -> None:
         manifest = readiness.load_json(ROOT / "campaign.json")
         projection = readiness.load_json(ROOT / manifest["portfolio"]["projection_path"])
         self.assertEqual(
             projection["schema"],
-            "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_3",
+            "PMW_NEUTRAL_EXPERIMENTAL_TARGET_PROJECTION_4",
         )
         self.assertEqual(projection["selection_stage"], "experimental_eligible")
         self.assertEqual(projection["eligible_target_count"], 14)

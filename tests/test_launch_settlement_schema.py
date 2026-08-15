@@ -31,7 +31,7 @@ class LaunchSettlementSchemaTests(unittest.TestCase):
         )
         self.assertEqual(
             self.schema["properties"]["schema"]["const"],
-            "PMW_FRONTIER_TREATMENT_SETTLEMENT_4",
+            "PMW_FRONTIER_TREATMENT_SETTLEMENT_5",
         )
         self.assertIn("coordination_accounting", self.schema["required"])
         coordination = self.schema["properties"]["coordination_accounting"]

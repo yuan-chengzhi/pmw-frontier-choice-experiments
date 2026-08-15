@@ -122,7 +122,7 @@ def _runtime_factory(spec: LaunchSpec):
     preflight = preflight_authorized_launch(spec)
     spec.run_root.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(spec.run_root.parent, 0o700)
-    context_safety = _pin(spec.context_safety_path, owner_only=True)
+    context_safety = _pin(spec.context_safety_path, owner_only=False)
     runtime_spec = RuntimeSetupSpec(
         campaign=GitSourcePin(ROOT.resolve(strict=True), preflight["campaign_git_head"]),
         run_root=spec.run_root,
