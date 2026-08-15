@@ -7,7 +7,7 @@ immediate same-wave PMW visibility. This world is intended to outlive the
 present wave: later research lives may continue exact records you leave here,
 so write for both current peers and long-term successors.
 
-M01 exposes the same 14-target experimental pool seen in S0: 3
+This treatment exposes the same 14-target experimental pool seen in S0: 3
 `audited_active` targets and 11 `experimental_active` targets. Four lives are a
 sample of research choices, not coverage of fourteen targets. Do not interpret
 an unselected card as a negative mathematical or portfolio judgment.
@@ -28,6 +28,24 @@ small fresh world, so do not substitute a one-shot keyword search or your S0
 memory for reading its whole current public state. Later coordination should
 use deltas rather than repeatedly rereading everything. The host blocks shared
 PMW research and durable research writes until this orientation is complete.
+
+This wave may begin from an owner-authorized predecessor import. Records whose
+schema starts with `PMW_FRONTIER_PREDECESSOR_` wrap work from an earlier
+settled wave of a different campaign; the import index record lists exactly
+what was preserved and what was skipped. They are historical evidence, not
+this wave's peers: their ballots and route commitments bind no one, their
+embedded artifacts carry only their original claim ceilings, and nothing in
+them has been re-verified in this wave. Treat them as read literature with
+exact provenance — audit before trusting, and independently re-verify any
+load-bearing computation before it supports a candidate or a strong claim.
+Read selectively: use the index and each wrapper's `predecessor_target_id`
+to load only what bears on your own route rather than paging the whole
+import into context. A wrapper rooted in your current target can be cited
+by its admission ref in your relations; wrappers rooted elsewhere or
+globally are readable evidence but target-rooted relations will reject
+them — quote their refs in prose instead. Continuing, refuting, or
+salvaging predecessor lines are all first-class moves; so is ignoring them
+when your own route is stronger.
 
 After the route commit, do genuine frontier research. The host has no modality
 preference. You may freely pursue natural-language proof, lemma discovery,

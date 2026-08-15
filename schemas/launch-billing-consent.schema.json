@@ -3,40 +3,125 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "schema", "campaign_id", "treatment", "authorization_kind",
-    "provider_profile", "campaign_git_head", "campaign_git_tree",
-    "manifest_sha256", "projection_sha256", "context_safety_sha256",
-    "context_authority_sha256", "pi_runtime_identity_sha256",
-    "credential_file_sha256", "account_id_sha256",
-    "oauth_expires_at_milliseconds", "life_ids",
-    "fixed_target_id", "budget", "acknowledges_openai_account_usage",
+    "schema",
+    "campaign_id",
+    "treatment",
+    "authorization_kind",
+    "provider_profile",
+    "campaign_git_head",
+    "campaign_git_tree",
+    "manifest_sha256",
+    "projection_sha256",
+    "context_safety_sha256",
+    "context_authority_sha256",
+    "pi_runtime_identity_sha256",
+    "credential_file_sha256",
+    "account_id_sha256",
+    "oauth_expires_at_milliseconds",
+    "life_ids",
+    "fixed_target_id",
+    "budget",
+    "acknowledges_openai_account_usage",
     "acknowledges_provider_request_attempt_budget",
     "acknowledges_unverified_account_route_capacity",
-    "issued_at", "expires_at"
+    "issued_at",
+    "expires_at"
   ],
   "properties": {
-    "schema": {"const": "PMW_FRONTIER_RESEARCH_ACCOUNT_CONSENT_6"},
-    "campaign_id": {"type": "string", "minLength": 1, "maxLength": 160},
-    "treatment": {"enum": ["C0", "M01", "M02"]},
-    "authorization_kind": {"enum": ["C0_ONE_LIFE_FIXED_TARGET_APPARATUS_CANARY", "M01_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH", "M02_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH"]},
-    "provider_profile": {"$ref": "launch-authorization.schema.json#/$defs/providerProfile"},
-    "campaign_git_head": {"$ref": "launch-authorization.schema.json#/$defs/commit"},
-    "campaign_git_tree": {"$ref": "launch-authorization.schema.json#/$defs/commit"},
-    "manifest_sha256": {"$ref": "launch-authorization.schema.json#/$defs/sha256"},
-    "projection_sha256": {"$ref": "launch-authorization.schema.json#/$defs/sha256"},
-    "context_safety_sha256": {"$ref": "launch-authorization.schema.json#/$defs/sha256"},
-    "context_authority_sha256": {"$ref": "launch-authorization.schema.json#/$defs/sha256"},
-    "pi_runtime_identity_sha256": {"$ref": "launch-authorization.schema.json#/$defs/sha256"},
-    "credential_file_sha256": {"$ref": "launch-authorization.schema.json#/$defs/sha256"},
-    "account_id_sha256": {"$ref": "launch-authorization.schema.json#/$defs/sha256"},
-    "oauth_expires_at_milliseconds": {"type": "integer", "minimum": 1},
-    "life_ids": {"type": "array", "minItems": 1, "maxItems": 4, "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,128}$"}},
-    "fixed_target_id": {"type": ["string", "null"], "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"},
-    "budget": {"$ref": "launch-authorization.schema.json#/$defs/budget"},
-    "acknowledges_openai_account_usage": {"const": true},
-    "acknowledges_provider_request_attempt_budget": {"const": true},
-    "acknowledges_unverified_account_route_capacity": {"const": true},
-    "issued_at": {"type": "string", "format": "date-time"},
-    "expires_at": {"type": "string", "format": "date-time"}
+    "schema": {
+      "const": "PMW_FRONTIER_RESEARCH_ACCOUNT_CONSENT_6"
+    },
+    "campaign_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160
+    },
+    "treatment": {
+      "enum": [
+        "C0",
+        "M01",
+        "M02",
+        "M03"
+      ]
+    },
+    "authorization_kind": {
+      "enum": [
+        "C0_ONE_LIFE_FIXED_TARGET_APPARATUS_CANARY",
+        "M01_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH",
+        "M02_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH",
+        "M03_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH"
+      ]
+    },
+    "provider_profile": {
+      "$ref": "launch-authorization.schema.json#/$defs/providerProfile"
+    },
+    "campaign_git_head": {
+      "$ref": "launch-authorization.schema.json#/$defs/commit"
+    },
+    "campaign_git_tree": {
+      "$ref": "launch-authorization.schema.json#/$defs/commit"
+    },
+    "manifest_sha256": {
+      "$ref": "launch-authorization.schema.json#/$defs/sha256"
+    },
+    "projection_sha256": {
+      "$ref": "launch-authorization.schema.json#/$defs/sha256"
+    },
+    "context_safety_sha256": {
+      "$ref": "launch-authorization.schema.json#/$defs/sha256"
+    },
+    "context_authority_sha256": {
+      "$ref": "launch-authorization.schema.json#/$defs/sha256"
+    },
+    "pi_runtime_identity_sha256": {
+      "$ref": "launch-authorization.schema.json#/$defs/sha256"
+    },
+    "credential_file_sha256": {
+      "$ref": "launch-authorization.schema.json#/$defs/sha256"
+    },
+    "account_id_sha256": {
+      "$ref": "launch-authorization.schema.json#/$defs/sha256"
+    },
+    "oauth_expires_at_milliseconds": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "life_ids": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9._-]{1,128}$"
+      }
+    },
+    "fixed_target_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"
+    },
+    "budget": {
+      "$ref": "launch-authorization.schema.json#/$defs/budget"
+    },
+    "acknowledges_openai_account_usage": {
+      "const": true
+    },
+    "acknowledges_provider_request_attempt_budget": {
+      "const": true
+    },
+    "acknowledges_unverified_account_route_capacity": {
+      "const": true
+    },
+    "issued_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "expires_at": {
+      "type": "string",
+      "format": "date-time"
+    }
   }
 }

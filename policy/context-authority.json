@@ -19,6 +19,13 @@
     "acceptance_claimed": false,
     "capacity_canary_observed": false,
     "capacity_canary_required": false,
+    "observed_route_evidence": {
+      "evidence_scope": "POINT_OBSERVATIONS_NOT_A_GUARANTEED_STABLE_CEILING",
+      "m02_last_accepted_provider_input_tokens": 367188,
+      "m02_next_request_rejected": "PROVIDER_REPORTED_INPUT_EXCEEDS_MODEL_CONTEXT_WINDOW",
+      "v6_canary_accepted_input_tokens": 345000
+    },
+    "operational_input_ceiling_tokens": 360000,
     "risk_disposition": "EXPLICIT_LAUNCH_CONSENT_REQUIRED",
     "route": "CHATGPT_ACCOUNT_OAUTH_OPENAI_CODEX_RESPONSES"
   },

@@ -327,7 +327,7 @@ class LaunchFixture:
                 "context_tokens": 1_050_000,
                 "host_context_steers": 2,
                 "host_phase_prompts": 2,
-                "input_tokens_per_provider_request": 922_000,
+                "input_tokens_per_provider_request": 360_000,
                 "output_tokens_per_provider_request": 128_000,
                 "provider_request_attempts": 516,
                 "tool_calls": 512,
@@ -489,7 +489,7 @@ class LaunchFixture:
                     "PRE_HTTP_PAYLOAD_VALIDATION_AND_PINNED_MAX_IDENTITY_PROFILE"
                 ),
                 "context_window_tokens": 1_050_000,
-                "maximum_input_tokens": 922_000,
+                "maximum_input_tokens": 360_000,
                 "pre_generation_context_gate_method": (
                     "FULL_PAYLOAD_THEN_PROVIDER_BASELINE_PLUS_MONOTONE_SUFFIX_BOUND"
                 ),
@@ -502,8 +502,8 @@ class LaunchFixture:
                 ),
                 "provider_request_output_cap_enforced": False,
                 "context_window_semantics": (
-                    "OPENAI_PUBLIC_MODEL_CATALOG_DECLARATION_APPLIED_AS_TREATMENT_"
-                    "CONFIG_NOT_CHATGPT_ACCOUNT_ROUTE_ACCEPTANCE"
+                    "OPENAI_PUBLIC_MODEL_CATALOG_DECLARATION_RECORDED_AS_IDENTITY_"
+                    "OPERATIONAL_INPUT_CEILING_FROM_MEASURED_ACCOUNT_ROUTE_EVIDENCE"
                 ),
                 "maximum_output_tokens": 128_000,
                 "maximum_artifact_bytes_per_submission": 67_108_864,
@@ -519,7 +519,7 @@ class LaunchFixture:
                 "maximum_output_read_slice_bytes": 16_384,
                 "maximum_output_read_tool_result_bytes": 32_768,
                 "tool_result_context_reserve_tokens": 8_192,
-                "tool_result_hard_stop_tokens": 922_000,
+                "tool_result_hard_stop_tokens": 360_000,
                 "tool_result_projection_stage": "BEFORE_SESSION_PERSISTENCE",
                 "tool_output_retention_scope": "LIFE_LOCAL_PROTECTED_WORKSPACE",
                 "tool_output_capture_audit": "APPEND_ONLY_HASH_CHAIN_OUTSIDE_WORKSPACE_EXACT_TERMINAL_RECONCILIATION",
@@ -528,6 +528,7 @@ class LaunchFixture:
                 "maximum_workspace_file_bytes": 67_108_864,
                 "maximum_workspace_depth": 256,
                 "workspace_audit_interval_milliseconds": 500,
+                "workspace_churn_policy": "NOFOLLOW_LIVE_BOUNDED_RETRY_RECORDED_CHURN_STRICT_SETTLEMENT_RESCAN",
                 "runtime_cache_root_scope": "LIFE_LOCAL_EXTERNAL_TO_AUDITED_WORKSPACE_AND_RUN_EVIDENCE",
                 "runtime_cache_churn_policy": "NOFOLLOW_FD_BOUND_BOUNDED_RETRY_CONSERVATIVE_ACCOUNTING",
                 "maximum_runtime_cache_total_bytes_per_life": 1_073_741_824,
@@ -733,9 +734,9 @@ class FakeConfig:
         self.thinking = "max"
         self.context_window_tokens = 1_050_000
         self.context_thresholds = SimpleNamespace(
-            checkpoint_tokens=794_000,
-            finalize_tokens=858_000,
-            hard_stop_tokens=922_000,
+            checkpoint_tokens=300_000,
+            finalize_tokens=330_000,
+            hard_stop_tokens=360_000,
         )
         self.context_authority_trusted = True
         self.context_authority = SimpleNamespace(
@@ -776,7 +777,7 @@ class FakeConfig:
             "PMW_MAXIMUM_RETAINED_TOOL_OUTPUT_BYTES_PER_LIFE": "67108864",
             "PMW_TOOL_RESULT_CONTEXT_MAXIMUM_BYTES": "32768",
             "PMW_TOOL_RESULT_CONTEXT_RESERVE_TOKENS": "8192",
-            "PMW_TOOL_RESULT_HARD_STOP_TOKENS": "922000",
+            "PMW_TOOL_RESULT_HARD_STOP_TOKENS": "360000",
             "PMW_TOOL_OUTPUT_READ_MAXIMUM_BYTES": "16384",
             "PMW_EXPECTED_PROVIDER_REASONING_EFFORT": "max",
             "PMW_CONTEXT_AUTHORITY_PATH": str(context_authority_path),
@@ -1600,14 +1601,14 @@ class FakeCoordinator:
             failed_life = next(iter(self.assembly.sessions))
             row = value["final_results"][failed_life]
             observation = row["oauth_provider_usage_observations"][0]
-            observation["provider_uncached_input_tokens"] = 922_000
-            observation["provider_input_tokens"] = 922_000
+            observation["provider_uncached_input_tokens"] = 360_000
+            observation["provider_input_tokens"] = 360_000
             observation["provider_total_tokens"] = (
-                922_000 + observation["provider_output_tokens"]
+                360_000 + observation["provider_output_tokens"]
             )
             row["oauth_provider_usage_accounting"][
                 "maximum_provider_input_tokens"
-            ] = 922_000
+            ] = 360_000
         write_json(self.spec.run_root / "evidence" / "wave.json", value)
         if self.wave_mutation == "non_json_return":
             value["failures"] = {"not-json": {1}}
@@ -1806,7 +1807,7 @@ class LaunchBoundaryTests(unittest.TestCase):
             self.assertEqual(
                 m01_preflight["maximum_provider_request_attempts_total"], 2064
             )
-            self.assertEqual(m01_preflight["context_input_operational_cap"], 922_000)
+            self.assertEqual(m01_preflight["context_input_operational_cap"], 360_000)
             self.assertEqual(
                 m01_preflight["context_input_gate_method"],
                 "FULL_PAYLOAD_THEN_PROVIDER_BASELINE_PLUS_MONOTONE_SUFFIX_BOUND",
@@ -1852,7 +1853,7 @@ class LaunchBoundaryTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     receipt["budget"]["context_input_operational_cap"],
-                    922_000,
+                    360_000,
                 )
                 self.assertEqual(
                     receipt["budget"]["context_input_gate_semantics"],
@@ -2084,7 +2085,7 @@ class LaunchBoundaryTests(unittest.TestCase):
                 "AWAITED_PRE_HTTP_DISPATCH_AFTER_CONTEXT_GATE_BEFORE_CLIENT_REQUEST",
             )
             self.assertEqual(
-                consumption["context_input_operational_cap"], 922_000
+                consumption["context_input_operational_cap"], 360_000
             )
             self.assertEqual(
                 consumption["context_input_gate_method"],
@@ -3805,8 +3806,8 @@ class LaunchBoundaryTests(unittest.TestCase):
                 assembly = FakeAssembly(fixture, spec)
                 assembly.configs["c0-a"].context_thresholds = SimpleNamespace(
                     checkpoint_tokens=794_001,
-                    finalize_tokens=858_000,
-                    hard_stop_tokens=922_000,
+                    finalize_tokens=330_000,
+                    hard_stop_tokens=360_000,
                 )
                 return assembly
 

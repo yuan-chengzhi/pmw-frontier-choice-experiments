@@ -121,9 +121,9 @@ context-message projection and provider-payload hashes. The first complete
 payload is bounded by UTF-8 bytes plus structural margins; later requests use
 the provider-reported full-input baseline, a prior-output replay reserve, and
 bytes and margins for an exact monotone appended suffix. Dispatch is permitted
-only while this conservative bound is strictly below 922,000 tokens: 921,999
-may pass and 922,000 is blocked. Soft landing
-begins at 794,000 with a checkpoint steer and 858,000 with a finalize steer.
+only while this conservative bound is strictly below 360,000 tokens: 359,999
+may pass and 360,000 is blocked. Soft landing
+begins at 300,000 with a checkpoint steer and 330,000 with a finalize steer.
 The account route has no independent exact preflight token-count endpoint, so
 this is a conservative operational estimate gate rather than a provider
 hard-limit measurement.
@@ -144,23 +144,33 @@ M02 v7 has no capacity canary. Instead it tracks and hash-binds the official
 OpenAI `gpt-5.6-sol` model-spec snapshot, `context-authority.json`, and
 `context-safety.json` v2. The public catalog declares a 1,050,000-token context
 window, 922,000 maximum input, and 128,000 maximum output. Those declarations
-are treatment configuration authority; they do not establish that the ChatGPT
-account-OAuth route will accept a request near 922,000. Route capacity is
-unobserved before launch and `route_acceptance_claimed=false`. The owner must
-explicitly acknowledge that risk in the same account/billing consent that
-binds the lives and request budget. Context authority alone never grants
-account use. A route rejection below the local gate is preserved as a
+are catalog identity; they do not establish that the ChatGPT account-OAuth
+route will accept a request near 922,000, and they no longer set the
+operational gate. The thresholds derive from measured account-route evidence
+instead: the v6 canary accepted 345,000 input tokens, and in the M02 run the
+last accepted request carried a provider-counted input of 367,188 while the
+following request was rejected by the provider as exceeding the model context
+window. The operational ceiling is therefore set to 360,000 with a
+60,000-token steer reserve — checkpoint at ceiling − reserve, finalize at
+ceiling − reserve/2, hard stop at the ceiling. These are point observations of
+one backend at two moments, not a guaranteed stable backend ceiling: acceptance
+at the ceiling is unobserved before launch and `route_acceptance_claimed=false`.
+The owner must explicitly acknowledge that risk in the same account/billing
+consent that binds the lives and request budget. Context authority alone never
+grants account use. A route rejection below the local gate is preserved as a
 provider/runtime outcome and does not rewrite the catalog authority.
 
 A separate `PMW_PI_RUNTIME_BINDING_1` binds the actual Node and complete Pi
 installation identities, isolated profile settings and model catalogs, the
-1.05M/922k/128k values, the exact `max` identity map, and disabled retry and
-compaction. The catalog's 128,000 maximum output is not represented as an
-OAuth-adapter-enforced request cap; actual output usage is recorded after each
-response. Historical v3--v6 canaries, including the v4 PASS receipt used around
-M01, remain useful historical observations and incident evidence. None belongs
-to the v7 authority chain, authorizes M02, or supports a 922k route-capacity
-claim.
+1.05M/922k/128k catalog-identity values, the exact `max` identity map, and
+disabled retry and compaction. The catalog's 128,000 maximum output is not
+represented as an OAuth-adapter-enforced request cap; actual output usage is
+recorded after each response. Historical v3--v6 canaries, including the v4 PASS
+receipt used around M01, remain historical observations and incident evidence;
+the v6 canary's accepted-input figure is additionally recorded in
+`context-authority.json` as one of the two route-evidence points behind the
+operational ceiling. None of them belongs to the authority chain as launch
+authority, authorizes M02, or supports a 922k route-capacity claim.
 
 The 15,600,000-ms research wall limit is likewise one cumulative limit, not a
 fresh timer for each phase. Its monotonic watchdog starts immediately before
@@ -201,7 +211,7 @@ control calls still pass through the same sequential authority.
 | Long-job start/status/cancel | 3 | run bounded SAT, graph search, CAS, compilation, or certificate generation beyond one model tool turn |
 | `bash` | 1 | use Git, Lean, compilers, scripts, and the pinned offline Python kit; exact captured streams stay in protected life-local files while only bounded tails enter context |
 | `output_read` | 1 | deliberately page one verified same-life byte slice from captured/externalized output instead of replaying the whole transcript into context |
-| `context_status` | 1 | inspect Pi-estimated occupancy, the tracked catalog authority claim scope, and the 794k/858k/922k thresholds; it explicitly reports that account-route capacity is not claimed, while a separate awaited hook permits generation only when the combined conservative bound is strictly below 922k and records provider usage afterward |
+| `context_status` | 1 | inspect Pi-estimated occupancy, the tracked catalog authority claim scope, and the 300k/330k/360k operational thresholds; it explicitly reports that account-route capacity is not claimed, while a separate awaited hook permits generation only when the combined conservative bound is strictly below 360k and records provider usage afterward |
 | `pi-lean-tools` scouts | 7 | search Mathlib declarations/premises, check names and snippets, try tactics, query Loogle, and explain Lean errors |
 | **Total** | **34** | |
 
@@ -241,9 +251,9 @@ the isolated M02 model override pins an explicit provider-`max` identity map.
 M02 v7 requires a new clean commit, the tracked official catalog snapshot,
 context authority, safety manifest v2, and exact Pi runtime identity, followed
 by new account-use consent and launch authorization. It runs no capacity
-canary and makes no pre-launch 922k account-route acceptance claim; the owner's
-explicit acknowledgment of that unobserved capacity is part of launch
-authority.
+canary and makes no pre-launch account-route acceptance claim at either the
+catalog maximum or the 360k operational ceiling; the owner's explicit
+acknowledgment of that unobserved capacity is part of launch authority.
 
 ## 3. Coordination lifecycle
 
@@ -339,7 +349,7 @@ campaign commit and frozen projection:
    campaign tree;
 3. the tracked official OpenAI model-spec snapshot, context authority, and
    safety manifest v2 pass exact-field, hash, claim-scope, and independent
-   794k/858k/922k derivation checks;
+   300k/330k/360k derivation checks;
 4. the exact Pi runtime binding pins
    `openai-codex`/`gpt-5.6-sol`/`openai-codex-responses`, the ChatGPT base URL,
    1.05M/922k/128k, literal provider `reasoning.effort=max`, and disabled
@@ -348,7 +358,7 @@ campaign commit and frozen projection:
    validity window and owner-held credential digest pass;
 6. treatment-specific account-use consent explicitly acknowledges that route
    capacity was not observed before launch, and consent plus launch
-   authorization bind the 516-per-life generation-attempt cap, strict `<922k`
+   authorization bind the 516-per-life generation-attempt cap, strict `<360k`
    operational estimate gate, retained-evidence budgets, workspace quota, and
    independent runtime-cache quota;
 7. the operator supplies the exact one-shot consumption confirmation.

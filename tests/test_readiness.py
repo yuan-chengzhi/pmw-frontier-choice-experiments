@@ -61,7 +61,15 @@ class ReadinessTests(unittest.TestCase):
         self.assertEqual(report["status"], "BLOCKED")
         self.assertTrue(report["zero_model_calls"])
         self.assertTrue(report["zero_network_calls"])
-        self.assertEqual(report["treatment"], "M02")
+        self.assertEqual(report["treatment"], "M03")
+        self.assertEqual(
+            report["experiment_id"],
+            "pmw-live-pi-frontier-choice-14-m03-v8-official-context-2026-08-15",
+        )
+        self.assertEqual(
+            report["experiment_id"],
+            readiness.load_json(ROOT / "campaign.json")["experiment_id"],
+        )
         self.assertEqual(report["eligible_target_count"], 14)
         self.assertEqual(
             report["portfolio_role_counts"],

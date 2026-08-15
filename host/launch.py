@@ -31,6 +31,7 @@ from typing import Any, Callable, Mapping, NoReturn, Protocol
 
 from host.context_authority import (
     CLAIM_SCOPE as CONTEXT_AUTHORITY_CLAIM_SCOPE,
+    MAXIMUM_INPUT_TOKENS as CATALOG_MAXIMUM_INPUT_TOKENS,
     ContextAuthorityError,
     load_context_authority,
 )
@@ -40,6 +41,16 @@ from host.context_probe import (
     validate_oauth_sse_profile,
 )
 from host.coordinator import FixedTargetCoordinator, TwoPhaseCoordinator
+from host.predecessor_import import (
+    ARTIFACT_SCHEMA as PREDECESSOR_ARTIFACT_SCHEMA,
+    INDEX_SCHEMA as PREDECESSOR_INDEX_SCHEMA,
+    PREDECESSOR_CAMPAIGN_ID,
+    PREDECESSOR_SETTLEMENT_PATH,
+    PREDECESSOR_SETTLEMENT_SHA256,
+    RECORD_SCHEMA as PREDECESSOR_RECORD_SCHEMA,
+    PredecessorImportError,
+    load_predecessor_import,
+)
 from host.pi_session import (
     FilePin,
     PROVIDER_REQUEST_CAP_ENFORCEMENT,
@@ -48,6 +59,12 @@ from host.pi_session import (
 )
 from host.sandboxing import runtime_cache_environment_bindings
 from host.tool_authority import REMOTE_ACTIONS
+
+PREDECESSOR_SCHEMAS = frozenset({
+    PREDECESSOR_RECORD_SCHEMA,
+    PREDECESSOR_ARTIFACT_SCHEMA,
+    PREDECESSOR_INDEX_SCHEMA,
+})
 
 
 AUTHORIZATION_SCHEMA = "PMW_FRONTIER_LAUNCH_AUTHORIZATION_6"
@@ -67,7 +84,7 @@ FROZEN_LIMITS = {
     "context_tokens": 1_050_000,
     "host_context_steers": 2,
     "host_phase_prompts": 2,
-    "input_tokens_per_provider_request": 922_000,
+    "input_tokens_per_provider_request": 360_000,
     "output_tokens_per_provider_request": 128_000,
     "provider_request_attempts": 516,
     "tool_calls": 512,
@@ -87,7 +104,7 @@ FROZEN_BASH_PROJECTION_BYTES_PER_STREAM = 4_096
 FROZEN_MAXIMUM_OUTPUT_READ_SLICE_BYTES = 16_384
 FROZEN_MAXIMUM_OUTPUT_READ_TOOL_RESULT_BYTES = 32_768
 FROZEN_TOOL_RESULT_CONTEXT_RESERVE_TOKENS = 8_192
-FROZEN_TOOL_RESULT_HARD_STOP_TOKENS = 922_000
+FROZEN_TOOL_RESULT_HARD_STOP_TOKENS = 360_000
 FROZEN_MAXIMUM_WORKSPACE_TOTAL_BYTES_PER_LIFE = 4_294_967_296
 FROZEN_MAXIMUM_WORKSPACE_ENTRIES_PER_LIFE = 100_000
 FROZEN_MAXIMUM_WORKSPACE_FILE_BYTES = 67_108_864
@@ -236,6 +253,14 @@ TREATMENT_CONTRACTS: dict[str, dict[str, object]] = {
         "fixed_target_id": None,
         "authorization_path": ".launch/authorizations/M02.json",
         "run_root": "runs/M02",
+    },
+    "M03": {
+        "mode": "M03_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH",
+        "purpose": "FOUR_LIFE_SEALED_CHOICE_ACROSS_FOURTEEN_EXPERIMENTAL_ELIGIBLE_TARGETS_WITH_RACE_TOLERANT_WORKSPACE_AUDITS_AND_FAIL_FAST_LATCH_ENFORCEMENT",
+        "life_ids": ("m03-a", "m03-b", "m03-c", "m03-d"),
+        "fixed_target_id": None,
+        "authorization_path": ".launch/authorizations/M03.json",
+        "run_root": "runs/M03",
     },
 }
 WAVE_RECEIPT_FIELDS = frozenset({
@@ -827,8 +852,28 @@ def _validate_campaign_treatment(
     else:
         if row.get("imports_c0_world") is not False:
             _fail("C0_M01_ISOLATION_INVALID")
-        if spec.treatment == "M02" and row.get("imports_m01_world") is not False:
+        if spec.treatment in {"M02", "M03"} and (
+            row.get("imports_m01_world") is not False
+        ):
             _fail("M01_M02_ISOLATION_INVALID")
+        if spec.treatment == "M03":
+            # M03 does not import the M02 world repository; it seeds
+            # explicitly wrapped predecessor evidence under the owner-held
+            # lineage block validated below.
+            if row.get("imports_m02_world") is not False:
+                _fail("M02_M03_ISOLATION_INVALID")
+            block = lineage.get("m03_predecessor")
+            if (
+                type(block) is not dict
+                or block.get("predecessor_campaign_id")
+                != PREDECESSOR_CAMPAIGN_ID
+                or block.get("settlement_path") != PREDECESSOR_SETTLEMENT_PATH
+                or block.get("settlement_sha256")
+                != PREDECESSOR_SETTLEMENT_SHA256
+                or block.get("import_mechanism")
+                != "HOST_WRAPPED_EVIDENCE_SEEDING_NOT_WORLD_REPOSITORY_REUSE"
+            ):
+                _fail("M03_PREDECESSOR_LINEAGE_INVALID")
     if not (
         lineage.get("new_campaign") is True
         and lineage.get("frankl_campaign_continuation") is False
@@ -863,8 +908,8 @@ def _validate_campaign_treatment(
         or runtime.get("provider_request_output_cap_enforced") is not False
         or runtime.get("context_window_semantics")
         != (
-            "OPENAI_PUBLIC_MODEL_CATALOG_DECLARATION_APPLIED_AS_TREATMENT_"
-            "CONFIG_NOT_CHATGPT_ACCOUNT_ROUTE_ACCEPTANCE"
+            "OPENAI_PUBLIC_MODEL_CATALOG_DECLARATION_RECORDED_AS_IDENTITY_"
+            "OPERATIONAL_INPUT_CEILING_FROM_MEASURED_ACCOUNT_ROUTE_EVIDENCE"
         )
         or runtime.get("auth_type") != "oauth"
         or runtime.get("transport") != "sse"
@@ -919,6 +964,11 @@ def _validate_campaign_treatment(
         != FROZEN_MAXIMUM_WORKSPACE_DEPTH
         or runtime.get("workspace_audit_interval_milliseconds")
         != FROZEN_WORKSPACE_AUDIT_INTERVAL_MILLISECONDS
+        or runtime.get("workspace_churn_policy")
+        != (
+            "NOFOLLOW_LIVE_BOUNDED_RETRY_RECORDED_CHURN_STRICT_"
+            "SETTLEMENT_RESCAN"
+        )
         or runtime.get("runtime_cache_root_scope")
         != "LIFE_LOCAL_EXTERNAL_TO_AUDITED_WORKSPACE_AND_RUN_EVIDENCE"
         or runtime.get("runtime_cache_churn_policy")
@@ -1147,8 +1197,13 @@ def _validate_context(
         != FROZEN_PROVIDER_PROFILE["thinking"]
         or authority.limits.context_window_tokens
         != FROZEN_LIMITS["context_tokens"]
+        # Catalog identity and the operational budget are distinct: the
+        # catalog input maximum stays 922k, while the per-request budget is
+        # the measured operational ceiling (the hard-stop threshold).
         or authority.limits.maximum_input_tokens
-        != FROZEN_LIMITS["input_tokens_per_provider_request"]
+        != CATALOG_MAXIMUM_INPUT_TOKENS
+        or FROZEN_LIMITS["input_tokens_per_provider_request"]
+        != authority.thresholds.hard_stop_tokens
         or authority.limits.maximum_output_tokens
         != FROZEN_LIMITS["output_tokens_per_provider_request"]
         or (
@@ -1156,7 +1211,7 @@ def _validate_context(
             authority.thresholds.finalize_tokens,
             authority.thresholds.hard_stop_tokens,
         )
-        != (794_000, 858_000, 922_000)
+        != (300_000, 330_000, 360_000)
     ):
         _fail("CONTEXT_AUTHORITY_INVALID", "authority semantics")
 
@@ -1608,6 +1663,10 @@ def _derive_boundary(spec: LaunchSpec) -> AuthorizationBoundary:
         "workspace_audit_interval_milliseconds": (
             FROZEN_WORKSPACE_AUDIT_INTERVAL_MILLISECONDS
         ),
+        "workspace_churn_policy": (
+            "NOFOLLOW_LIVE_BOUNDED_RETRY_RECORDED_CHURN_STRICT_"
+            "SETTLEMENT_RESCAN"
+        ),
         "runtime_cache_root_scope": (
             "LIFE_LOCAL_EXTERNAL_TO_AUDITED_WORKSPACE_AND_RUN_EVIDENCE"
         ),
@@ -1641,6 +1700,9 @@ def _derive_boundary(spec: LaunchSpec) -> AuthorizationBoundary:
         "m01_imports_c0_world": False,
         "m02_imports_c0_world": False,
         "m02_imports_m01_world": False,
+        "m03_imports_c0_world": False,
+        "m03_imports_m01_world": False,
+        "m03_imports_m02_world": False,
     }
     source = projection["source"]
     assert type(source) is dict
@@ -2110,11 +2172,11 @@ def _validate_assembly(
                 or getattr(
                     getattr(config, "context_thresholds", None),
                     "checkpoint_tokens", None,
-                ) != 794_000
+                ) != 300_000
                 or getattr(
                     getattr(config, "context_thresholds", None),
                     "finalize_tokens", None,
-                ) != 858_000
+                ) != 330_000
                 or getattr(
                     getattr(config, "context_thresholds", None),
                     "hard_stop_tokens", None,
@@ -2258,24 +2320,46 @@ def _validate_assembly(
             if boundary.fixed_target_id is not None
             else full_projection_targets
         )
-        observed_targets = {
-            str(row["content"].get("target_id"))
+        expected_predecessor: list[Mapping[str, object]] = []
+        if spec.treatment == "M03":
+            try:
+                expected_predecessor = list(
+                    load_predecessor_import(campaign_pin.root)["records"]
+                )
+            except PredecessorImportError as exc:
+                _fail("PREDECESSOR_IMPORT_INVALID", exc.code)
+        if type(genesis_rows) is not list or any(
+            type(row) is not dict or type(row.get("content")) is not dict
             for row in genesis_rows
-            if type(row) is dict
-            and type(row.get("content")) is dict
-            and row["content"].get("schema") == "PMW_FRONTIER_TARGET_CARD_1"
+        ):
+            _fail("FRESH_WORLD_RUNTIME_INVALID", "non-object genesis state")
+        card_rows = [
+            row
+            for row in genesis_rows
+            if row["content"].get("schema") == "PMW_FRONTIER_TARGET_CARD_1"
+        ]
+        predecessor_rows = [
+            row
+            for row in genesis_rows
+            if row["content"].get("schema") in PREDECESSOR_SCHEMAS
+        ]
+        observed_targets = {
+            str(row["content"].get("target_id")) for row in card_rows
         }
         if (
-            type(genesis_rows) is not list
-            or tuple(assembly.eligible_target_ids) != tuple(sorted(expected_targets))
+            tuple(assembly.eligible_target_ids) != tuple(sorted(expected_targets))
             or not expected_targets.issubset(full_projection_targets)
-            or len(genesis_rows) != len(expected_targets)
+            or len(genesis_rows)
+            != len(expected_targets) + len(expected_predecessor)
+            or len(card_rows) != len(expected_targets)
+            or len(predecessor_rows) != len(expected_predecessor)
+            or len(card_rows) + len(predecessor_rows) != len(genesis_rows)
             or observed_targets != expected_targets
-            or any(
-                type(row) is not dict
-                or type(row.get("content")) is not dict
-                or row["content"].get("schema") != "PMW_FRONTIER_TARGET_CARD_1"
-                for row in genesis_rows
+            or sorted(
+                _canonical(row["content"]) for row in predecessor_rows
+            )
+            != sorted(
+                _canonical(dict(record)) for record in expected_predecessor
             )
             or type(audited) is not dict
             or audited.get("valid") is not True
@@ -2283,14 +2367,17 @@ def _validate_assembly(
             or SNAPSHOT_RE.fullmatch(current_snapshot) is None
             or audited.get("snapshot_ref") != current_snapshot
             or type(audited.get("counts")) is not dict
-            or audited["counts"].get("admissions") != len(expected_targets)
+            or audited["counts"].get("admissions")
+            != len(expected_targets) + len(expected_predecessor)
         ):
             _fail("FRESH_WORLD_RUNTIME_INVALID", "non-target genesis state")
         assembly.assert_zero_model_identity()
     except LaunchError:
         raise
     except Exception as exc:
-        raise LaunchError("RUNTIME_ASSEMBLY_AUTHORIZATION_MISMATCH") from exc
+        raise LaunchError(
+            "RUNTIME_ASSEMBLY_AUTHORIZATION_MISMATCH", type(exc).__name__
+        ) from exc
 
 
 def _default_coordinator(

@@ -47,13 +47,23 @@ REQUIRED_REASONING_EFFORT = "max"
 RUNTIME_ROUTE = "CHATGPT_ACCOUNT_OAUTH_OPENAI_CODEX_RESPONSES"
 RISK_DISPOSITION = "EXPLICIT_LAUNCH_CONSENT_REQUIRED"
 THRESHOLD_DERIVATION = (
-    "CHECKPOINT_INPUT_MINUS_MAX_OUTPUT_FINALIZE_INPUT_MINUS_HALF_"
-    "MAX_OUTPUT_HARD_MAX_INPUT"
+    "CHECKPOINT_OPERATIONAL_INPUT_MINUS_RESERVE_FINALIZE_MINUS_HALF_"
+    "RESERVE_HARD_OPERATIONAL_INPUT_FROM_MEASURED_ROUTE_EVIDENCE"
 )
 
 CONTEXT_WINDOW_TOKENS = 1_050_000
 MAXIMUM_INPUT_TOKENS = 922_000
 MAXIMUM_OUTPUT_TOKENS = 128_000
+# The catalog limits above remain catalog identity.  Dispatch safety derives
+# from the measured account-OAuth route ceiling instead: the v6 canary
+# accepted 345,000 input tokens and M02's last accepted request carried a
+# provider-counted input of 367,188 while the following request was rejected
+# as exceeding the model context window.  These are point observations, not
+# a guaranteed stable backend ceiling.
+V6_CANARY_ACCEPTED_INPUT_TOKENS = 345_000
+M02_LAST_ACCEPTED_PROVIDER_INPUT_TOKENS = 367_188
+OPERATIONAL_INPUT_TOKENS = 360_000
+OPERATIONAL_STEER_RESERVE_TOKENS = 60_000
 MAXIMUM_JSON_BYTES = 65_536
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -265,18 +275,32 @@ def _limits(value: object, *, label: str) -> ContextLimits:
 
 
 def derive_thresholds(limits: ContextLimits) -> ContextThresholds:
-    """Recompute the v2 safety thresholds from the validated catalog limits."""
+    """Recompute the safety thresholds from the measured operational ceiling.
 
-    if limits.maximum_output_tokens % 2 != 0:
-        raise ContextAuthorityError("maximum output must be even for threshold derivation")
+    ``limits`` carries the validated catalog identity; the thresholds bind
+    the measured account-route ceiling, which must stay strictly below the
+    catalog maximum input and strictly below the last observed acceptance.
+    """
+
+    if OPERATIONAL_STEER_RESERVE_TOKENS % 2 != 0:
+        raise ContextAuthorityError("steer reserve must be even for threshold derivation")
+    if not (
+        0
+        < OPERATIONAL_INPUT_TOKENS
+        <= M02_LAST_ACCEPTED_PROVIDER_INPUT_TOKENS
+        < limits.maximum_input_tokens
+    ):
+        raise ContextAuthorityError(
+            "operational ceiling is not bounded by the route evidence"
+        )
     thresholds = ContextThresholds(
         checkpoint_tokens=(
-            limits.maximum_input_tokens - limits.maximum_output_tokens
+            OPERATIONAL_INPUT_TOKENS - OPERATIONAL_STEER_RESERVE_TOKENS
         ),
         finalize_tokens=(
-            limits.maximum_input_tokens - limits.maximum_output_tokens // 2
+            OPERATIONAL_INPUT_TOKENS - OPERATIONAL_STEER_RESERVE_TOKENS // 2
         ),
-        hard_stop_tokens=limits.maximum_input_tokens,
+        hard_stop_tokens=OPERATIONAL_INPUT_TOKENS,
     )
     if not (
         0 < thresholds.checkpoint_tokens
@@ -392,12 +416,24 @@ def _validate_authority(
             "capacity_canary_observed",
             "acceptance_claimed",
             "risk_disposition",
+            "observed_route_evidence",
+            "operational_input_ceiling_tokens",
         },
         label="route capacity",
     )
     required = route["capacity_canary_required"]
     observed = route["capacity_canary_observed"]
     acceptance = route["acceptance_claimed"]
+    evidence = _require_keys(
+        route["observed_route_evidence"],
+        {
+            "v6_canary_accepted_input_tokens",
+            "m02_last_accepted_provider_input_tokens",
+            "m02_next_request_rejected",
+            "evidence_scope",
+        },
+        label="observed route evidence",
+    )
     if (
         route["route"] != RUNTIME_ROUTE
         or type(required) is not bool
@@ -407,6 +443,15 @@ def _validate_authority(
         or type(acceptance) is not bool
         or acceptance is not False
         or route["risk_disposition"] != RISK_DISPOSITION
+        or route["operational_input_ceiling_tokens"] != OPERATIONAL_INPUT_TOKENS
+        or evidence["v6_canary_accepted_input_tokens"]
+        != V6_CANARY_ACCEPTED_INPUT_TOKENS
+        or evidence["m02_last_accepted_provider_input_tokens"]
+        != M02_LAST_ACCEPTED_PROVIDER_INPUT_TOKENS
+        or evidence["m02_next_request_rejected"]
+        != "PROVIDER_REPORTED_INPUT_EXCEEDS_MODEL_CONTEXT_WINDOW"
+        or evidence["evidence_scope"]
+        != "POINT_OBSERVATIONS_NOT_A_GUARANTEED_STABLE_CEILING"
     ):
         raise ContextAuthorityError("route capacity boundary is not conservative")
     return (

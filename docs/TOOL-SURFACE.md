@@ -26,7 +26,7 @@ current target-card ref, or verifier contract ref.
 | PMW graph/relation | subject/ref, direction, bounds | authorized snapshot and structural Graph A view | locate ancestry, descendants, overlap and declared relations; never truth/rank |
 | `submit_artifact` | workspace-relative regular-file path, `submission_kind` (`TARGET_CANDIDATE` or `AUXILIARY`), descriptive claim kind and statement | no-follow exact-byte capture; target/verifier binding; mandatory verifier call only for target candidates; auxiliary no-verifier ceiling | submit an exact machine candidate, or preserve a proof draft, Lean lemma, program, dataset or log without confusing it with closure |
 | `verifier_feedback` | one `artifact_submission_ref` | exact verifier observation and claim ceiling | inspect whether a target candidate passed or failed, or confirm that an auxiliary was capture-only |
-| `context_status` | no arguments | live Pi-estimated occupancy; tracked official catalog limits of 1,050,000 context / 922,000 maximum input / 128,000 maximum output; manifest-v2 soft thresholds at 794,000/858,000; and the explicit unobserved account-route-capacity status; a separate awaited gate uses a complete-payload bound first and a provider-baseline-plus-monotone-suffix bound later, permitting dispatch only below 922,000 | decide when to checkpoint or finish without treating public catalog authority as ChatGPT account-OAuth route acceptance; dispatch safety does not depend on the agent calling the tool |
+| `context_status` | no arguments | live Pi-estimated occupancy; tracked official catalog limits of 1,050,000 context / 922,000 maximum input / 128,000 maximum output as catalog identity; the 360,000-token measured operational input ceiling with manifest-v2 soft thresholds at 300,000/330,000; and the explicit unobserved account-route-capacity status; a separate awaited gate uses a complete-payload bound first and a provider-baseline-plus-monotone-suffix bound later, permitting dispatch only below 360,000 | decide when to checkpoint or finish without treating public catalog authority as ChatGPT account-OAuth route acceptance; dispatch safety does not depend on the agent calling the tool |
 | `bash` | command and bounded timeout | sandbox, process-group cleanup, workspace audits, a 1 MiB combined capture cap, exact captured stdout/stderr in protected life-local files, and bounded tail projections plus hashes/refs; pinned read-only NetworkX/SymPy/python-sat kit on `PATH`/`PYTHONPATH` | graph computation, symbolic algebra, SAT, Git and local proof work without flooding the research context |
 | `output_read` | same-life opaque output ref, byte offset, bounded length, UTF-8 or base64 | ref grammar, owner/no-follow/stability/hash checks, 16 KiB slice cap and 32 KiB result cap; arbitrary paths and peer-life output are rejected | inspect another exact portion of captured shell or externalized tool output only when it matters |
 | `web_search` / `web_fetch` | query/URL and bounds | broker credentials, provenance, pagination/output cap | current literature and status audit |
@@ -41,7 +41,7 @@ context. Projection normally happens in the `tool_result` hook, then a
 persistence. That second boundary covers unknown tools, invalid arguments,
 blocked calls and truncated tool calls that Pi intentionally does not route
 through the ordinary hook. The hard maximum for each serialized persisted
-tool-result message is 32 KiB; near the 922,000-token gate the effective maximum
+tool-result message is 32 KiB; near the 360,000-token gate the effective maximum
 can be smaller to preserve the frozen 8,192-token reserve. An otherwise
 oversized non-bash tool result is stored in full, within the retention limits,
 as a `result` object and replaced by a small record containing its media type,
@@ -157,16 +157,18 @@ not a successful research result.
   execution receipts/logs/apparatus, and all related cleanup evidence; byte
   totals alone are insufficient.
 - `context_status` is advisory awareness plus host telemetry. The host soft
-  landing can issue at most one checkpoint steer at 794,000 and one finalize
-  steer at 858,000. These are operational thresholds from the hash-bound
-  `PMW_CONTEXT_SAFETY_MANIFEST_2`, not smaller context caps. The tracked
-  official OpenAI model-catalog authority fixes the treatment configuration at
-  a 1,050,000-token context window, 922,000 maximum input, and 128,000 maximum
-  output. Its public-catalog claim does not establish ChatGPT account-OAuth
-  route acceptance. No capacity canary is required or claimed for v7, route
-  capacity near 922,000 has not been observed, and launch requires explicit
-  owner-consent acknowledgement of that risk. Historical M01 and v3--v6
-  canary evidence is archival observation, not current launch authority.
+  landing can issue at most one checkpoint steer at 300,000 and one finalize
+  steer at 330,000. These are operational thresholds from the hash-bound
+  `PMW_CONTEXT_SAFETY_MANIFEST_2` — the 360,000-token measured operational
+  ceiling minus a 60,000-token steer reserve and half of it — not smaller
+  context caps. The tracked official OpenAI model-catalog authority fixes the
+  treatment's model identity at a 1,050,000-token context window, 922,000
+  maximum input, and 128,000 maximum output. Its public-catalog claim does not
+  establish ChatGPT account-OAuth route acceptance and does not set the gate.
+  No capacity canary is required or claimed, route capacity near 922,000 has
+  never been observed, and launch requires explicit owner-consent
+  acknowledgement of that risk. Historical M01 and v3--v6 canary evidence is
+  archival observation, not current launch authority.
   The exact Pi `(provider, model, API, base URL, reasoning)` binding is
   `(openai-codex, gpt-5.6-sol, openai-codex-responses,`
   `https://chatgpt.com/backend-api, max)`, with Pi `max` mapped identically to
@@ -175,8 +177,8 @@ not a successful research result.
   by all UTF-8 bytes plus structural margins; later payloads require an exact
   monotone input prefix and add the suffix's bytes, margins, and prior-output
   replay reserve to the authoritative provider full-input baseline. Dispatch
-  is permitted only when that conservative bound is strictly below 922,000
-  tokens; a bound of exactly 922,000 is blocked. The account-OAuth route
+  is permitted only when that conservative bound is strictly below 360,000
+  tokens; a bound of exactly 360,000 is blocked. The account-OAuth route
   has no independent exact preflight count endpoint. Its response hook instead
   binds `openai-codex` provider-reported usage to that request; this is post-hoc
   observation, not a pre-dispatch oracle. Generation attempts are capped at

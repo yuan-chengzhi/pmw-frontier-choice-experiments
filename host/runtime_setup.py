@@ -27,6 +27,7 @@ from host.compute_kit import ComputeKit, ComputeKitError, load_compute_kit
 from host.context_authority import (
     AUTHORITY_RELATIVE_PATH,
     CLAIM_SCOPE as CONTEXT_AUTHORITY_CLAIM_SCOPE,
+    MAXIMUM_INPUT_TOKENS as CATALOG_MAXIMUM_INPUT_TOKENS,
     ContextAuthorityError,
     SAFETY_RELATIVE_PATH,
     load_context_authority,
@@ -234,7 +235,7 @@ FROZEN_BUDGET_LIMITS = {
     "context_tokens": 1_050_000,
     "host_context_steers": 2,
     "host_phase_prompts": 2,
-    "input_tokens_per_provider_request": 922_000,
+    "input_tokens_per_provider_request": 360_000,
     "output_tokens_per_provider_request": 128_000,
     "provider_request_attempts": 516,
     "tool_calls": 512,
@@ -264,8 +265,8 @@ FROZEN_BUDGET_STOP_CONDITIONS = (
     "The host may inject at most two one-shot context-safety steers per life; retry, follow-up, replacement, and compaction continuations remain disabled.",
     "S0 stops after 1,200,000 wall-clock milliseconds or 24 tool calls, whichever occurs first.",
     "S1 stops after 14,400,000 wall-clock milliseconds; the complete life stops after 15,600,000 wall-clock milliseconds or 512 cumulative tool calls, whichever occurs first.",
-    "Tool results are projected or externalized before session persistence. Independently, the pre-dispatch extension permits a provider request only when its full-payload bound on the first request, or its provider-usage baseline plus monotone-suffix bound on later requests, is strictly below the 922,000-token operational gate; Pi context usage is soft-status evidence only.",
-    "The 1,050,000/922,000/128,000 limits are bound to a frozen OpenAI public model-catalog snapshot and are a treatment configuration, not a pre-launch observation that the ChatGPT account route accepts the full capacity.",
+    "Tool results are projected or externalized before session persistence. Independently, the pre-dispatch extension permits a provider request only when its full-payload bound on the first request, or its provider-usage baseline plus monotone-suffix bound on later requests, is strictly below the 360,000-token operational gate; Pi context usage is soft-status evidence only.",
+    "The 1,050,000/922,000/128,000 limits are bound to a frozen OpenAI public model-catalog snapshot and are recorded as catalog identity; the enforced 360,000-token operational input ceiling comes from measured account-route evidence, not from a pre-launch observation that the ChatGPT account route accepts the full catalog capacity.",
     "The Pi runtime catalog advertises a 128,000-token maximum output value, but the OAuth adapter does not enforce it as a provider request cap; provider-reported output is recorded after each response, and the complete life may invoke its target verifier at most 8 times.",
     "No automatic retry, replacement life, context compaction, or host-authored summary is permitted.",
     "A verifier timeout, resource ceiling, implementation disagreement, or other apparatus failure is inconclusive and is not mathematical rejection.",
@@ -381,6 +382,7 @@ class RuntimeSetupSpec:
     eligible_target_ids: tuple[str, ...] | None = None
     search_provider: str = "auto"
     barrier_id: str = "s0-barrier/wave-1"
+    predecessor_records: tuple[Mapping[str, object], ...] | None = None
     limits: RuntimeLimits = field(default_factory=RuntimeLimits)
     fatal_sink: Callable[[dict[str, object]], None] | None = field(
         default=None, repr=False, compare=False
@@ -1397,13 +1399,13 @@ def _load_campaign(spec: RuntimeSetupSpec) -> _CampaignInputs:
         or runtime.get("provider_request_output_cap_enforced") is not False
         or runtime.get("context_window_semantics")
         != (
-            "OPENAI_PUBLIC_MODEL_CATALOG_DECLARATION_APPLIED_AS_TREATMENT_"
-            "CONFIG_NOT_CHATGPT_ACCOUNT_ROUTE_ACCEPTANCE"
+            "OPENAI_PUBLIC_MODEL_CATALOG_DECLARATION_RECORDED_AS_IDENTITY_"
+            "OPERATIONAL_INPUT_CEILING_FROM_MEASURED_ACCOUNT_ROUTE_EVIDENCE"
         )
         or runtime.get("context_window_tokens") != 1_050_000
-        or runtime.get("maximum_input_tokens") != 922_000
+        or runtime.get("maximum_input_tokens") != 360_000
         or runtime.get("maximum_output_tokens") != 128_000
-        or runtime.get("tool_result_hard_stop_tokens") != 922_000
+        or runtime.get("tool_result_hard_stop_tokens") != 360_000
         or runtime.get("auth_type") != "oauth"
         or runtime.get("transport") != "sse"
         or runtime.get("maximum_artifact_bytes_per_submission") != 67_108_864
@@ -2103,8 +2105,13 @@ def _validate_context_safety(
         != spec.runtime.context_window_tokens
         or authority.limits.maximum_output_tokens
         != spec.runtime.maximum_output_tokens
+        # Catalog identity and the operational budget are distinct: the
+        # catalog input maximum stays with the authority limits, while the
+        # per-request budget equals the measured hard-stop ceiling.
         or authority.limits.maximum_input_tokens
-        != FROZEN_BUDGET_LIMITS["input_tokens_per_provider_request"]
+        != CATALOG_MAXIMUM_INPUT_TOKENS
+        or FROZEN_BUDGET_LIMITS["input_tokens_per_provider_request"]
+        != authority.thresholds.hard_stop_tokens
     ):
         raise RuntimeSetupError(
             "CONTEXT_AUTHORITY_UNTRUSTED",
@@ -2273,6 +2280,21 @@ def _validate_spec(spec: RuntimeSetupSpec) -> None:
         or type(spec.barrier_id) is not str
         or not spec.barrier_id
         or (spec.fatal_sink is not None and not callable(spec.fatal_sink))
+        or (
+            spec.predecessor_records is not None
+            and (
+                type(spec.predecessor_records) is not tuple
+                or not spec.predecessor_records
+                or any(
+                    not isinstance(record, Mapping)
+                    or type(record.get("schema")) is not str
+                    or not str(record.get("schema")).startswith(
+                        "PMW_FRONTIER_PREDECESSOR_"
+                    )
+                    for record in spec.predecessor_records
+                )
+            )
+        )
     ):
         raise RuntimeSetupError("RUNTIME_SPEC_INVALID")
     _validate_limits(spec.limits)
@@ -2550,6 +2572,7 @@ def assemble_zero_model_runtime(spec: RuntimeSetupSpec) -> RuntimeAssembly:
             life_ids=spec.life_ids,
             active_target_cards=projection.cards,
             barrier_id=spec.barrier_id,
+            predecessor_records=spec.predecessor_records,
         )
         workspaces, workspace_receipt = prepare_workspaces(
             root=spec.run_root / "workspaces",

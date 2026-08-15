@@ -27,7 +27,7 @@ host runtime authorities
   |-- safe Web/search + long jobs with 64 MiB/life log/evidence settlement
   |-- tracked official OpenAI model-catalog authority + context safety manifest v2
   |     `-- full-payload then provider-baseline + monotone-suffix gate
-  |         (soft 794k/858k; require conservative bound < 922k)
+  |         (soft 300k/330k; require conservative bound < 360k)
   |-- post-response provider-usage proofs bound to each frozen request
   |-- one durable generation audit with a 516/life attempt cap
   |-- detached process-group discovery, cleanup, and fail-closed receipts
@@ -103,12 +103,19 @@ The active M02 v7 context authority is the tracked official OpenAI model-
 catalog snapshot and its hash-bound `PMW_CONTEXT_SAFETY_MANIFEST_2`, not a
 capacity canary. The catalog declares a 1,050,000-token context window,
 922,000 maximum input, and 128,000 maximum output for `gpt-5.6-sol`. These are
-treatment configuration limits from the public catalog. That authority does
+catalog identity and stay pinned in the runtime binding. That authority does
 not establish that the ChatGPT account-OAuth route accepts the advertised
-capacity. No v7 pre-launch route-capacity observation exists near 922,000, and
-no capacity canary is required or claimed. Launch therefore fails closed unless
-the explicit owner consent record acknowledges the unobserved route-capacity
-risk along with the account-use and billing authorization.
+capacity, and it no longer sizes the gate. The enforced operational ceiling is
+a separate 360,000 tokens, derived from measured route evidence: the v6 canary
+accepted 345,000 input tokens, and M02's last accepted request carried a
+provider-counted input of 367,188 while the following request was rejected by
+the provider as exceeding the model context window. A 60,000-token steer
+reserve then places checkpoint at 300,000 and finalize at 330,000. Those are
+point observations, not a guaranteed stable backend ceiling. No pre-launch
+route-capacity observation exists near 922,000, and no capacity canary is
+required or claimed. Launch therefore fails closed unless the explicit owner
+consent record acknowledges the unverified route-capacity risk along with the
+account-use and billing authorization.
 
 The exact Pi runtime binding is `(provider, model, API, base URL, reasoning) =`
 `(openai-codex, gpt-5.6-sol, openai-codex-responses,`
@@ -119,9 +126,9 @@ authority, and derived safety manifest are hash-bound in treatment
 authorization. The awaited pre-dispatch gate bounds the first complete provider
 payload by UTF-8 bytes plus structural margins, then uses each authoritative
 provider full-input count, a prior-output replay reserve, and the exact monotone
-suffix's bytes and margins. Only a bound strictly below 922,000 is dispatched;
-922,000 is blocked.
-Soft checkpoint and finalize steers occur at 794,000 and 858,000. Provider-
+suffix's bytes and margins. Only a bound strictly below 360,000 is dispatched;
+360,000 is blocked.
+Soft checkpoint and finalize steers occur at 300,000 and 330,000. Provider-
 reported usage is bound to the frozen request only after the response, so it is
 observation rather than a pre-dispatch oracle. The 128,000 maximum-output value
 is catalog/runtime identity; the `openai-codex` adapter does not guarantee it

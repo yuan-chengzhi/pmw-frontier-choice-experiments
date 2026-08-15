@@ -6,15 +6,26 @@ workspace symlinks: the only permitted links are the frozen read-only Lean
 package links created by :mod:`host.workspaces`.
 
 The scanner uses directory-relative ``open``/``stat`` operations with
-``O_NOFOLLOW``.  A namespace race, mount crossing, special file, unexpected
-hard link, or unreadable entry is an audit failure and latches the life closed.
+``O_NOFOLLOW``.  A mount crossing, special file, unexpected hard link, or
+policy-violating symlink is an audit failure and latches the life closed.
+A live research workspace legitimately churns while compute jobs rewrite
+scratch state, so during live audits a bounded number of transient namespace
+races (an entry vanishing or being replaced between ``scandir`` and
+``stat``/``open``) is retried once, then recorded as churn evidence and
+counted conservatively rather than latching the life.  Unbounded per-scan
+churn, or the same path staying unresolvable across consecutive audits, still
+fails closed: that shape is indistinguishable from an attempt to keep an
+entry permanently unscannable.  The settlement rescan runs strict — after
+all life processes have stopped there are no legitimate concurrent writers,
+so any race there is a real anomaly.
 This is host-enforced polling, not a claim of a kernel project quota/cgroup.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
+import errno
 import hashlib
 import json
 import os
@@ -32,6 +43,29 @@ _LIMIT_FAILURES = frozenset({
     "WORKSPACE_FILE_SIZE_EXCEEDED",
     "WORKSPACE_TOTAL_BYTES_EXCEEDED",
 })
+_TRANSIENT_ERRNOS = frozenset({
+    errno.ENOENT,
+    errno.ENOTDIR,
+    errno.ELOOP,
+    # Darwin may report EINVAL, rather than ELOOP, when an entry observed as
+    # a regular file is replaced by a symlink between lstat(2) and openat(2)
+    # with O_NOFOLLOW.  The replacement link is never followed; the next scan
+    # observes the stable state and applies the symlink policy to it.
+    errno.EINVAL,
+    getattr(errno, "ESTALE", errno.ENOENT),
+})
+_MAX_CHURN_EVENTS_PER_AUDIT = 64
+_MAX_UNRESOLVED_PATH_STREAK = 8
+# A skipped directory hides its whole subtree from one scan, so consecutive
+# scans with ANY unresolved directory — regardless of path, defeating
+# rename-rotation — escalate on their own stricter counter.
+_MAX_CONSECUTIVE_UNRESOLVED_DIRECTORY_SCANS = 8
+_CHURN_DETAIL_CAP = 16
+_CHURN_PATH_CAP = 256
+
+
+def _is_transient(error: OSError) -> bool:
+    return error.errno in _TRANSIENT_ERRNOS
 
 
 class WorkspaceQuotaError(RuntimeError):
@@ -119,6 +153,8 @@ class _LifeState:
     first_failure: dict[str, object] | None = None
     latest: dict[str, object] | None = None
     settlement: dict[str, object] | None = None
+    unresolved_streaks: dict[str, int] = field(default_factory=dict)
+    unresolved_directory_scan_streak: int = 0
 
 
 class _ScanFailure(RuntimeError):
@@ -319,7 +355,9 @@ class WorkspaceQuotaManager:
             "tree_metadata_sha256": tree_digest.hexdigest(),
         }
 
-    def _scan(self, life_id: str, state: _LifeState) -> dict[str, object]:
+    def _scan(
+        self, life_id: str, state: _LifeState, *, strict: bool
+    ) -> dict[str, object]:
         root_flags = (
             os.O_RDONLY
             | getattr(os, "O_DIRECTORY", 0)
@@ -344,13 +382,44 @@ class WorkspaceQuotaManager:
             "largest_file_path": None,
         }
         seen_frozen_symlinks: set[str] = set()
+        churn_events = 0
+        churn_details: list[dict[str, str]] = []
+        unresolved_paths: set[str] = set()
+        unresolved_directories: set[str] = set()
         digest = hashlib.sha256(b"PMW_FRONTIER_WORKSPACE_TREE_1\0")
 
         def usage() -> dict[str, object]:
-            return self._usage(tree_digest=digest, **totals)
+            selected = self._usage(tree_digest=digest, **totals)
+            if not strict:
+                selected["churn_event_count"] = churn_events
+                selected["churn_unresolved_paths"] = sorted(
+                    unresolved_paths
+                )[:_CHURN_DETAIL_CAP]
+                selected["churn_details"] = list(churn_details)
+            return selected
 
         def fail(code: str, detail: str) -> None:
             raise _ScanFailure(code, detail, usage())
+
+        def transient_churn(relative: str, reason: str) -> None:
+            nonlocal churn_events
+            if strict:
+                fail("WORKSPACE_SCAN_RACE", f"{relative}: {reason}")
+            churn_events += 1
+            if len(churn_details) < _CHURN_DETAIL_CAP:
+                churn_details.append(
+                    {"path": relative[-_CHURN_PATH_CAP:], "reason": reason}
+                )
+            if churn_events > _MAX_CHURN_EVENTS_PER_AUDIT:
+                fail("WORKSPACE_SCAN_DEGRADED", relative[-_CHURN_PATH_CAP:])
+
+        def unresolved(relative: str, reason: str) -> None:
+            transient_churn(relative, reason)
+            unresolved_paths.add(relative)
+
+        def unresolved_directory(relative: str, reason: str) -> None:
+            unresolved(relative, reason)
+            unresolved_directories.add(relative)
 
         def digest_entry(kind: bytes, relative: str, metadata: os.stat_result, extra: bytes) -> None:
             try:
@@ -376,7 +445,12 @@ class WorkspaceQuotaManager:
                 with os.scandir(directory_fd) as iterator:
                     names = sorted(entry.name for entry in iterator)
             except OSError as exc:
-                fail("WORKSPACE_SCAN_FAILED", repr(exc))
+                if not _is_transient(exc):
+                    fail("WORKSPACE_SCAN_FAILED", repr(exc))
+                unresolved_directory(
+                    "/".join(parts) or ".", f"SCANDIR_UNRESOLVED:{exc.errno}"
+                )
+                return
             for name in names:
                 if not name or name in {".", ".."} or "/" in name or "\x00" in name:
                     fail("WORKSPACE_PATH_INVALID", repr(name))
@@ -387,7 +461,27 @@ class WorkspaceQuotaManager:
                 try:
                     metadata = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
                 except OSError as exc:
-                    fail("WORKSPACE_SCAN_RACE", f"{relative}: {exc!r}")
+                    if not _is_transient(exc):
+                        fail("WORKSPACE_SCAN_FAILED", f"{relative}: {exc!r}")
+                    transient_churn(relative, f"LSTAT_RETRY:{exc.errno}")
+                    try:
+                        metadata = os.stat(
+                            name, dir_fd=directory_fd, follow_symlinks=False
+                        )
+                    except OSError as retry_exc:
+                        if not _is_transient(retry_exc):
+                            fail(
+                                "WORKSPACE_SCAN_FAILED",
+                                f"{relative}: {retry_exc!r}",
+                            )
+                        unresolved(
+                            relative, f"LSTAT_UNRESOLVED:{retry_exc.errno}"
+                        )
+                        # Listed a moment ago: count the entry conservatively.
+                        totals["entries"] += 1
+                        if totals["entries"] > self.limits.maximum_entries:
+                            fail("WORKSPACE_ENTRY_LIMIT_EXCEEDED", relative)
+                        continue
                 totals["entries"] += 1
                 if totals["entries"] > self.limits.maximum_entries:
                     fail("WORKSPACE_ENTRY_LIMIT_EXCEEDED", relative)
@@ -398,52 +492,70 @@ class WorkspaceQuotaManager:
                         fail("WORKSPACE_MOUNT_BOUNDARY", relative)
                     totals["directories"] += 1
                     digest_entry(b"D", relative, metadata, b"")
+                    child_fd: int | None = None
                     try:
                         child_fd = os.open(name, root_flags, dir_fd=directory_fd)
                         opened = os.fstat(child_fd)
                     except OSError as exc:
-                        fail("WORKSPACE_SCAN_RACE", f"{relative}: {exc!r}")
+                        if child_fd is not None:
+                            os.close(child_fd)
+                        if not _is_transient(exc):
+                            fail("WORKSPACE_SCAN_FAILED", f"{relative}: {exc!r}")
+                        unresolved_directory(
+                            relative, f"OPEN_DIR_UNRESOLVED:{exc.errno}"
+                        )
+                        continue
                     if (
                         opened.st_dev != metadata.st_dev
                         or opened.st_ino != metadata.st_ino
                         or not stat.S_ISDIR(opened.st_mode)
                     ):
                         os.close(child_fd)
-                        fail("WORKSPACE_SCAN_RACE", relative)
+                        unresolved_directory(relative, "DIR_REPLACED_DURING_SCAN")
+                        continue
                     try:
                         walk(child_fd, relative_parts, depth + 1)
                     finally:
                         os.close(child_fd)
                 elif kind == stat.S_IFREG:
                     totals["regular_files"] += 1
-                    if metadata.st_nlink != 1:
+                    # Only more-than-one link is a hard-link violation.  An
+                    # entry unlinked between scandir(3) and lstat(2) reports
+                    # zero links on APFS; it then falls through to the open
+                    # attempt, whose ENOENT lands in the unresolved-churn
+                    # path with conservative accounting.
+                    if metadata.st_nlink > 1:
                         fail("WORKSPACE_HARDLINK_REJECTED", relative)
                     file_flags = (
                         os.O_RDONLY
                         | getattr(os, "O_CLOEXEC", 0)
                         | getattr(os, "O_NOFOLLOW", 0)
                     )
+                    file_fd: int | None = None
                     try:
                         file_fd = os.open(name, file_flags, dir_fd=directory_fd)
                         opened = os.fstat(file_fd)
-                        confirmed = os.fstat(file_fd)
                     except OSError as exc:
-                        fail("WORKSPACE_SCAN_RACE", f"{relative}: {exc!r}")
+                        if not _is_transient(exc):
+                            fail("WORKSPACE_SCAN_FAILED", f"{relative}: {exc!r}")
+                        unresolved(relative, f"OPEN_FILE_UNRESOLVED:{exc.errno}")
+                        # Present at lstat(2): account its last observed state.
+                        opened = metadata
                     finally:
-                        if "file_fd" in locals():
-                            try:
-                                os.close(file_fd)
-                            finally:
-                                del file_fd
+                        if file_fd is not None:
+                            os.close(file_fd)
                     if (
                         opened.st_dev != metadata.st_dev
                         or opened.st_ino != metadata.st_ino
-                        or opened.st_size != metadata.st_size
-                        or confirmed.st_size != opened.st_size
                         or not stat.S_ISREG(opened.st_mode)
                     ):
-                        fail("WORKSPACE_SCAN_RACE", relative)
-                    size = opened.st_size
+                        unresolved(relative, "FILE_REPLACED_DURING_SCAN")
+                        if metadata.st_size >= opened.st_size:
+                            opened = metadata
+                    # A size difference between lstat(2) and fstat(2) is
+                    # ordinary concurrent write activity, not an integrity
+                    # event; the larger observation is accounted.
+                    size = max(metadata.st_size, opened.st_size)
                     if size > self.limits.maximum_file_bytes:
                         totals["largest_file_bytes"] = max(
                             totals["largest_file_bytes"], size
@@ -461,29 +573,19 @@ class WorkspaceQuotaManager:
                     try:
                         target = os.readlink(name, dir_fd=directory_fd)
                     except OSError as exc:
-                        fail("WORKSPACE_SCAN_RACE", f"{relative}: {exc!r}")
+                        if not _is_transient(exc):
+                            fail("WORKSPACE_SCAN_FAILED", f"{relative}: {exc!r}")
+                        unresolved(relative, f"READLINK_UNRESOLVED:{exc.errno}")
+                        continue
+                    # The link is never followed, so a single readlink(2) is
+                    # the complete policy observation; the next audit re-reads
+                    # the stable state.
                     frozen = relative in state.allowed_symlinks
                     if frozen:
                         if state.allowed_symlinks[relative] != target:
                             fail("WORKSPACE_UNSAFE_SYMLINK", relative)
                     else:
                         fail("WORKSPACE_UNSAFE_SYMLINK", relative)
-                    try:
-                        confirmed = os.stat(
-                            name, dir_fd=directory_fd, follow_symlinks=False
-                        )
-                        confirmed_target = os.readlink(
-                            name, dir_fd=directory_fd
-                        )
-                    except OSError as exc:
-                        fail("WORKSPACE_SCAN_RACE", f"{relative}: {exc!r}")
-                    if (
-                        not stat.S_ISLNK(confirmed.st_mode)
-                        or confirmed.st_dev != metadata.st_dev
-                        or confirmed.st_ino != metadata.st_ino
-                        or confirmed_target != target
-                    ):
-                        fail("WORKSPACE_SCAN_RACE", relative)
                     totals["symlinks"] += 1
                     if frozen:
                         seen_frozen_symlinks.add(relative)
@@ -509,7 +611,20 @@ class WorkspaceQuotaManager:
             ):
                 fail("WORKSPACE_ROOT_DRIFT", life_id)
             walk(root_fd, (), 0)
-            if seen_frozen_symlinks != set(state.allowed_symlinks):
+            # A frozen link is excused when it, or any ancestor directory,
+            # was unresolved this scan: a skipped directory hides its whole
+            # subtree, and the streak counters bound how long that can last.
+            missing_frozen = {
+                path
+                for path in set(state.allowed_symlinks) - seen_frozen_symlinks
+                if not any(
+                    path == unresolved_path
+                    or path.startswith(f"{unresolved_path}/")
+                    or unresolved_path == "."
+                    for unresolved_path in unresolved_paths
+                )
+            }
+            if missing_frozen:
                 fail("WORKSPACE_FROZEN_SYMLINK_MISSING", life_id)
             final_root = os.fstat(root_fd)
             if (
@@ -517,6 +632,29 @@ class WorkspaceQuotaManager:
                 or final_root.st_ino != opened_root.st_ino
             ):
                 fail("WORKSPACE_ROOT_DRIFT", life_id)
+            # The same path staying unresolvable across consecutive audits is
+            # indistinguishable from keeping an entry permanently unscannable.
+            streaks = state.unresolved_streaks
+            for path in [p for p in streaks if p not in unresolved_paths]:
+                del streaks[path]
+            for path in sorted(unresolved_paths):
+                streaks[path] = streaks.get(path, 0) + 1
+                if streaks[path] >= _MAX_UNRESOLVED_PATH_STREAK:
+                    fail("WORKSPACE_SCAN_RACE_PERSISTENT", path)
+            if strict:
+                return usage()
+            if unresolved_directories:
+                state.unresolved_directory_scan_streak += 1
+                if (
+                    state.unresolved_directory_scan_streak
+                    >= _MAX_CONSECUTIVE_UNRESOLVED_DIRECTORY_SCANS
+                ):
+                    fail(
+                        "WORKSPACE_SCAN_DIRECTORY_EVASION",
+                        sorted(unresolved_directories)[0][-_CHURN_PATH_CAP:],
+                    )
+            else:
+                state.unresolved_directory_scan_streak = 0
             return usage()
         finally:
             os.close(root_fd)
@@ -557,6 +695,7 @@ class WorkspaceQuotaManager:
         life_id: str,
         trigger: str,
         allow_latched: bool = False,
+        strict: bool = False,
     ) -> dict[str, object]:
         state = self._states.get(life_id)
         if state is None:
@@ -575,7 +714,7 @@ class WorkspaceQuotaManager:
                 )
             ordinal = state.audit_count + 1
             try:
-                usage = self._scan(life_id, state)
+                usage = self._scan(life_id, state, strict=strict)
                 status = "PASS"
                 failure_code = None
                 failure_detail = None
@@ -757,6 +896,7 @@ class WorkspaceQuotaManager:
                     life_id=life_id,
                     trigger="SETTLEMENT_FINAL_RESCAN",
                     allow_latched=True,
+                    strict=True,
                 )
             except WorkspaceQuotaError:
                 pass

@@ -126,15 +126,24 @@ M02 v7 obtains its positive context authority from a tracked OpenAI public
 model-catalog snapshot, a hash-bound `context-authority.json`, and
 `context-safety.json` under `PMW_CONTEXT_SAFETY_MANIFEST_2`. The catalog
 declares a 1,050,000-token window, 922,000 maximum input, and 128,000 maximum
-output. The safety manifest independently derives 794,000 for checkpoint and
-858,000 for finalization. Before every generation, an awaited extension binds
+output; those values are catalog identity and stay in the runtime binding. The
+operational ceiling is a separate quantity and no longer derives from them. It
+derives from measured account-route evidence: the v6 canary accepted 345,000
+input tokens, and in the M02 run the last accepted request carried a
+provider-counted input of 367,188 while the following request was rejected by
+the provider as exceeding the model context window. Against those observations
+the ceiling is set to 360,000 with a 60,000-token steer reserve, so the safety
+manifest independently derives 300,000 for checkpoint (ceiling − reserve) and
+330,000 for finalization (ceiling − reserve/2). Both numbers are point
+observations of one backend at two moments, not a guaranteed stable backend
+ceiling. Before every generation, an awaited extension binds
 the exact context-message projection and provider-payload hashes. It bounds the
 first complete payload by UTF-8 bytes plus structural margins. After a valid
 provider response, it requires an exact monotone input prefix and adds the new
 suffix's UTF-8 bytes, structural margins, and a prior-output replay reserve to
 the provider-reported full-input baseline. Dispatch is permitted only when that
-conservative bound is strictly below the 922,000-token operational cap. Thus
-921,999 may pass and 922,000 is blocked.
+conservative bound is strictly below the 360,000-token operational cap. Thus
+359,999 may pass and 360,000 is blocked.
 This is a deliberately conservative pre-dispatch gate, not an exact
 provider-side count: the account-OAuth backend does not supply the direct API's
 preflight count endpoint.
@@ -144,10 +153,11 @@ provider-reported input, cache and output usage to the same request ordinal and
 hashes. This is the authoritative post-response observation. Missing or invalid
 usage, a broken chain, or reported input at or above the operational cap
 latches the life closed; none is retried. The public catalog values are
-treatment configuration authority, not evidence that the ChatGPT account-OAuth
-route accepts requests near 922,000. No capacity canary is required or run for
-v7; route acceptance remains unobserved before launch and is explicitly not
-claimed. The owner must acknowledge that risk in the account-use consent. The
+model-identity configuration, not evidence that the ChatGPT account-OAuth route
+accepts requests near 922,000; the enforced cap comes from the route evidence
+instead. No capacity canary is required or run; acceptance at the operational
+ceiling remains unobserved before launch and is explicitly not claimed. The
+owner must acknowledge that risk in the account-use consent. The
 configured 128,000 maximum-output value is likewise not claimed as an
 OAuth-adapter-enforced request cap; output usage is observed afterward instead.
 A route rejection below the local gate is retained as a provider/runtime
@@ -223,8 +233,9 @@ manifest/tree/interpreter identities, campaign commit, experimental-portfolio
 ref, fresh-world genesis, tracked context authority, safety manifest v2, and
 authorization. The provider tuple is exactly
 `openai-codex`/`gpt-5.6-sol`/`openai-codex-responses` at
-`https://chatgpt.com/backend-api` over SSE; the isolated profile binds
-1.05M/922k/128k, Pi `thinking=max` to provider `reasoning.effort=max`, and
+`https://chatgpt.com/backend-api` over SSE; the isolated profile binds the
+1.05M/922k/128k catalog identity, Pi `thinking=max` to provider
+`reasoning.effort=max`, and
 disabled retry/compaction. Any drift before either host phase prompt fails
 closed.
 

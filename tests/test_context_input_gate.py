@@ -202,6 +202,18 @@ class ContextInputAuthorityGateTests(unittest.TestCase):
                     "capacity_canary_observed": False,
                     "acceptance_claimed": False,
                     "risk_disposition": "EXPLICIT_LAUNCH_CONSENT_REQUIRED",
+                    "observed_route_evidence": {
+                        "v6_canary_accepted_input_tokens": 345_000,
+                        "m02_last_accepted_provider_input_tokens": 367_188,
+                        "m02_next_request_rejected": (
+                            "PROVIDER_REPORTED_INPUT_EXCEEDS_MODEL_CONTEXT_"
+                            "WINDOW"
+                        ),
+                        "evidence_scope": (
+                            "POINT_OBSERVATIONS_NOT_A_GUARANTEED_STABLE_CEILING"
+                        ),
+                    },
+                    "operational_input_ceiling_tokens": 360_000,
                 },
             }
             authority.update(authority_overrides or {})
@@ -216,13 +228,14 @@ class ContextInputAuthorityGateTests(unittest.TestCase):
                     "sha256": hashlib.sha256(authority_raw).hexdigest(),
                 },
                 "threshold_derivation": (
-                    "CHECKPOINT_INPUT_MINUS_MAX_OUTPUT_FINALIZE_INPUT_MINUS_"
-                    "HALF_MAX_OUTPUT_HARD_MAX_INPUT"
+                    "CHECKPOINT_OPERATIONAL_INPUT_MINUS_RESERVE_FINALIZE_"
+                    "MINUS_HALF_RESERVE_HARD_OPERATIONAL_INPUT_FROM_MEASURED_"
+                    "ROUTE_EVIDENCE"
                 ),
                 "thresholds": {
-                    "checkpoint_tokens": 794_000,
-                    "finalize_tokens": 858_000,
-                    "hard_stop_tokens": 922_000,
+                    "checkpoint_tokens": 300_000,
+                    "finalize_tokens": 330_000,
+                    "hard_stop_tokens": 360_000,
                 },
             }
             safety.update(safety_overrides or {})
@@ -287,7 +300,7 @@ class ContextInputAuthorityGateTests(unittest.TestCase):
     def test_context_status_reports_authority_scope_without_route_claim(self) -> None:
         result = self._run(
             r"""
-setUsage(794000);
+setUsage(300000);
 const toolResult = await contextStatusTool.execute(
   "status-call", {}, undefined, undefined, ctx,
 );
@@ -296,7 +309,7 @@ console.log(toolResult.content[0].text);
         )
         self.assertEqual(result["schema"], "PMW_CONTEXT_STATUS_2")
         self.assertEqual(result["status"], "CHECKPOINT_NOW")
-        self.assertEqual(result["used_tokens"], 794_000)
+        self.assertEqual(result["used_tokens"], 300_000)
         self.assertEqual(result["context_window_tokens"], 1_050_000)
         self.assertTrue(result["context_authority_trusted"])
         self.assertEqual(
@@ -308,9 +321,9 @@ console.log(toolResult.content[0].text);
         self.assertEqual(
             result["thresholds"],
             {
-                "checkpoint_tokens": 794_000,
-                "finalize_tokens": 858_000,
-                "hard_stop_tokens": 922_000,
+                "checkpoint_tokens": 300_000,
+                "finalize_tokens": 330_000,
+                "hard_stop_tokens": 360_000,
             },
         )
         self.assertEqual(result["configuration_source"], "TRACKED_CONTEXT_AUTHORITY")
@@ -400,7 +413,7 @@ await one("before_provider_request")(
   {type: "before_provider_request", payload}, ctx,
 );
 await one("message_end")({type: "message_end", message: assistant()}, ctx);
-setUsage(921999);
+setUsage(359999);
 await one("context")({type: "context", messages: [user]}, ctx);
 const advanced = {
   ...payload,
@@ -418,7 +431,7 @@ console.log(JSON.stringify({payloadResult: payloadResult ?? null, entries, abort
         self.assertIsNone(result["payloadResult"])
         self.assertEqual(result["abortCalls"], 0)
         estimate = result["entries"][-1]["data"]
-        self.assertEqual(estimate["pi_context_usage_tokens"], 921_999)
+        self.assertEqual(estimate["pi_context_usage_tokens"], 359_999)
         self.assertEqual(estimate["baseline_provider_input_tokens"], 100)
         self.assertEqual(estimate["appended_input_items"], 1)
         self.assertGreater(estimate["appended_input_utf8_bytes"], 0)
@@ -444,7 +457,7 @@ const boundaryTemplate = {
   ...payload,
   input: [{role: "user", content: ""}],
 };
-const fillBytes = 922000 - 8192 - 1024
+const fillBytes = 360000 - 8192 - 1024
   - Buffer.byteLength(JSON.stringify(boundaryTemplate), "utf8");
 const exactBoundary = {
   ...boundaryTemplate,
@@ -468,8 +481,8 @@ console.log(JSON.stringify({payloadResult, entries, abortCalls, fetchCalls}));
             gate["reason_code"],
             "CONSERVATIVE_CONTEXT_ESTIMATE_LIMIT_REACHED",
         )
-        self.assertEqual(gate["maximum_input_tokens"], 922_000)
-        self.assertEqual(gate["conservative_token_upper_bound"], 922_000)
+        self.assertEqual(gate["maximum_input_tokens"], 360_000)
+        self.assertEqual(gate["conservative_token_upper_bound"], 360_000)
 
     def test_provider_instruction_drift_fails_closed(self) -> None:
         result = self._run(
@@ -582,6 +595,18 @@ console.log(JSON.stringify({result, entries, abortCalls}));
                     "capacity_canary_observed": False,
                     "acceptance_claimed": True,
                     "risk_disposition": "EXPLICIT_LAUNCH_CONSENT_REQUIRED",
+                    "observed_route_evidence": {
+                        "v6_canary_accepted_input_tokens": 345_000,
+                        "m02_last_accepted_provider_input_tokens": 367_188,
+                        "m02_next_request_rejected": (
+                            "PROVIDER_REPORTED_INPUT_EXCEEDS_MODEL_CONTEXT_"
+                            "WINDOW"
+                        ),
+                        "evidence_scope": (
+                            "POINT_OBSERVATIONS_NOT_A_GUARANTEED_STABLE_CEILING"
+                        ),
+                    },
+                    "operational_input_ceiling_tokens": 360_000,
                 }
             },
         )
@@ -700,15 +725,15 @@ console.log(JSON.stringify({{entries, abortCalls}}));
             r"""
 const baselinePayload = {
   ...payload,
-  input: [{role: "user", content: "a".repeat(800000)}],
+  input: [{role: "user", content: "a".repeat(250000)}],
 };
 await one("context")({type: "context", messages: [user]}, ctx);
 await one("before_provider_request")(
   {type: "before_provider_request", payload: baselinePayload}, ctx,
 );
 await one("message_end")({type: "message_end", message: assistant({usage: {
-  input: 800000, cacheRead: 0, cacheWrite: 0, output: 1,
-  totalTokens: 800001,
+  input: 250000, cacheRead: 0, cacheWrite: 0, output: 1,
+  totalTokens: 250001,
   cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0},
 }})}, ctx);
 await one("context")({type: "context", messages: [user]}, ctx);
@@ -738,7 +763,7 @@ console.log(JSON.stringify({payloadResult, entries, abortCalls, fetchCalls}));
         gate = result["entries"][-1]["data"]
         self.assertEqual(gate["status"], "HARD_STOP")
         self.assertGreaterEqual(
-            gate["conservative_token_upper_bound"], 922_000
+            gate["conservative_token_upper_bound"], 360_000
         )
 
     def test_provider_input_history_must_be_an_exact_monotone_prefix(self) -> None:
@@ -940,7 +965,7 @@ setUsage(10);
 await one("context")({type: "context", messages: [user]}, ctx);
 const oversized = {
   ...payload,
-  input: [{role: "user", content: "!".repeat(922000)}],
+  input: [{role: "user", content: "!".repeat(360000)}],
 };
 await one("before_provider_request")(
   {type: "before_provider_request", payload: oversized}, ctx,

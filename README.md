@@ -1,4 +1,4 @@
-# PMW Frontier Choice M02 v7 (official-context account OAuth)
+# PMW Frontier Choice M03 v8 (official-context account OAuth)
 
 This is the launch-gated campaign for a real multi-problem mathematical
 research experiment. Four persistent Pi research lives will independently
@@ -14,7 +14,29 @@ repository is pinned only as a runtime-engineering reference.
 
 ## Current status
 
-The original M01 runner used a 33-tool surface. The prepared M02 apparatus
+M02 v7 was launched once on 2026-08-15 and ended `SETTLED / TERMINAL_FAILURE`:
+three lives were latched by transient workspace scan races on their own
+scratch churn (the settlement rescan of every workspace passed), and one life
+failed closed when the account route rejected an input far below the catalog
+window. The full analysis and the resulting v8 repairs — race-tolerant live
+workspace audits with recorded churn evidence, immediate emergency stop on
+every terminal phase failure plus a latch watchdog, and
+enforcement-time stamps in failed phase timings — are in
+[docs/M02-POSTMORTEM-AND-V8-FIXES.md](docs/M02-POSTMORTEM-AND-V8-FIXES.md).
+The prepared treatment is now `M03` on the v8 apparatus; the archived
+`runs/M02` evidence tree and settlement remain immutable. By owner decision
+v8 recalibrates the operational context gate against that rejection. The
+tracked catalog declaration (1.05M window / 922k input / 128k output) remains
+catalog identity, while the enforced ceiling becomes 360,000 input tokens with
+soft landing at 300,000/330,000. That ceiling comes from measured account-route
+evidence rather than the catalog: the v6 canary accepted 345,000 input tokens,
+and M02's last accepted request carried a provider-counted input of 367,188
+while the following request was rejected by the provider as exceeding the model
+context window. These are point observations, not a guaranteed stable backend
+ceiling; there is still no capacity canary, and billing consent must still
+acknowledge the unverified route capacity.
+
+The original M01 runner used a 33-tool surface. The M02/M03 apparatus
 revision has 34 tools: it adds `output_read` and bounds every tool result before
 Pi persists it in the session. This is an apparatus revision, not a retroactive
 description of M01 and not launch authority. The eligible pool remains the
@@ -48,19 +70,20 @@ Launch remains fail-closed until the tracked official model-spec authority,
 derived context-safety policy, exact isolated Pi runtime, long-valid owner-held
 OAuth identity, and explicit treatment account-use consent/authorization all
 agree. No API key is used or requested. The public OpenAI model catalog fixes
-the treatment configuration at a 1,050,000-token context window, at most
+the treatment's model identity at a 1,050,000-token context window, at most
 922,000 input tokens, and at most 128,000 output tokens. This is deliberately
 recorded as a catalog declaration, not as a pre-launch observation that the
-ChatGPT account route accepts the full capacity. The user has chosen to skip a
-new capacity canary; billing consent must acknowledge that unobserved-route
-risk explicitly. Historical canary incidents remain archived in
+ChatGPT account route accepts the full capacity; the ceiling the apparatus
+enforces is the separate, smaller operational gate described below. The user
+has chosen to skip a new capacity canary; billing consent must acknowledge that
+unverified-route risk explicitly. Historical canary incidents remain archived in
 [`docs/CANARY-INCIDENT-2026-08-15.md`](docs/CANARY-INCIDENT-2026-08-15.md) and
 [`docs/M02-V5-ULTRA-CANARY-FAILURE-2026-08-15.md`](docs/M02-V5-ULTRA-CANARY-FAILURE-2026-08-15.md),
 but their receipts are not launch authority for this version.
 
 The account route does not expose an exact request-token preflight endpoint.
 Before each generation, the Pi extension freezes the projected messages and
-blocks when its conservative input upper bound reaches 922,000. The first
+blocks when its conservative input upper bound reaches 360,000. The first
 request is bounded by the complete final provider-payload UTF-8 length plus
 fixed/per-item framing margins. After a valid response, later requests use the
 provider-reported full-input count and prior output count as a baseline/reserve,
@@ -68,8 +91,8 @@ then add the UTF-8 bytes and margins of the exact monotonically appended input
 suffix. Rewritten history or a provider count above the pre-dispatch bound
 fails closed. Generation attempts have a durable 516-per-life pre-dispatch ledger
 and no retries: C0 authorizes at most 516 attempts, while either four-life M01
-or M02 authorizes at most 2,064 total. Soft landing occurs at 794,000 and
-858,000; these are checkpoint/finalization points, not smaller context caps.
+or M02 authorizes at most 2,064 total. Soft landing occurs at 300,000 and
+330,000; these are checkpoint/finalization points, not smaller context caps.
 The configured 128k maximum-output value is runtime/catalog identity: the OAuth
 adapter does not guarantee it as a provider request cap, and output usage is
 checked post-response. Workspace

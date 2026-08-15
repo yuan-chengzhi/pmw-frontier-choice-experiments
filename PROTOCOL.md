@@ -148,18 +148,21 @@ different target or stop the whole portfolio by accident.
 
 ## 7. Context and terminal behavior
 
-The tracked official OpenAI model-catalog snapshot fixes this treatment at a
-1,050,000-token context window, 922,000 maximum input, and 128,000 maximum
-output. It deliberately does not claim that the ChatGPT account-OAuth route was
-pre-tested at 922,000. Runtime exposes `context_status` for agent awareness and
-a host soft landing at 794,000/858,000. Independently of whether the agent calls
+The tracked official OpenAI model-catalog snapshot fixes this treatment's model
+identity at a 1,050,000-token context window, 922,000 maximum input, and
+128,000 maximum output. It deliberately does not claim that the ChatGPT
+account-OAuth route was pre-tested at 922,000, and it does not set the
+operational gate: that ceiling is 360,000 tokens, taken from measured
+account-route evidence rather than from the catalog. Runtime exposes
+`context_status` for agent awareness and a host soft landing at
+300,000/330,000. Independently of whether the agent calls
 that tool, a synchronous awaited Pi extension gate freezes the generation
 message projection and final provider payload. It bounds the first request by
 the full payload's UTF-8 length plus structural margins; after authoritative
 provider usage exists, it bounds each next request by that exact full-input
 baseline, a prior-output replay reserve, and the bytes and margins of a strictly
 monotone appended input suffix. Dispatch is permitted only while this upper
-bound is strictly below 922,000. The actual Node executable, complete Pi
+bound is strictly below 360,000. The actual Node executable, complete Pi
 installation tree, isolated settings/model files, `max` mapping, tracked
 authority, and derived safety policy are hash-bound in treatment authorization.
 

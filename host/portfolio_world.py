@@ -596,6 +596,7 @@ class PortfolioWorld:
         life_ids: Sequence[str],
         active_target_cards: Sequence[Mapping[str, object]],
         barrier_id: str = "s0-barrier/wave-1",
+        predecessor_records: Sequence[Mapping[str, object]] | None = None,
     ) -> None:
         _verify_pmw_pin()
         self.root = Path(root).resolve()
@@ -686,8 +687,12 @@ class PortfolioWorld:
         self._broker = GitWorldBroker(self.world_repo, world_ref=WORLD_REF)
         self._initialize_dispatchers()
 
-        # The fresh world receives exactly experimental-eligible target-card records.  There is
-        # no campaign summary, predecessor import, or hidden mathematical seed.
+        # The fresh world receives exactly experimental-eligible target-card
+        # records plus, when the launch lineage explicitly authorizes a
+        # settled predecessor, host-authored predecessor-evidence wrappers.
+        # There is no campaign summary or hidden mathematical seed, and
+        # wrapped predecessor records keep their original campaign and life
+        # identities so they cannot masquerade as this wave's typed state.
         for target_id in sorted(self._target_cards):
             card = self._target_cards[target_id]
             record = {
@@ -706,6 +711,22 @@ class PortfolioWorld:
                 call_kind="seed-target",
             )
             card["target_card_admission_ref"] = ref
+        for row in tuple(predecessor_records or ()):
+            record = _clone(dict(row))
+            declared_target = record.get("predecessor_target_id")
+            target_id = (
+                declared_target
+                if type(declared_target) is str
+                and declared_target in self._target_cards
+                else None
+            )
+            self._admit(
+                actor_id="host",
+                record=record,
+                parent_refs=[],
+                target_id=target_id,
+                call_kind="seed-predecessor",
+            )
         self._persist_state()
 
     def _initialize_dispatchers(self) -> None:

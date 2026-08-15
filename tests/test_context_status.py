@@ -6,6 +6,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from host.context_authority import (
+    CONTEXT_WINDOW_TOKENS as CATALOG_CONTEXT_WINDOW_TOKENS,
+    MAXIMUM_INPUT_TOKENS as CATALOG_MAXIMUM_INPUT_TOKENS,
+    MAXIMUM_OUTPUT_TOKENS as CATALOG_MAXIMUM_OUTPUT_TOKENS,
+)
 from host.context_status import (
     ContextObservation,
     ContextSafetyMachine,
@@ -51,16 +56,30 @@ class ThresholdTests(unittest.TestCase):
                 "https://chatgpt.com/backend-api",
             ),
         )
-        self.assertEqual(OAUTH_CONTEXT_WINDOW_TOKENS, 1_050_000)
-        self.assertEqual(OAUTH_MAXIMUM_INPUT_TOKENS, 922_000)
-        self.assertEqual(OAUTH_MAXIMUM_OUTPUT_TOKENS, 128_000)
+        # The public catalog identity is unchanged and still sums to the
+        # declared context window.
         self.assertEqual(
-            OAUTH_MAXIMUM_INPUT_TOKENS + OAUTH_MAXIMUM_OUTPUT_TOKENS,
-            OAUTH_CONTEXT_WINDOW_TOKENS,
+            (
+                CATALOG_CONTEXT_WINDOW_TOKENS,
+                CATALOG_MAXIMUM_INPUT_TOKENS,
+                CATALOG_MAXIMUM_OUTPUT_TOKENS,
+            ),
+            (1_050_000, 922_000, 128_000),
         )
         self.assertEqual(
+            CATALOG_MAXIMUM_INPUT_TOKENS + CATALOG_MAXIMUM_OUTPUT_TOKENS,
+            CATALOG_CONTEXT_WINDOW_TOKENS,
+        )
+        self.assertEqual(OAUTH_CONTEXT_WINDOW_TOKENS, CATALOG_CONTEXT_WINDOW_TOKENS)
+        self.assertEqual(OAUTH_MAXIMUM_OUTPUT_TOKENS, CATALOG_MAXIMUM_OUTPUT_TOKENS)
+        # The dispatch gate is no longer the catalog maximum input: it is the
+        # operational ceiling measured on the account-OAuth route, which must
+        # stay strictly below the catalog maximum input.
+        self.assertEqual(OAUTH_MAXIMUM_INPUT_TOKENS, 360_000)
+        self.assertLess(OAUTH_MAXIMUM_INPUT_TOKENS, CATALOG_MAXIMUM_INPUT_TOKENS)
+        self.assertEqual(
             pinned_oauth_thresholds(),
-            ContextThresholds(794_000, 858_000, 922_000),
+            ContextThresholds(300_000, 330_000, 360_000),
         )
 
     def test_threshold_order_is_strict(self) -> None:
@@ -157,9 +176,9 @@ class ClassificationTests(unittest.TestCase):
     def test_official_hard_stop_boundary_is_closed(self) -> None:
         thresholds = pinned_oauth_thresholds()
         for used, expected in (
-            (921_999, ContextStatus.FINALIZE_NOW),
-            (922_000, ContextStatus.HARD_STOP),
-            (922_001, ContextStatus.HARD_STOP),
+            (359_999, ContextStatus.FINALIZE_NOW),
+            (360_000, ContextStatus.HARD_STOP),
+            (360_001, ContextStatus.HARD_STOP),
         ):
             with self.subTest(used=used):
                 self.assertIs(

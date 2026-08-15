@@ -525,7 +525,7 @@ class AssemblyFixture:
                 runtime_setup,
                 "_validate_context_safety",
                 return_value=(
-                    ContextThresholds(794_000, 858_000, 922_000),
+                    ContextThresholds(300_000, 330_000, 360_000),
                     self.context_authority,
                 ),
             )
@@ -710,7 +710,7 @@ class RuntimeAssemblyTests(unittest.TestCase):
                 self.assertEqual(config.maximum_output_tokens, 128_000)
                 self.assertEqual(
                     config.context_thresholds,
-                    ContextThresholds(794_000, 858_000, 922_000),
+                    ContextThresholds(300_000, 330_000, 360_000),
                 )
                 self.assertEqual(config.s0_phase_timeout_seconds, 1_200)
                 self.assertEqual(config.s1_phase_timeout_seconds, 14_400)
@@ -807,7 +807,7 @@ class RuntimeAssemblyTests(unittest.TestCase):
                     overlay["PMW_CONTEXT_AUTHORITY_SHA256"],
                     fixture.context_authority.sha256,
                 )
-                self.assertEqual(overlay["PMW_TOOL_RESULT_HARD_STOP_TOKENS"], "922000")
+                self.assertEqual(overlay["PMW_TOOL_RESULT_HARD_STOP_TOKENS"], "360000")
                 for removed_direct_count_field in (
                     "PMW_INPUT_TOKEN_COUNT_AUDIT_PATH",
                     "PMW_INPUT_TOKEN_COUNT_REQUEST_CAP",
@@ -937,7 +937,7 @@ class RuntimeAssemblyTests(unittest.TestCase):
                         runtime_setup,
                         "_validate_context_safety",
                         return_value=(
-                            ContextThresholds(794_000, 858_000, 922_000),
+                            ContextThresholds(300_000, 330_000, 360_000),
                             owner_only_authority,
                         ),
                     )
@@ -1435,6 +1435,17 @@ class ContextSafetyTests(unittest.TestCase):
                 "capacity_canary_observed": False,
                 "acceptance_claimed": False,
                 "risk_disposition": "EXPLICIT_LAUNCH_CONSENT_REQUIRED",
+                "observed_route_evidence": {
+                    "v6_canary_accepted_input_tokens": 345_000,
+                    "m02_last_accepted_provider_input_tokens": 367_188,
+                    "m02_next_request_rejected": (
+                        "PROVIDER_REPORTED_INPUT_EXCEEDS_MODEL_CONTEXT_WINDOW"
+                    ),
+                    "evidence_scope": (
+                        "POINT_OBSERVATIONS_NOT_A_GUARANTEED_STABLE_CEILING"
+                    ),
+                },
+                "operational_input_ceiling_tokens": 360_000,
             },
         }
         authority_path = campaign_root / context_authority.AUTHORITY_RELATIVE_PATH
@@ -1451,9 +1462,9 @@ class ContextSafetyTests(unittest.TestCase):
             },
             "threshold_derivation": context_authority.THRESHOLD_DERIVATION,
             "thresholds": {
-                "checkpoint_tokens": 794_000,
-                "finalize_tokens": 858_000,
-                "hard_stop_tokens": 922_000,
+                "checkpoint_tokens": 300_000,
+                "finalize_tokens": 330_000,
+                "hard_stop_tokens": 360_000,
             },
         }
         safety_path = campaign_root / context_authority.SAFETY_RELATIVE_PATH
@@ -1548,7 +1559,7 @@ class ContextSafetyTests(unittest.TestCase):
             )
             self.assertEqual(
                 thresholds,
-                ContextThresholds(794_000, 858_000, 922_000),
+                ContextThresholds(300_000, 330_000, 360_000),
             )
             self.assertEqual(authority_pin.path, authority_path)
             self.assertFalse(authority_pin.owner_only)
@@ -1564,7 +1575,7 @@ class ContextSafetyTests(unittest.TestCase):
                 Path(raw).resolve()
             )
             safety = json.loads(safety_path.read_bytes())
-            safety["thresholds"]["checkpoint_tokens"] = 793_999
+            safety["thresholds"]["checkpoint_tokens"] = 299_999
             drifted_pin = write_pin(
                 safety_path,
                 json.dumps(

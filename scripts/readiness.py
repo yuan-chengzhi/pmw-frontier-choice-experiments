@@ -88,8 +88,8 @@ EXPECTED_CONTEXT_AUTHORITY = (
     "OPENAI_PUBLIC_MODEL_CATALOG_SNAPSHOT_GPT_5_6_SOL_2026_08_15"
 )
 EXPECTED_CONTEXT_SEMANTICS = (
-    "OPENAI_PUBLIC_MODEL_CATALOG_DECLARATION_APPLIED_AS_TREATMENT_CONFIG_"
-    "NOT_CHATGPT_ACCOUNT_ROUTE_ACCEPTANCE"
+    "OPENAI_PUBLIC_MODEL_CATALOG_DECLARATION_RECORDED_AS_IDENTITY_"
+    "OPERATIONAL_INPUT_CEILING_FROM_MEASURED_ACCOUNT_ROUTE_EVIDENCE"
 )
 FORBIDDEN_AGENT_FIELDS = frozenset({"recommendation", "selection_note_zh", "fit"})
 EXPECTED_REMOTE_ACTIONS = frozenset({
@@ -708,7 +708,7 @@ def _context_authority(
         _append(
             blockers,
             "CONTEXT_AUTHORITY_INVALID",
-            "campaign context authority or safety path differs from v7",
+            "campaign context authority or safety path differs from v8",
         )
         return False, False
     try:
@@ -731,7 +731,7 @@ def _context_authority(
         and runtime.get("context_window_tokens")
         == authority.limits.context_window_tokens
         and runtime.get("maximum_input_tokens")
-        == authority.limits.maximum_input_tokens
+        == authority.thresholds.hard_stop_tokens
         and runtime.get("maximum_output_tokens")
         == authority.limits.maximum_output_tokens
         and runtime.get("tool_result_hard_stop_tokens")
@@ -756,7 +756,7 @@ def _context_authority(
             authority.thresholds.finalize_tokens,
             authority.thresholds.hard_stop_tokens,
         )
-        == (794_000, 858_000, 922_000)
+        == (300_000, 330_000, 360_000)
     )
     if not valid:
         _append(
@@ -819,7 +819,7 @@ def _launch_authorization(
     return True
 
 
-def audit(treatment: str | None = "M02") -> dict[str, Any]:
+def audit(treatment: str | None = "M03") -> dict[str, Any]:
     blockers: list[dict[str, str]] = []
     manifest = load_json(MANIFEST_PATH)
     if manifest.get("schema") != "PMW_FRONTIER_CHOICE_CAMPAIGN_5":
@@ -851,7 +851,7 @@ def audit(treatment: str | None = "M02") -> dict[str, Any]:
         or runtime.get("maximum_output_read_slice_bytes") != 16_384
         or runtime.get("maximum_output_read_tool_result_bytes") != 32_768
         or runtime.get("tool_result_context_reserve_tokens") != 8_192
-        or runtime.get("tool_result_hard_stop_tokens") != 922_000
+        or runtime.get("tool_result_hard_stop_tokens") != 360_000
         or runtime.get("tool_result_projection_stage")
         != "BEFORE_SESSION_PERSISTENCE"
         or runtime.get("tool_output_retention_scope")
@@ -1012,7 +1012,7 @@ def audit(treatment: str | None = "M02") -> dict[str, Any]:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "--treatment", choices=("C0", "M01", "M02"), default="M02"
+        "--treatment", choices=("C0", "M01", "M02", "M03"), default="M03"
     )
     parser.add_argument(
         "--apparatus-only",

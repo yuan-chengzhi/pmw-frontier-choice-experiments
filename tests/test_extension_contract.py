@@ -143,7 +143,7 @@ Object.assign(process.env, {
   PMW_TOOL_OUTPUT_READ_MAXIMUM_BYTES: "16384",
   PMW_TOOL_RESULT_CONTEXT_MAXIMUM_BYTES: "32768",
   PMW_TOOL_RESULT_CONTEXT_RESERVE_TOKENS: "8192",
-  PMW_TOOL_RESULT_HARD_STOP_TOKENS: "922000",
+  PMW_TOOL_RESULT_HARD_STOP_TOKENS: "360000",
   PMW_WORKSPACE_MAXIMUM_FILE_BYTES: "67108864",
   PMW_TOOL_OUTPUT_DIR: join(workspace, ".pmw-tool-output"),
   PMW_TOOL_OUTPUT_AUDIT_PATH: join(workspace, "..", "tool-output-capture.jsonl"),
@@ -292,6 +292,13 @@ const contextAuthority = JSON.stringify({
     capacity_canary_observed: false,
     acceptance_claimed: false,
     risk_disposition: "EXPLICIT_LAUNCH_CONSENT_REQUIRED",
+    observed_route_evidence: {
+      v6_canary_accepted_input_tokens: 345000,
+      m02_last_accepted_provider_input_tokens: 367188,
+      m02_next_request_rejected: "PROVIDER_REPORTED_INPUT_EXCEEDS_MODEL_CONTEXT_WINDOW",
+      evidence_scope: "POINT_OBSERVATIONS_NOT_A_GUARANTEED_STABLE_CEILING",
+    },
+    operational_input_ceiling_tokens: 360000,
   },
 });
 writeFileSync(contextAuthorityPath, contextAuthority, {encoding: "utf8"});
@@ -304,11 +311,11 @@ const contextSafety = JSON.stringify({
     path: "policy/context-authority.json",
     sha256: contextAuthoritySha256,
   },
-  threshold_derivation: "CHECKPOINT_INPUT_MINUS_MAX_OUTPUT_FINALIZE_INPUT_MINUS_HALF_MAX_OUTPUT_HARD_MAX_INPUT",
+  threshold_derivation: "CHECKPOINT_OPERATIONAL_INPUT_MINUS_RESERVE_FINALIZE_MINUS_HALF_RESERVE_HARD_OPERATIONAL_INPUT_FROM_MEASURED_ROUTE_EVIDENCE",
   thresholds: {
-    checkpoint_tokens: 794000,
-    finalize_tokens: 858000,
-    hard_stop_tokens: 922000,
+    checkpoint_tokens: 300000,
+    finalize_tokens: 330000,
+    hard_stop_tokens: 360000,
   },
 });
 writeFileSync(contextSafetyPath, contextSafety, {encoding: "utf8"});
@@ -345,7 +352,7 @@ Object.assign(process.env, {
   PMW_TOOL_OUTPUT_READ_MAXIMUM_BYTES: "16384",
   PMW_TOOL_RESULT_CONTEXT_MAXIMUM_BYTES: "32768",
   PMW_TOOL_RESULT_CONTEXT_RESERVE_TOKENS: "8192",
-  PMW_TOOL_RESULT_HARD_STOP_TOKENS: "922000",
+  PMW_TOOL_RESULT_HARD_STOP_TOKENS: "360000",
   PMW_WORKSPACE_MAXIMUM_FILE_BYTES: "67108864",
   PMW_TOOL_OUTPUT_DIR: join(workspace, ".pmw-tool-output"),
   PMW_TOOL_OUTPUT_AUDIT_PATH: join(workspace, "..", "tool-output-capture.jsonl"),
@@ -485,7 +492,7 @@ extensionRunner.bindCore({
   abort: () => { runnerAbortCount += 1; },
   hasPendingMessages: () => false,
   shutdown: () => {},
-  getContextUsage: () => ({tokens: 922000, contextWindow: 1050000, percent: 87.81}),
+  getContextUsage: () => ({tokens: 300000, contextWindow: 1050000, percent: 28.57}),
   compact: () => {},
   getSystemPrompt: () => "fixed system prompt",
 });

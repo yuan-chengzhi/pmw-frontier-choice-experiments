@@ -3,135 +3,339 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "schema", "status", "campaign_id", "treatment", "mode", "purpose",
-    "campaign_git_head", "campaign_git_tree", "manifest_sha256",
-    "projection_sha256", "projection_source_sha256", "pi_runtime",
-    "context_safety", "context_authority", "verifier_receipts", "pi_credential",
-    "provider_profile", "life_ids", "fixed_target_id", "budget",
-    "isolation", "billing_consent", "issued_at", "expires_at",
+    "schema",
+    "status",
+    "campaign_id",
+    "treatment",
+    "mode",
+    "purpose",
+    "campaign_git_head",
+    "campaign_git_tree",
+    "manifest_sha256",
+    "projection_sha256",
+    "projection_source_sha256",
+    "pi_runtime",
+    "context_safety",
+    "context_authority",
+    "verifier_receipts",
+    "pi_credential",
+    "provider_profile",
+    "life_ids",
+    "fixed_target_id",
+    "budget",
+    "isolation",
+    "billing_consent",
+    "issued_at",
+    "expires_at",
     "authorization_ref"
   ],
   "properties": {
-    "schema": {"const": "PMW_FRONTIER_LAUNCH_AUTHORIZATION_6"},
-    "status": {"const": "AUTHORIZED"},
-    "campaign_id": {"type": "string", "minLength": 1, "maxLength": 160},
-    "treatment": {"enum": ["C0", "M01", "M02"]},
-    "mode": {"enum": ["C0_ONE_LIFE_FIXED_TARGET_APPARATUS_CANARY", "M01_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH", "M02_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH"]},
-    "purpose": {"type": "string", "minLength": 1, "maxLength": 300},
-    "campaign_git_head": {"$ref": "#/$defs/commit"},
-    "campaign_git_tree": {"$ref": "#/$defs/commit"},
-    "manifest_sha256": {"$ref": "#/$defs/sha256"},
-    "projection_sha256": {"$ref": "#/$defs/sha256"},
-    "projection_source_sha256": {"$ref": "#/$defs/sha256"},
-    "pi_runtime": {"$ref": "#/$defs/piRuntime"},
-    "context_safety": {"$ref": "#/$defs/binding"},
-    "context_authority": {"$ref": "#/$defs/binding"},
+    "schema": {
+      "const": "PMW_FRONTIER_LAUNCH_AUTHORIZATION_6"
+    },
+    "status": {
+      "const": "AUTHORIZED"
+    },
+    "campaign_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160
+    },
+    "treatment": {
+      "enum": [
+        "C0",
+        "M01",
+        "M02",
+        "M03"
+      ]
+    },
+    "mode": {
+      "enum": [
+        "C0_ONE_LIFE_FIXED_TARGET_APPARATUS_CANARY",
+        "M01_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH",
+        "M02_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH",
+        "M03_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH"
+      ]
+    },
+    "purpose": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+    },
+    "campaign_git_head": {
+      "$ref": "#/$defs/commit"
+    },
+    "campaign_git_tree": {
+      "$ref": "#/$defs/commit"
+    },
+    "manifest_sha256": {
+      "$ref": "#/$defs/sha256"
+    },
+    "projection_sha256": {
+      "$ref": "#/$defs/sha256"
+    },
+    "projection_source_sha256": {
+      "$ref": "#/$defs/sha256"
+    },
+    "pi_runtime": {
+      "$ref": "#/$defs/piRuntime"
+    },
+    "context_safety": {
+      "$ref": "#/$defs/binding"
+    },
+    "context_authority": {
+      "$ref": "#/$defs/binding"
+    },
     "verifier_receipts": {
       "type": "array",
       "minItems": 14,
       "maxItems": 14,
-      "items": {"$ref": "#/$defs/verifierReceipt"}
+      "items": {
+        "$ref": "#/$defs/verifierReceipt"
+      }
     },
     "pi_credential": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["identity_kind", "sha256", "account_id_sha256", "expires_at_milliseconds"],
+      "required": [
+        "identity_kind",
+        "sha256",
+        "account_id_sha256",
+        "expires_at_milliseconds"
+      ],
       "properties": {
-        "identity_kind": {"const": "OPENAI_CODEX_OAUTH_ACCOUNT_AND_FILE_SHA256"},
-        "sha256": {"$ref": "#/$defs/sha256"},
-        "account_id_sha256": {"$ref": "#/$defs/sha256"},
-        "expires_at_milliseconds": {"type": "integer", "minimum": 1}
+        "identity_kind": {
+          "const": "OPENAI_CODEX_OAUTH_ACCOUNT_AND_FILE_SHA256"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "account_id_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "expires_at_milliseconds": {
+          "type": "integer",
+          "minimum": 1
+        }
       }
     },
-    "provider_profile": {"$ref": "#/$defs/providerProfile"},
+    "provider_profile": {
+      "$ref": "#/$defs/providerProfile"
+    },
     "life_ids": {
       "type": "array",
       "minItems": 1,
       "maxItems": 4,
       "uniqueItems": true,
-      "items": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,128}$"}
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9._-]{1,128}$"
+      }
     },
-    "fixed_target_id": {"type": ["string", "null"], "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"},
-    "budget": {"$ref": "#/$defs/budget"},
-    "isolation": {"$ref": "#/$defs/isolation"},
-    "billing_consent": {"$ref": "#/$defs/binding"},
-    "issued_at": {"type": "string", "format": "date-time"},
-    "expires_at": {"type": "string", "format": "date-time"},
-    "authorization_ref": {"type": "string", "pattern": "^launch-authorization/sha256/[0-9a-f]{64}$"}
+    "fixed_target_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"
+    },
+    "budget": {
+      "$ref": "#/$defs/budget"
+    },
+    "isolation": {
+      "$ref": "#/$defs/isolation"
+    },
+    "billing_consent": {
+      "$ref": "#/$defs/binding"
+    },
+    "issued_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "expires_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "authorization_ref": {
+      "type": "string",
+      "pattern": "^launch-authorization/sha256/[0-9a-f]{64}$"
+    }
   },
   "$defs": {
-    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-    "commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "commit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
     "binding": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["path", "sha256"],
+      "required": [
+        "path",
+        "sha256"
+      ],
       "properties": {
-        "path": {"type": "string", "minLength": 1, "maxLength": 1024},
-        "sha256": {"$ref": "#/$defs/sha256"}
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        }
       }
     },
     "providerProfile": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["provider", "model", "api", "base_url", "auth_type", "transport", "thinking", "provider_reasoning_effort", "thinking_level_mapping"],
+      "required": [
+        "provider",
+        "model",
+        "api",
+        "base_url",
+        "auth_type",
+        "transport",
+        "thinking",
+        "provider_reasoning_effort",
+        "thinking_level_mapping"
+      ],
       "properties": {
-        "provider": {"const": "openai-codex"},
-        "model": {"const": "gpt-5.6-sol"},
-        "api": {"const": "openai-codex-responses"},
-        "base_url": {"const": "https://chatgpt.com/backend-api"},
-        "auth_type": {"const": "oauth"},
-        "transport": {"const": "sse"},
-        "thinking": {"const": "max"},
-        "provider_reasoning_effort": {"const": "max"},
-        "thinking_level_mapping": {"const": "PI_MAX_TO_PROVIDER_MAX_IDENTITY"}
+        "provider": {
+          "const": "openai-codex"
+        },
+        "model": {
+          "const": "gpt-5.6-sol"
+        },
+        "api": {
+          "const": "openai-codex-responses"
+        },
+        "base_url": {
+          "const": "https://chatgpt.com/backend-api"
+        },
+        "auth_type": {
+          "const": "oauth"
+        },
+        "transport": {
+          "const": "sse"
+        },
+        "thinking": {
+          "const": "max"
+        },
+        "provider_reasoning_effort": {
+          "const": "max"
+        },
+        "thinking_level_mapping": {
+          "const": "PI_MAX_TO_PROVIDER_MAX_IDENTITY"
+        }
       }
     },
     "piRuntime": {
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "schema", "node_path", "node_file_sha256", "pi_entrypoint_path",
-        "pi_installation_root", "pi_installation_tree_sha256", "pi_config_dir",
-        "pi_settings_sha256", "pi_models_sha256", "pi_models_store_sha256",
-        "configured_context_window_tokens", "configured_maximum_output_tokens",
-        "maximum_input_gate_tokens", "thinking_level_mapping",
-        "automatic_retry", "automatic_compaction", "identity_sha256"
+        "schema",
+        "node_path",
+        "node_file_sha256",
+        "pi_entrypoint_path",
+        "pi_installation_root",
+        "pi_installation_tree_sha256",
+        "pi_config_dir",
+        "pi_settings_sha256",
+        "pi_models_sha256",
+        "pi_models_store_sha256",
+        "configured_context_window_tokens",
+        "configured_maximum_output_tokens",
+        "maximum_input_gate_tokens",
+        "thinking_level_mapping",
+        "automatic_retry",
+        "automatic_compaction",
+        "identity_sha256"
       ],
       "properties": {
-        "schema": {"const": "PMW_PI_RUNTIME_BINDING_1"},
-        "node_path": {"type": "string", "minLength": 1, "maxLength": 4096},
-        "node_file_sha256": {"$ref": "#/$defs/sha256"},
-        "pi_entrypoint_path": {"type": "string", "minLength": 1, "maxLength": 4096},
-        "pi_installation_root": {"type": "string", "minLength": 1, "maxLength": 4096},
-        "pi_installation_tree_sha256": {"$ref": "#/$defs/sha256"},
-        "pi_config_dir": {"type": "string", "minLength": 1, "maxLength": 4096},
-        "pi_settings_sha256": {"$ref": "#/$defs/sha256"},
-        "pi_models_sha256": {"$ref": "#/$defs/sha256"},
-        "pi_models_store_sha256": {"$ref": "#/$defs/sha256"},
-        "configured_context_window_tokens": {"const": 1050000},
-        "configured_maximum_output_tokens": {"const": 128000},
-        "maximum_input_gate_tokens": {"const": 922000},
-        "thinking_level_mapping": {"const": "PI_MAX_TO_PROVIDER_MAX_IDENTITY"},
-        "automatic_retry": {"const": false},
-        "automatic_compaction": {"const": false},
-        "identity_sha256": {"$ref": "#/$defs/sha256"}
+        "schema": {
+          "const": "PMW_PI_RUNTIME_BINDING_1"
+        },
+        "node_path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "node_file_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "pi_entrypoint_path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "pi_installation_root": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "pi_installation_tree_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "pi_config_dir": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "pi_settings_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "pi_models_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "pi_models_store_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "configured_context_window_tokens": {
+          "const": 1050000
+        },
+        "configured_maximum_output_tokens": {
+          "const": 128000
+        },
+        "maximum_input_gate_tokens": {
+          "const": 360000
+        },
+        "thinking_level_mapping": {
+          "const": "PI_MAX_TO_PROVIDER_MAX_IDENTITY"
+        },
+        "automatic_retry": {
+          "const": false
+        },
+        "automatic_compaction": {
+          "const": false
+        },
+        "identity_sha256": {
+          "$ref": "#/$defs/sha256"
+        }
       }
     },
     "budget": {
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "context_tokens_per_life", "maximum_input_tokens_per_provider_request",
+        "context_tokens_per_life",
+        "maximum_input_tokens_per_provider_request",
         "maximum_output_tokens_per_provider_request",
-        "maximum_host_phase_prompts_per_life", "maximum_host_phase_prompts_total",
+        "maximum_host_phase_prompts_per_life",
+        "maximum_host_phase_prompts_total",
         "maximum_host_context_steers_per_life",
         "maximum_provider_request_attempts_per_life",
-        "maximum_provider_request_attempts_total", "maximum_provider_responses_total",
-        "provider_request_cap_basis", "provider_request_measurement_point",
+        "maximum_provider_request_attempts_total",
+        "maximum_provider_responses_total",
+        "provider_request_cap_basis",
+        "provider_request_measurement_point",
         "provider_request_cap_enforcement",
-        "context_input_operational_cap", "context_input_gate_method",
-        "context_input_gate_semantics", "provider_usage_measurement_authority",
+        "context_input_operational_cap",
+        "context_input_gate_method",
+        "context_input_gate_semantics",
+        "provider_usage_measurement_authority",
         "provider_usage_post_response_required",
         "context_authority_claim_scope",
         "backend_capacity_canary_required",
@@ -140,7 +344,8 @@
         "catalog_limits_are_treatment_configuration",
         "provider_request_output_cap_enforced",
         "maximum_tool_calls_per_life",
-        "maximum_verifier_calls_per_life", "maximum_wall_ms_per_life",
+        "maximum_verifier_calls_per_life",
+        "maximum_wall_ms_per_life",
         "maximum_artifact_bytes_per_submission",
         "maximum_retained_artifact_bytes_per_life",
         "artifact_retention_accounting_basis",
@@ -154,123 +359,339 @@
         "bash_projection_bytes_per_stream",
         "maximum_output_read_slice_bytes",
         "maximum_output_read_tool_result_bytes",
-        "tool_result_context_reserve_tokens", "tool_result_hard_stop_tokens",
-        "tool_result_projection_stage", "tool_output_retention_scope",
+        "tool_result_context_reserve_tokens",
+        "tool_result_hard_stop_tokens",
+        "tool_result_projection_stage",
+        "tool_output_retention_scope",
         "tool_output_capture_audit",
         "maximum_workspace_total_bytes_per_life",
         "maximum_workspace_entries_per_life",
-        "maximum_workspace_file_bytes", "maximum_workspace_depth",
+        "maximum_workspace_file_bytes",
+        "maximum_workspace_depth",
         "workspace_audit_interval_milliseconds",
-        "runtime_cache_root_scope", "runtime_cache_churn_policy",
+        "runtime_cache_root_scope",
+        "runtime_cache_churn_policy",
         "maximum_runtime_cache_total_bytes_per_life",
         "maximum_runtime_cache_entries_per_life",
-        "maximum_runtime_cache_file_bytes", "maximum_runtime_cache_depth",
+        "maximum_runtime_cache_file_bytes",
+        "maximum_runtime_cache_depth",
         "runtime_cache_audit_interval_milliseconds",
-        "retry_count", "replacement_count",
-        "automatic_compaction", "host_summary"
+        "retry_count",
+        "replacement_count",
+        "automatic_compaction",
+        "host_summary"
       ],
       "properties": {
-        "context_tokens_per_life": {"const": 1050000},
-        "maximum_input_tokens_per_provider_request": {"const": 922000},
-        "maximum_output_tokens_per_provider_request": {"const": 128000},
-        "maximum_host_phase_prompts_per_life": {"const": 2},
-        "maximum_host_phase_prompts_total": {"enum": [2, 8]},
-        "maximum_host_context_steers_per_life": {"const": 2},
-        "maximum_provider_request_attempts_per_life": {"const": 516},
-        "maximum_provider_request_attempts_total": {"enum": [516, 2064]},
-        "maximum_provider_responses_total": {"enum": [516, 2064]},
-        "provider_request_cap_basis": {"const": "HOST_PHASE_PROMPTS_PLUS_TOOL_CONTINUATIONS_PLUS_HOST_CONTEXT_STEERS"},
-        "provider_request_measurement_point": {"const": "AWAITED_PRE_HTTP_DISPATCH_AFTER_CONTEXT_GATE_BEFORE_CLIENT_REQUEST"},
-        "provider_request_cap_enforcement": {"const": "PRE_HTTP_HOOK_APPENDS_BUDGET_BLOCKED_ABORTS_AND_RETURNS_BLOCKED_PAYLOAD"},
-        "context_input_operational_cap": {"const": 922000},
-        "context_input_gate_method": {"const": "FULL_PAYLOAD_THEN_PROVIDER_BASELINE_PLUS_MONOTONE_SUFFIX_BOUND"},
-        "context_input_gate_semantics": {"const": "CONSERVATIVE_INPUT_UPPER_BOUND_MUST_BE_STRICTLY_LESS_THAN_OPERATIONAL_CAP_BEFORE_DISPATCH"},
-        "provider_usage_measurement_authority": {"const": "OPENAI_CODEX_PROVIDER_REPORTED_USAGE"},
-        "provider_usage_post_response_required": {"const": true},
-        "context_authority_claim_scope": {"const": "PUBLIC_OPENAI_MODEL_CATALOG_DECLARATION_NOT_CHATGPT_ACCOUNT_OAUTH_ROUTE_ACCEPTANCE"},
-        "backend_capacity_canary_required": {"const": false},
-        "backend_capacity_observed_before_launch": {"const": false},
-        "route_acceptance_claimed": {"const": false},
-        "catalog_limits_are_treatment_configuration": {"const": true},
-        "provider_request_output_cap_enforced": {"const": false},
-        "maximum_tool_calls_per_life": {"const": 512},
-        "maximum_verifier_calls_per_life": {"const": 8},
-        "maximum_wall_ms_per_life": {"const": 15600000},
-        "maximum_artifact_bytes_per_submission": {"const": 67108864},
-        "maximum_retained_artifact_bytes_per_life": {"const": 67108864},
-        "artifact_retention_accounting_basis": {"const": "LOGICAL_CAPTURED_PAYLOAD_BYTES_INCLUDING_DEDUPLICATES"},
-        "maximum_long_job_output_bytes_per_job": {"const": 67108864},
-        "maximum_retained_long_job_output_bytes_per_life": {"const": 67108864},
-        "maximum_verifier_output_bytes_per_call": {"const": 4194304},
-        "maximum_retained_verifier_output_bytes_per_life": {"const": 33554432},
-        "maximum_bash_retained_output_bytes_per_call": {"const": 1048576},
-        "maximum_retained_tool_output_bytes_per_life": {"const": 67108864},
-        "maximum_bash_tool_result_bytes": {"const": 32768},
-        "bash_projection_bytes_per_stream": {"const": 4096},
-        "maximum_output_read_slice_bytes": {"const": 16384},
-        "maximum_output_read_tool_result_bytes": {"const": 32768},
-        "tool_result_context_reserve_tokens": {"const": 8192},
-        "tool_result_hard_stop_tokens": {"const": 922000},
-        "tool_result_projection_stage": {"const": "BEFORE_SESSION_PERSISTENCE"},
-        "tool_output_retention_scope": {"const": "LIFE_LOCAL_PROTECTED_WORKSPACE"},
-        "tool_output_capture_audit": {"const": "APPEND_ONLY_HASH_CHAIN_OUTSIDE_WORKSPACE_EXACT_TERMINAL_RECONCILIATION"},
-        "maximum_workspace_total_bytes_per_life": {"const": 4294967296},
-        "maximum_workspace_entries_per_life": {"const": 100000},
-        "maximum_workspace_file_bytes": {"const": 67108864},
-        "maximum_workspace_depth": {"const": 256},
-        "workspace_audit_interval_milliseconds": {"const": 500},
-        "runtime_cache_root_scope": {"const": "LIFE_LOCAL_EXTERNAL_TO_AUDITED_WORKSPACE_AND_RUN_EVIDENCE"},
-        "runtime_cache_churn_policy": {"const": "NOFOLLOW_FD_BOUND_BOUNDED_RETRY_CONSERVATIVE_ACCOUNTING"},
-        "maximum_runtime_cache_total_bytes_per_life": {"const": 1073741824},
-        "maximum_runtime_cache_entries_per_life": {"const": 100000},
-        "maximum_runtime_cache_file_bytes": {"const": 67108864},
-        "maximum_runtime_cache_depth": {"const": 256},
-        "runtime_cache_audit_interval_milliseconds": {"const": 500},
-        "retry_count": {"const": 0},
-        "replacement_count": {"const": 0},
-        "automatic_compaction": {"const": false},
-        "host_summary": {"const": false}
+        "context_tokens_per_life": {
+          "const": 1050000
+        },
+        "maximum_input_tokens_per_provider_request": {
+          "const": 360000
+        },
+        "maximum_output_tokens_per_provider_request": {
+          "const": 128000
+        },
+        "maximum_host_phase_prompts_per_life": {
+          "const": 2
+        },
+        "maximum_host_phase_prompts_total": {
+          "enum": [
+            2,
+            8
+          ]
+        },
+        "maximum_host_context_steers_per_life": {
+          "const": 2
+        },
+        "maximum_provider_request_attempts_per_life": {
+          "const": 516
+        },
+        "maximum_provider_request_attempts_total": {
+          "enum": [
+            516,
+            2064
+          ]
+        },
+        "maximum_provider_responses_total": {
+          "enum": [
+            516,
+            2064
+          ]
+        },
+        "provider_request_cap_basis": {
+          "const": "HOST_PHASE_PROMPTS_PLUS_TOOL_CONTINUATIONS_PLUS_HOST_CONTEXT_STEERS"
+        },
+        "provider_request_measurement_point": {
+          "const": "AWAITED_PRE_HTTP_DISPATCH_AFTER_CONTEXT_GATE_BEFORE_CLIENT_REQUEST"
+        },
+        "provider_request_cap_enforcement": {
+          "const": "PRE_HTTP_HOOK_APPENDS_BUDGET_BLOCKED_ABORTS_AND_RETURNS_BLOCKED_PAYLOAD"
+        },
+        "context_input_operational_cap": {
+          "const": 360000
+        },
+        "context_input_gate_method": {
+          "const": "FULL_PAYLOAD_THEN_PROVIDER_BASELINE_PLUS_MONOTONE_SUFFIX_BOUND"
+        },
+        "context_input_gate_semantics": {
+          "const": "CONSERVATIVE_INPUT_UPPER_BOUND_MUST_BE_STRICTLY_LESS_THAN_OPERATIONAL_CAP_BEFORE_DISPATCH"
+        },
+        "provider_usage_measurement_authority": {
+          "const": "OPENAI_CODEX_PROVIDER_REPORTED_USAGE"
+        },
+        "provider_usage_post_response_required": {
+          "const": true
+        },
+        "context_authority_claim_scope": {
+          "const": "PUBLIC_OPENAI_MODEL_CATALOG_DECLARATION_NOT_CHATGPT_ACCOUNT_OAUTH_ROUTE_ACCEPTANCE"
+        },
+        "backend_capacity_canary_required": {
+          "const": false
+        },
+        "backend_capacity_observed_before_launch": {
+          "const": false
+        },
+        "route_acceptance_claimed": {
+          "const": false
+        },
+        "catalog_limits_are_treatment_configuration": {
+          "const": true
+        },
+        "provider_request_output_cap_enforced": {
+          "const": false
+        },
+        "maximum_tool_calls_per_life": {
+          "const": 512
+        },
+        "maximum_verifier_calls_per_life": {
+          "const": 8
+        },
+        "maximum_wall_ms_per_life": {
+          "const": 15600000
+        },
+        "maximum_artifact_bytes_per_submission": {
+          "const": 67108864
+        },
+        "maximum_retained_artifact_bytes_per_life": {
+          "const": 67108864
+        },
+        "artifact_retention_accounting_basis": {
+          "const": "LOGICAL_CAPTURED_PAYLOAD_BYTES_INCLUDING_DEDUPLICATES"
+        },
+        "maximum_long_job_output_bytes_per_job": {
+          "const": 67108864
+        },
+        "maximum_retained_long_job_output_bytes_per_life": {
+          "const": 67108864
+        },
+        "maximum_verifier_output_bytes_per_call": {
+          "const": 4194304
+        },
+        "maximum_retained_verifier_output_bytes_per_life": {
+          "const": 33554432
+        },
+        "maximum_bash_retained_output_bytes_per_call": {
+          "const": 1048576
+        },
+        "maximum_retained_tool_output_bytes_per_life": {
+          "const": 67108864
+        },
+        "maximum_bash_tool_result_bytes": {
+          "const": 32768
+        },
+        "bash_projection_bytes_per_stream": {
+          "const": 4096
+        },
+        "maximum_output_read_slice_bytes": {
+          "const": 16384
+        },
+        "maximum_output_read_tool_result_bytes": {
+          "const": 32768
+        },
+        "tool_result_context_reserve_tokens": {
+          "const": 8192
+        },
+        "tool_result_hard_stop_tokens": {
+          "const": 360000
+        },
+        "tool_result_projection_stage": {
+          "const": "BEFORE_SESSION_PERSISTENCE"
+        },
+        "tool_output_retention_scope": {
+          "const": "LIFE_LOCAL_PROTECTED_WORKSPACE"
+        },
+        "tool_output_capture_audit": {
+          "const": "APPEND_ONLY_HASH_CHAIN_OUTSIDE_WORKSPACE_EXACT_TERMINAL_RECONCILIATION"
+        },
+        "maximum_workspace_total_bytes_per_life": {
+          "const": 4294967296
+        },
+        "maximum_workspace_entries_per_life": {
+          "const": 100000
+        },
+        "maximum_workspace_file_bytes": {
+          "const": 67108864
+        },
+        "maximum_workspace_depth": {
+          "const": 256
+        },
+        "workspace_audit_interval_milliseconds": {
+          "const": 500
+        },
+        "runtime_cache_root_scope": {
+          "const": "LIFE_LOCAL_EXTERNAL_TO_AUDITED_WORKSPACE_AND_RUN_EVIDENCE"
+        },
+        "runtime_cache_churn_policy": {
+          "const": "NOFOLLOW_FD_BOUND_BOUNDED_RETRY_CONSERVATIVE_ACCOUNTING"
+        },
+        "maximum_runtime_cache_total_bytes_per_life": {
+          "const": 1073741824
+        },
+        "maximum_runtime_cache_entries_per_life": {
+          "const": 100000
+        },
+        "maximum_runtime_cache_file_bytes": {
+          "const": 67108864
+        },
+        "maximum_runtime_cache_depth": {
+          "const": 256
+        },
+        "runtime_cache_audit_interval_milliseconds": {
+          "const": 500
+        },
+        "retry_count": {
+          "const": 0
+        },
+        "replacement_count": {
+          "const": 0
+        },
+        "automatic_compaction": {
+          "const": false
+        },
+        "host_summary": {
+          "const": false
+        },
+        "workspace_churn_policy": {
+          "const": "NOFOLLOW_LIVE_BOUNDED_RETRY_RECORDED_CHURN_STRICT_SETTLEMENT_RESCAN"
+        }
       }
     },
     "isolation": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["fresh_world", "frankl_world_imported", "predecessor_snapshot_refs", "predecessor_admission_refs", "c0_may_seed_m01", "m01_imports_c0_world", "m02_imports_c0_world", "m02_imports_m01_world"],
+      "required": [
+        "fresh_world",
+        "frankl_world_imported",
+        "predecessor_snapshot_refs",
+        "predecessor_admission_refs",
+        "c0_may_seed_m01",
+        "m01_imports_c0_world",
+        "m02_imports_c0_world",
+        "m02_imports_m01_world"
+      ],
       "properties": {
-        "fresh_world": {"const": true},
-        "frankl_world_imported": {"const": false},
-        "predecessor_snapshot_refs": {"const": []},
-        "predecessor_admission_refs": {"const": []},
-        "c0_may_seed_m01": {"const": false},
-        "m01_imports_c0_world": {"const": false},
-        "m02_imports_c0_world": {"const": false},
-        "m02_imports_m01_world": {"const": false}
+        "fresh_world": {
+          "const": true
+        },
+        "frankl_world_imported": {
+          "const": false
+        },
+        "predecessor_snapshot_refs": {
+          "const": []
+        },
+        "predecessor_admission_refs": {
+          "const": []
+        },
+        "c0_may_seed_m01": {
+          "const": false
+        },
+        "m01_imports_c0_world": {
+          "const": false
+        },
+        "m02_imports_c0_world": {
+          "const": false
+        },
+        "m02_imports_m01_world": {
+          "const": false
+        },
+        "m03_imports_c0_world": {
+          "const": false
+        },
+        "m03_imports_m01_world": {
+          "const": false
+        },
+        "m03_imports_m02_world": {
+          "const": false
+        }
       }
     },
     "verifierReceipt": {
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "target_id", "target_card_sha256", "verifier_id", "manifest_sha256",
-        "portfolio_role", "claim_scope", "independent_red_team_status",
-        "passing_candidate_claim_ceiling", "receipt_path", "receipt_sha256"
+        "target_id",
+        "target_card_sha256",
+        "verifier_id",
+        "manifest_sha256",
+        "portfolio_role",
+        "claim_scope",
+        "independent_red_team_status",
+        "passing_candidate_claim_ceiling",
+        "receipt_path",
+        "receipt_sha256"
       ],
       "properties": {
-        "target_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"},
-        "target_card_sha256": {"$ref": "#/$defs/sha256"},
-        "verifier_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,110}\\.v[1-9][0-9]{0,15}$"},
-        "manifest_sha256": {"$ref": "#/$defs/sha256"},
-        "portfolio_role": {"enum": ["audited_active", "experimental_active"]},
-        "claim_scope": {"enum": ["FULL_PROBLEM", "RECORD_IMPROVEMENT", "BOUNDED_COUNTEREXAMPLE", "FINITE_INSTANCE", "PARAMETER_RANGE", "SUBCLASS_RESULT", "FORMALIZATION_MILESTONE"]},
-        "independent_red_team_status": {"enum": ["PASS", "NOT_PERFORMED"]},
+        "target_id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"
+        },
+        "target_card_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "verifier_id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,110}\\.v[1-9][0-9]{0,15}$"
+        },
+        "manifest_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "portfolio_role": {
+          "enum": [
+            "audited_active",
+            "experimental_active"
+          ]
+        },
+        "claim_scope": {
+          "enum": [
+            "FULL_PROBLEM",
+            "RECORD_IMPROVEMENT",
+            "BOUNDED_COUNTEREXAMPLE",
+            "FINITE_INSTANCE",
+            "PARAMETER_RANGE",
+            "SUBCLASS_RESULT",
+            "FORMALIZATION_MILESTONE"
+          ]
+        },
+        "independent_red_team_status": {
+          "enum": [
+            "PASS",
+            "NOT_PERFORMED"
+          ]
+        },
         "passing_candidate_claim_ceiling": {
           "enum": [
             "EXACT_FROZEN_PREDICATE_ACCEPTANCE_ELIGIBLE_FOR_STRICT_RESEARCH_REVIEW_NOT_AUTOMATIC_NOVELTY",
             "EXACT_FROZEN_PREDICATE_ACCEPTED_NOT_STRICT_RESEARCH_CONCLUSION"
           ]
         },
-        "receipt_path": {"type": "string", "minLength": 1, "maxLength": 1024},
-        "receipt_sha256": {"$ref": "#/$defs/sha256"}
+        "receipt_path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "receipt_sha256": {
+          "$ref": "#/$defs/sha256"
+        }
       }
     }
   }

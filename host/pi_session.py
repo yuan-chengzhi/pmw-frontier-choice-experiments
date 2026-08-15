@@ -1645,6 +1645,7 @@ class PersistentPiSession:
         self._workspace_audit_count = 0
         self._workspace_failure: RpcFailure | None = None
         self._workspace_watch_task: asyncio.Task[None] | None = None
+        self._quota_latch_watch_task: asyncio.Task[None] | None = None
         self._termination_lock = asyncio.Lock()
 
     def _workspace_failure_from(
@@ -1756,6 +1757,81 @@ class PersistentPiSession:
             pass
         if self._workspace_failure is not None:
             raise self._workspace_failure
+
+    async def _quota_latch_watch(self) -> None:
+        interval = min(
+            quota.audit_interval_seconds
+            for quota in (
+                self.config.workspace_quota,
+                self.config.runtime_cache_quota,
+            )
+            if quota is not None
+        )
+        while True:
+            await asyncio.sleep(interval)
+            for resource, quota in (
+                ("WORKSPACE", self.config.workspace_quota),
+                ("RUNTIME_CACHE", self.config.runtime_cache_quota),
+            ):
+                if quota is None:
+                    continue
+                try:
+                    await asyncio.to_thread(
+                        quota.assert_healthy, life_id=self.config.run_id
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except (WorkspaceQuotaError, RuntimeCacheQuotaError) as exc:
+                    # A latch raised by any audit path — for example the
+                    # long-job monitor while no foreground tool is active —
+                    # must stop the session within one interval, not wait
+                    # for the next tool call or frame.
+                    failure = self._workspace_failure_from(
+                        exc, resource=resource
+                    )
+                    if self._workspace_failure is None:
+                        self._workspace_failure = failure
+                    await self._emergency_stop()
+                    return
+                except Exception as exc:
+                    # The watchdog must never die silently: any defect in
+                    # the health check itself becomes a latched enforcement
+                    # failure rather than a quietly reopened gap.
+                    if self._workspace_failure is None:
+                        self._workspace_failure = RpcFailure(
+                            "WORKSPACE_AUDIT_FAILED",
+                            f"{resource}:LATCH_WATCH_DEFECT: {exc!r}"[:512],
+                        )
+                    await self._emergency_stop()
+                    return
+
+    def _start_quota_latch_watch(self) -> None:
+        if (
+            self.config.workspace_quota is None
+            and self.config.runtime_cache_quota is None
+        ):
+            return
+        if self._quota_latch_watch_task is None:
+            self._quota_latch_watch_task = asyncio.create_task(
+                self._quota_latch_watch(),
+                name=f"pmw-quota-latch-{self.config.run_id}",
+            )
+
+    async def _stop_quota_latch_watch(self) -> None:
+        task = self._quota_latch_watch_task
+        self._quota_latch_watch_task = None
+        if task is None:
+            return
+        if not task.done():
+            task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            # The watch already latched _workspace_failure and stopped the
+            # session; nothing here may replace an in-flight phase outcome.
+            pass
 
     @staticmethod
     def _seconds_to_ms(value: float) -> int:
@@ -2075,8 +2151,9 @@ class PersistentPiSession:
             await self._expire_life_wall(f"{phase}_ENTRY")
             raise RpcFailure("LIFE_WALL_TIMEOUT", phase)
 
+        self._start_quota_latch_watch()
         try:
-            return await asyncio.wait_for(
+            result = await asyncio.wait_for(
                 self._run_phase_body(
                     phase,
                     prompt,
@@ -2086,6 +2163,12 @@ class PersistentPiSession:
                 ),
                 timeout=max(0.001, phase_deadline - time.monotonic()),
             )
+            # A latch that fired in the phase's final moments must not let
+            # the phase settle as COMPLETED on a terminated session.
+            await self._stop_quota_latch_watch()
+            if self._workspace_failure is not None:
+                raise self._workspace_failure
+            return result
         except asyncio.TimeoutError as exc:
             now = time.monotonic()
             life_expired = (
@@ -2106,6 +2189,9 @@ class PersistentPiSession:
                     self._life_research_ended_monotonic = now
                 await self._stop_life_wall_watchdog()
                 await self._emergency_stop()
+            wall_timing["session_terminated_life_elapsed_ms"] = (
+                self._wall_elapsed_ms()
+            )
             raise RpcFailure(code, phase) from exc
         except RpcFailure as exc:
             now = time.monotonic()
@@ -2132,8 +2218,14 @@ class PersistentPiSession:
                 if self._life_research_ended_monotonic is None:
                     self._life_research_ended_monotonic = now
                 await self._stop_life_wall_watchdog()
-                if effective.code == "PHASE_TIMEOUT":
-                    await self._emergency_stop()
+                # Every phase failure is terminal for this life.  Stopping
+                # the Pi process here — not at wave teardown — bounds the gap
+                # between failure detection and enforcement, so a failed life
+                # cannot keep consuming charged provider requests.
+                await self._emergency_stop()
+            wall_timing["session_terminated_life_elapsed_ms"] = (
+                self._wall_elapsed_ms()
+            )
             raise effective
         except asyncio.CancelledError:
             now = time.monotonic()
@@ -2146,6 +2238,13 @@ class PersistentPiSession:
             if self._life_research_ended_monotonic is None:
                 self._life_research_ended_monotonic = now
             await self._stop_life_wall_watchdog()
+            # Operator cancellation must not leave four Pi process groups
+            # consuming charged provider requests; stop best-effort even
+            # while being cancelled.
+            try:
+                await asyncio.shield(self._emergency_stop())
+            except BaseException:
+                pass
             raise
         except Exception:
             now = time.monotonic()
@@ -2158,7 +2257,13 @@ class PersistentPiSession:
             if self._life_research_ended_monotonic is None:
                 self._life_research_ended_monotonic = now
             await self._stop_life_wall_watchdog()
+            await self._emergency_stop()
+            wall_timing["session_terminated_life_elapsed_ms"] = (
+                self._wall_elapsed_ms()
+            )
             raise
+        finally:
+            await self._stop_quota_latch_watch()
 
     async def _run_phase_body(
         self,

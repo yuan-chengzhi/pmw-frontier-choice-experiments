@@ -26,20 +26,62 @@
     "blockers"
   ],
   "properties": {
-    "schema": {"const": "PMW_FRONTIER_READINESS_REPORT_5"},
-    "experiment_id": {"type": "string", "minLength": 1, "maxLength": 160},
-    "treatment": {"type": ["string", "null"], "enum": ["C0", "M01", "M02", null]},
-    "status": {"enum": ["READY", "BLOCKED"]},
-    "zero_model_calls": {"const": true},
-    "zero_network_calls": {"const": true},
-    "eligible_target_count": {"type": "integer", "minimum": 0, "maximum": 14},
+    "schema": {
+      "const": "PMW_FRONTIER_READINESS_REPORT_5"
+    },
+    "experiment_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160
+    },
+    "treatment": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "C0",
+        "M01",
+        "M02",
+        "M03",
+        null
+      ]
+    },
+    "status": {
+      "enum": [
+        "READY",
+        "BLOCKED"
+      ]
+    },
+    "zero_model_calls": {
+      "const": true
+    },
+    "zero_network_calls": {
+      "const": true
+    },
+    "eligible_target_count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 14
+    },
     "portfolio_role_counts": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["audited_active", "experimental_active"],
+      "required": [
+        "audited_active",
+        "experimental_active"
+      ],
       "properties": {
-        "audited_active": {"type": "integer", "minimum": 0, "maximum": 14},
-        "experimental_active": {"type": "integer", "minimum": 0, "maximum": 14}
+        "audited_active": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 14
+        },
+        "experimental_active": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 14
+        }
       }
     },
     "manifest_integrity_and_offline_execution_receipt_count": {
@@ -55,61 +97,131 @@
     "experimental_passing_candidate_claim_ceiling": {
       "const": "EXACT_FROZEN_PREDICATE_ACCEPTED_NOT_STRICT_RESEARCH_CONCLUSION"
     },
-    "context_authority_present": {"type": "boolean"},
-    "context_safety_manifest_present": {"type": "boolean"},
-    "launch_authorization_ready": {"type": "boolean"},
-    "source_pins_verified": {"type": "boolean"},
-    "compute_kit_ready": {"type": "boolean"},
-    "compute_kit_identity": {"type": ["object", "null"]},
-    "fresh_world_boundary_verified": {"type": "boolean"},
-    "forbidden_runtime_state_absent": {"type": "boolean"},
+    "context_authority_present": {
+      "type": "boolean"
+    },
+    "context_safety_manifest_present": {
+      "type": "boolean"
+    },
+    "launch_authorization_ready": {
+      "type": "boolean"
+    },
+    "source_pins_verified": {
+      "type": "boolean"
+    },
+    "compute_kit_ready": {
+      "type": "boolean"
+    },
+    "compute_kit_identity": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "fresh_world_boundary_verified": {
+      "type": "boolean"
+    },
+    "forbidden_runtime_state_absent": {
+      "type": "boolean"
+    },
     "blockers": {
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["code", "detail"],
+        "required": [
+          "code",
+          "detail"
+        ],
         "properties": {
-          "code": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]{1,127}$"},
-          "detail": {"type": "string", "minLength": 1, "maxLength": 4000}
+          "code": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9_]{1,127}$"
+          },
+          "detail": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          }
         }
       }
     }
   },
   "allOf": [
     {
-      "if": {"properties": {"status": {"const": "READY"}}},
+      "if": {
+        "properties": {
+          "status": {
+            "const": "READY"
+          }
+        }
+      },
       "then": {
         "properties": {
-          "eligible_target_count": {"const": 14},
+          "eligible_target_count": {
+            "const": 14
+          },
           "portfolio_role_counts": {
             "properties": {
-              "audited_active": {"const": 3},
-              "experimental_active": {"const": 11}
+              "audited_active": {
+                "const": 3
+              },
+              "experimental_active": {
+                "const": 11
+              }
             }
           },
-          "manifest_integrity_and_offline_execution_receipt_count": {"const": 14},
-          "independent_red_team_pass_count": {"const": 3},
-          "context_authority_present": {"const": true},
-          "context_safety_manifest_present": {"const": true},
-          "source_pins_verified": {"const": true},
-          "compute_kit_ready": {"const": true},
-          "fresh_world_boundary_verified": {"const": true},
-          "forbidden_runtime_state_absent": {"const": true},
-          "blockers": {"maxItems": 0}
+          "manifest_integrity_and_offline_execution_receipt_count": {
+            "const": 14
+          },
+          "independent_red_team_pass_count": {
+            "const": 3
+          },
+          "context_authority_present": {
+            "const": true
+          },
+          "context_safety_manifest_present": {
+            "const": true
+          },
+          "source_pins_verified": {
+            "const": true
+          },
+          "compute_kit_ready": {
+            "const": true
+          },
+          "fresh_world_boundary_verified": {
+            "const": true
+          },
+          "forbidden_runtime_state_absent": {
+            "const": true
+          },
+          "blockers": {
+            "maxItems": 0
+          }
         }
       }
     },
     {
       "if": {
         "properties": {
-          "status": {"const": "READY"},
-          "treatment": {"enum": ["C0", "M01", "M02"]}
+          "status": {
+            "const": "READY"
+          },
+          "treatment": {
+            "enum": [
+              "C0",
+              "M01",
+              "M02",
+              "M03"
+            ]
+          }
         }
       },
       "then": {
         "properties": {
-          "launch_authorization_ready": {"const": true}
+          "launch_authorization_ready": {
+            "const": true
+          }
         }
       }
     }

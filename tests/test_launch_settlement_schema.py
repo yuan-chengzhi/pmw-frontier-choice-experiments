@@ -109,7 +109,21 @@ class LaunchSettlementSchemaTests(unittest.TestCase):
                 "mode": "M02_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH",
                 "fixed_target_id": None,
             },
+            "M03": {
+                "life_ids": ["m03-a", "m03-b", "m03-c", "m03-d"],
+                "mode": "M03_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH",
+                "fixed_target_id": None,
+            },
         }
+        # Every declared treatment must have exactly one conditional branch;
+        # no treatment may settle through an unbound shape.
+        self.assertEqual(
+            set(self.schema["properties"]["treatment"]["enum"]), set(expected)
+        )
+        self.assertEqual(
+            set(self.schema["properties"]["mode"]["enum"]),
+            {binding["mode"] for binding in expected.values()},
+        )
         for treatment, binding in expected.items():
             with self.subTest(treatment=treatment):
                 branch = self.conditional("treatment", treatment)

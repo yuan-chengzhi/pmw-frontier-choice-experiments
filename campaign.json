@@ -1,6 +1,6 @@
 {
   "schema": "PMW_FRONTIER_CHOICE_CAMPAIGN_5",
-  "experiment_id": "pmw-live-pi-frontier-choice-14-m02-v7-official-context-2026-08-15",
+  "experiment_id": "pmw-live-pi-frontier-choice-14-m03-v8-official-context-2026-08-15",
   "status": "APPARATUS_PREPARATION_NO_RESEARCH_MODEL_CALLS",
   "design_class": "EXPLORATORY_FRONTIER_SELECTION_AND_LIVE_COORDINATION_NOT_CAUSAL_ATTRIBUTION",
   "source_pins": {
@@ -47,7 +47,17 @@
     "predecessor_snapshot_ref": null,
     "predecessor_admission_refs": [],
     "genesis_policy": "FRESH_WORLD_SEEDED_ONLY_FROM_FROZEN_EXPERIMENTAL_ELIGIBLE_TARGET_CARDS",
-    "world_status": "NOT_INITIALIZED"
+    "world_status": "NOT_INITIALIZED",
+    "m03_predecessor": {
+      "predecessor_campaign_id": "pmw-live-pi-frontier-choice-14-m02-v7-official-context-2026-08-15",
+      "settlement_path": ".launch/settlements/M02.json",
+      "settlement_sha256": "11e1383ed0fd0a191d45a4c792ff405a60e27b03fa77b59c2b2c163d25dbf1c4",
+      "world_snapshot_ref": "snapshot/sha256/6d618b380037a9e98bf5c4c84afaccf7dd8ddea8028460e6cf3a88041edf6a35",
+      "wave_receipt_sha256": "f9fbfa638de7896f0360787598795ebd52ad9f982c8d35487bcb180948b7eb04",
+      "import_mechanism": "HOST_WRAPPED_EVIDENCE_SEEDING_NOT_WORLD_REPOSITORY_REUSE",
+      "s0_isolation": "PREDECESSOR_CONTENT_INVISIBLE_UNTIL_POST_ROUTE_ORIENTATION",
+      "authorization": "docs/DECISION-2026-08-15-V8-OVERNIGHT-WAVES.md"
+    }
   },
   "portfolio": {
     "projection_path": "portfolio/eligible-targets.json",
@@ -73,7 +83,11 @@
     ]
   },
   "protocol": {
-    "phase_order": ["S0_SEALED_SELECTION", "S0_BARRIER_RELEASE", "S1_LIVE_RESEARCH"],
+    "phase_order": [
+      "S0_SEALED_SELECTION",
+      "S0_BARRIER_RELEASE",
+      "S1_LIVE_RESEARCH"
+    ],
     "selection_ballot_schema_path": "schemas/selection-ballot.schema.json",
     "barrier_release_schema_path": "schemas/barrier-release.schema.json",
     "route_commit_schema_path": "schemas/route-commit.schema.json",
@@ -119,7 +133,9 @@
     "machine_pass_claim": "EXACT_FROZEN_PREDICATE_ACCEPTED",
     "machine_pass_is_lean_root_closure": false,
     "machine_pass_is_strict_research_conclusion": false,
-    "strict_research_candidate_roles": ["audited_active"],
+    "strict_research_candidate_roles": [
+      "audited_active"
+    ],
     "result_aggregation_policy": "NO_UNTYPED_SOLVE_COUNT"
   },
   "runtime": {
@@ -158,8 +174,8 @@
     "thinking_level_mapping": "PI_MAX_TO_PROVIDER_MAX_IDENTITY",
     "provider_effort_authority": "PRE_HTTP_PAYLOAD_VALIDATION_AND_PINNED_MAX_IDENTITY_PROFILE",
     "context_window_tokens": 1050000,
-    "context_window_semantics": "OPENAI_PUBLIC_MODEL_CATALOG_DECLARATION_APPLIED_AS_TREATMENT_CONFIG_NOT_CHATGPT_ACCOUNT_ROUTE_ACCEPTANCE",
-    "maximum_input_tokens": 922000,
+    "context_window_semantics": "OPENAI_PUBLIC_MODEL_CATALOG_DECLARATION_RECORDED_AS_IDENTITY_OPERATIONAL_INPUT_CEILING_FROM_MEASURED_ACCOUNT_ROUTE_EVIDENCE",
+    "maximum_input_tokens": 360000,
     "pre_generation_context_gate_method": "FULL_PAYLOAD_THEN_PROVIDER_BASELINE_PLUS_MONOTONE_SUFFIX_BOUND",
     "provider_usage_post_response_required": true,
     "backend_capacity_canary_required": false,
@@ -180,7 +196,7 @@
     "maximum_output_read_slice_bytes": 16384,
     "maximum_output_read_tool_result_bytes": 32768,
     "tool_result_context_reserve_tokens": 8192,
-    "tool_result_hard_stop_tokens": 922000,
+    "tool_result_hard_stop_tokens": 360000,
     "tool_result_projection_stage": "BEFORE_SESSION_PERSISTENCE",
     "tool_output_retention_scope": "LIFE_LOCAL_PROTECTED_WORKSPACE",
     "tool_output_capture_audit": "APPEND_ONLY_HASH_CHAIN_OUTSIDE_WORKSPACE_EXACT_TERMINAL_RECONCILIATION",
@@ -189,6 +205,7 @@
     "maximum_workspace_file_bytes": 67108864,
     "maximum_workspace_depth": 256,
     "workspace_audit_interval_milliseconds": 500,
+    "workspace_churn_policy": "NOFOLLOW_LIVE_BOUNDED_RETRY_RECORDED_CHURN_STRICT_SETTLEMENT_RESCAN",
     "runtime_cache_root_scope": "LIFE_LOCAL_EXTERNAL_TO_AUDITED_WORKSPACE_AND_RUN_EVIDENCE",
     "runtime_cache_churn_policy": "NOFOLLOW_FD_BOUND_BOUNDED_RETRY_CONSERVATIVE_ACCOUNTING",
     "maximum_runtime_cache_total_bytes_per_life": 1073741824,
@@ -247,7 +264,9 @@
   "treatments": {
     "C0": {
       "purpose": "ONE_LIFE_FIXED_TARGET_END_TO_END_APPARATUS_CANARY_EXCLUDED_FROM_SELECTION_ANALYSIS",
-      "life_ids": ["c0-a"],
+      "life_ids": [
+        "c0-a"
+      ],
       "fixed_target_id": "degree-diameter-3-9-record",
       "fresh_world": true,
       "may_seed_m01": false,
@@ -256,7 +275,12 @@
     },
     "M01": {
       "purpose": "FOUR_LIFE_SEALED_CHOICE_ACROSS_FOURTEEN_EXPERIMENTAL_ELIGIBLE_TARGETS_AND_LIVE_RESEARCH",
-      "life_ids": ["m01-a", "m01-b", "m01-c", "m01-d"],
+      "life_ids": [
+        "m01-a",
+        "m01-b",
+        "m01-c",
+        "m01-d"
+      ],
       "fixed_target_id": null,
       "fresh_world": true,
       "imports_c0_world": false,
@@ -265,20 +289,43 @@
     },
     "M02": {
       "purpose": "FOUR_LIFE_SEALED_CHOICE_ACROSS_FOURTEEN_EXPERIMENTAL_ELIGIBLE_TARGETS_WITH_BOUNDED_TOOL_CONTEXT_AND_EXTERNAL_RUNTIME_CACHES",
-      "life_ids": ["m02-a", "m02-b", "m02-c", "m02-d"],
+      "life_ids": [
+        "m02-a",
+        "m02-b",
+        "m02-c",
+        "m02-d"
+      ],
       "fixed_target_id": null,
       "fresh_world": true,
       "imports_c0_world": false,
       "imports_m01_world": false,
       "authorization_path": ".launch/authorizations/M02.json",
       "run_root": "runs/M02"
+    },
+    "M03": {
+      "purpose": "FOUR_LIFE_SEALED_CHOICE_ACROSS_FOURTEEN_EXPERIMENTAL_ELIGIBLE_TARGETS_WITH_RACE_TOLERANT_WORKSPACE_AUDITS_AND_FAIL_FAST_LATCH_ENFORCEMENT",
+      "life_ids": [
+        "m03-a",
+        "m03-b",
+        "m03-c",
+        "m03-d"
+      ],
+      "fixed_target_id": null,
+      "fresh_world": true,
+      "imports_c0_world": false,
+      "imports_m01_world": false,
+      "imports_m02_world": false,
+      "authorization_path": ".launch/authorizations/M03.json",
+      "run_root": "runs/M03"
     }
   },
   "readiness": {
     "readiness_schema_path": "schemas/readiness-report.schema.json",
     "authorization_created": false,
     "launch_permitted": false,
-    "required_blockers_at_this_commit": ["NO_LAUNCH_AUTHORIZATION"]
+    "required_blockers_at_this_commit": [
+      "NO_LAUNCH_AUTHORIZATION"
+    ]
   },
   "claim_ceiling": "DESCRIPTIVE_SELECTION_AND_COORDINATION_BEHAVIOR_ONLY_UNTIL_A_SEPARATE_CONTROLLED_TREATMENT_IS_AUTHORIZED"
 }

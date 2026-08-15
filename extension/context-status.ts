@@ -33,18 +33,28 @@ const SUPPORTED_REASONING_EFFORTS = Object.freeze([
 const RUNTIME_ROUTE = "CHATGPT_ACCOUNT_OAUTH_OPENAI_CODEX_RESPONSES";
 const ROUTE_RISK_DISPOSITION = "EXPLICIT_LAUNCH_CONSENT_REQUIRED";
 const THRESHOLD_DERIVATION =
-  "CHECKPOINT_INPUT_MINUS_MAX_OUTPUT_FINALIZE_INPUT_MINUS_HALF_MAX_OUTPUT_HARD_MAX_INPUT";
+  "CHECKPOINT_OPERATIONAL_INPUT_MINUS_RESERVE_FINALIZE_MINUS_HALF_RESERVE_HARD_OPERATIONAL_INPUT_FROM_MEASURED_ROUTE_EVIDENCE";
 const PINNED_PROVIDER = "openai-codex";
 const PINNED_API = "openai-codex-responses";
 const PINNED_BASE_URL = "https://chatgpt.com/backend-api";
 const PINNED_MODEL = "gpt-5.6-sol";
+// Catalog identity of the model spec snapshot; these no longer size the
+// operational gate, which derives from measured route evidence below.
 const PINNED_CONTEXT_WINDOW_TOKENS = 1_050_000;
 const PINNED_MAXIMUM_INPUT_TOKENS = 922_000;
 const PINNED_MAXIMUM_OUTPUT_TOKENS = 128_000;
+const PINNED_OPERATIONAL_INPUT_TOKENS = 360_000;
+const PINNED_ROUTE_EVIDENCE = Object.freeze({
+  v6_canary_accepted_input_tokens: 345_000,
+  m02_last_accepted_provider_input_tokens: 367_188,
+  m02_next_request_rejected:
+    "PROVIDER_REPORTED_INPUT_EXCEEDS_MODEL_CONTEXT_WINDOW",
+  evidence_scope: "POINT_OBSERVATIONS_NOT_A_GUARANTEED_STABLE_CEILING",
+});
 const PINNED_THRESHOLDS = Object.freeze({
-  checkpoint_tokens: 794_000,
-  finalize_tokens: 858_000,
-  hard_stop_tokens: 922_000,
+  checkpoint_tokens: 300_000,
+  finalize_tokens: 330_000,
+  hard_stop_tokens: 360_000,
 });
 const PROVIDER_USAGE_AUTHORITY = "OPENAI_CODEX_PROVIDER_REPORTED_USAGE";
 // Provider tokenization and message framing are not a public local contract on
@@ -463,7 +473,12 @@ function verifyAuthority(
     );
     const route = requireExactKeys(
       authority.route_capacity,
-      ["route", "capacity_canary_required", "capacity_canary_observed", "acceptance_claimed", "risk_disposition"],
+      ["route", "capacity_canary_required", "capacity_canary_observed", "acceptance_claimed", "risk_disposition", "observed_route_evidence", "operational_input_ceiling_tokens"],
+      "CONTEXT_AUTHORITY_ROUTE_INVALID",
+    );
+    const routeEvidence = requireExactKeys(
+      route.observed_route_evidence,
+      ["v6_canary_accepted_input_tokens", "m02_last_accepted_provider_input_tokens", "m02_next_request_rejected", "evidence_scope"],
       "CONTEXT_AUTHORITY_ROUTE_INVALID",
     );
     const authorityLimits = parseLimits(model.limits, "CONTEXT_AUTHORITY_LIMITS_INVALID");
@@ -483,6 +498,16 @@ function verifyAuthority(
       || route.capacity_canary_observed !== false
       || route.acceptance_claimed !== false
       || route.risk_disposition !== ROUTE_RISK_DISPOSITION
+      || route.operational_input_ceiling_tokens
+        !== PINNED_OPERATIONAL_INPUT_TOKENS
+      || routeEvidence.v6_canary_accepted_input_tokens
+        !== PINNED_ROUTE_EVIDENCE.v6_canary_accepted_input_tokens
+      || routeEvidence.m02_last_accepted_provider_input_tokens
+        !== PINNED_ROUTE_EVIDENCE.m02_last_accepted_provider_input_tokens
+      || routeEvidence.m02_next_request_rejected
+        !== PINNED_ROUTE_EVIDENCE.m02_next_request_rejected
+      || routeEvidence.evidence_scope
+        !== PINNED_ROUTE_EVIDENCE.evidence_scope
       || authorityLimits.maximum_input_tokens + authorityLimits.maximum_output_tokens
         !== authorityLimits.context_window_tokens
     ) throw new Error("CONTEXT_AUTHORITY_SEMANTICS_INVALID");

@@ -111,7 +111,7 @@ class ContextAuthorityTests(unittest.TestCase):
                 authority.thresholds.finalize_tokens,
                 authority.thresholds.hard_stop_tokens,
             ),
-            (794_000, 858_000, 922_000),
+            (300_000, 330_000, 360_000),
         )
         self.assertFalse(authority.route_capacity_canary_required)
         self.assertFalse(authority.route_capacity_canary_observed)
@@ -125,18 +125,18 @@ class ContextAuthorityTests(unittest.TestCase):
         )
         self.assertEqual(
             authority.authority_sha256,
-            "cefec6fc2d8d86ee2c8b94a9ca726d0a79063149dac3821edc3c79e2753fd31a",
+            "3fe756720ba2101f7b877aef9217a8e47d21351f55af75a587793454fcf0ff06",
         )
         self.assertEqual(
             authority.safety_sha256,
-            "3e63bacf83458211becb46714654755fa57434b32fafd81f78feab0f1be3d48b",
+            "9df83c9b1a99a86afc316aaa35844a626365c665bf4d799d9e213fd820466903",
         )
 
     def test_thresholds_are_recomputed_not_merely_trusted(self) -> None:
         safety = self._read_json(SAFETY_RELATIVE_PATH)
         thresholds = safety["thresholds"]
         self.assertIs(type(thresholds), dict)
-        thresholds["checkpoint_tokens"] = 794_001
+        thresholds["checkpoint_tokens"] = 300_001
         self._write_json(SAFETY_RELATIVE_PATH, safety)
         with self.assertRaises(ContextAuthorityError):
             load_context_authority(self.root)
@@ -144,7 +144,7 @@ class ContextAuthorityTests(unittest.TestCase):
         self.assertEqual(
             derive_thresholds(ContextLimits(1_050_000, 922_000, 128_000))
             .hard_stop_tokens,
-            922_000,
+            360_000,
         )
         with self.assertRaises(ContextAuthorityError):
             derive_thresholds(ContextLimits(100, 90, 11))

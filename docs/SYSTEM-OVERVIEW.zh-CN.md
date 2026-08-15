@@ -91,9 +91,9 @@ provider `reasoning.effort=max`。系统不索取 API key，life 也拿不到账
 projection 与 provider-payload hash。首个完整 payload 用 UTF-8 字节数加结构
 余量形成上界；得到有效 provider usage 后，后续请求必须保留完全一致的历史前缀，
 并以 provider 报告的完整 input 为基准，加上前一轮 output 重放余量、新增 suffix
-的 UTF-8 字节数和结构余量。只有该保守上界严格小于 922,000 tokens 才允许
-dispatch：921,999 可以通过，922,000 必须阻断。794,000 时进入 checkpoint soft
-landing，858,000 时进入
+的 UTF-8 字节数和结构余量。只有该保守上界严格小于 360,000 tokens 才允许
+dispatch：359,999 可以通过，360,000 必须阻断。300,000 时进入 checkpoint soft
+landing，330,000 时进入
 finalize soft landing。账号 OAuth 路径没有独立的 exact preflight token-count
 endpoint，因此这里是保守的运行估计闸门，不是 provider 硬边界测量。
 
@@ -110,20 +110,28 @@ endpoint，因此这里是保守的运行估计闸门，不是 provider 硬边�
 M02 v7 不使用容量 canary。它追踪并逐层 hash 绑定 OpenAI 官方
 `gpt-5.6-sol` 模型规格快照、`context-authority.json` 与
 `context-safety.json` v2。官方 catalog 声明 1,050,000-token context window、
-922,000 maximum input 与 128,000 maximum output；这些值是本 treatment 的
-配置 authority，明确不证明 ChatGPT 账号 OAuth 路由会接受接近 922,000 的
-请求。该路由在 launch 前的容量状态是未观察，`route_acceptance_claimed=false`；
+922,000 maximum input 与 128,000 maximum output；这些值属于 catalog identity，
+既不证明 ChatGPT 账号 OAuth 路由会接受接近 922,000 的请求，也不再决定运行
+闸门。阈值改为从实测的账号路由证据推导：v6 canary 曾接受 345,000 input
+tokens；M02 运行中最后一个被接受的请求，provider 计数的 input 为 367,188，
+而紧接着的下一个请求被 provider 以“超出该模型 context window”拒绝。据此把
+运行上限（operational ceiling）定为 360,000，并保留 60,000 token 的 steer
+reserve：checkpoint = 上限 − reserve，finalize = 上限 − reserve/2，hard stop
+即上限本身。这两个数字只是同一后端在两个时刻的点观测，不构成有保证的稳定
+后端上限；路由在该上限处是否接受仍属未观察，`route_acceptance_claimed=false`；
 owner 必须在同一份账号/计费 consent 中显式确认这一风险，context authority
 本身绝不授予账号使用权。如果账号路由拒绝一个低于本地闸门的请求，系统把它
 保留为 provider/runtime 结果，不反向改写 catalog authority。
 
 独立的 `PMW_PI_RUNTIME_BINDING_1` 还绑定实际 Node、完整 Pi installation
-tree、隔离 profile 的 settings/model catalogs、1.05M/922k/128k 数值、
-`max` identity mapping，以及禁用 retry/compaction 的策略。配置中的 128,000
-maximum output 不被冒充为 OAuth adapter 已执行的 request cap；系统仍在响应后
-记录真实 output usage。历史 v3--v6 canary（包括 M01 使用过的 v4 PASS
-receipt）只作为历史观察和事故证据保留，既不属于 v7 authority chain，也不能
-授权 M02 或被升级成 922k 路由容量结论。
+tree、隔离 profile 的 settings/model catalogs、1.05M/922k/128k 这组
+catalog-identity 数值、`max` identity mapping，以及禁用 retry/compaction 的
+策略。配置中的 128,000 maximum output 不被冒充为 OAuth adapter 已执行的
+request cap；系统仍在响应后记录真实 output usage。历史 v3--v6 canary（包括
+M01 使用过的 v4 PASS receipt）作为历史观察和事故证据保留；其中 v6 canary 的
+接受 input 数额另外记入 `context-authority.json`，是支撑运行上限的两个路由
+证据点之一。它们都不作为 launch authority 进入 authority chain，也不能授权
+M02 或被升级成 922k 路由容量结论。
 
 15,600,000 ms 的研究 wall limit 同样是一个跨阶段的累计上限，不会在 S1
 重新开始计时。monotonic watchdog 在 S0 前启动，跨过 barrier 等待继续运行；
@@ -157,7 +165,7 @@ Account-use consent、不可变 launch authorization、装配后的 runtime、au
 | 长任务 | 3 | 启动、查看、取消跨越一次模型回合的 SAT、图搜索、CAS 或编译任务 |
 | `bash` | 1 | 在私有 workspace 使用 Git、Lean、编译器、脚本和冻结 Python 工具包；精确捕获内容留在受保护的 life-local 文件中，context 只进入有界尾部 |
 | `output_read` | 1 | 按 byte offset 主动读取同一 life 中经过校验的一小段已捕获/外置输出，避免整份 transcript 自动进入 context |
-| `context_status` | 1 | 查看 Pi 估计的 context occupancy、tracked catalog authority 的 claim scope 与 794k/858k/922k 阈值；它明确报告未声称账号路由容量，另一个 awaited hook 只在合成保守上界严格小于 922k 时允许 generation，provider usage 在响应后记录 |
+| `context_status` | 1 | 查看 Pi 估计的 context occupancy、tracked catalog authority 的 claim scope 与 300k/330k/360k 运行阈值；它明确报告未声称账号路由容量，另一个 awaited hook 只在合成保守上界严格小于 360k 时允许 generation，provider usage 在响应后记录 |
 | `pi-lean-tools` | 7 | 查 Mathlib 声明/前提、检查名字和片段、试 tactic、查 Loogle、解释 Lean 错误 |
 | **总计** | **34** | |
 
@@ -193,8 +201,8 @@ Pi 的 CLI 设置仍是 `thinking=max`，隔离的 M02 model override 显式固�
 provider `max` 的 identity mapping。M02 v7 必须先形成 clean commit，再绑定
 追踪的官方 catalog snapshot、context authority、safety manifest v2 与精确 Pi
 runtime identity，并重新生成 account-use consent 和 launch authorization。
-它不运行容量 canary，也不预先声称账号路由会接受 922k；owner 对这一未观察
-容量的显式确认是 launch authority 的必要部分。
+它不运行容量 canary，也不预先声称账号路由会接受 catalog 上限或 360k 运行
+上限；owner 对这一未观察容量的显式确认是 launch authority 的必要部分。
 
 ## 3. 协调为什么不是 idea 队列
 
@@ -263,12 +271,12 @@ tool-result message 进入 context 前都有界，编译缓存与 audited worksp
 路径全部通过离线预检，且三题 audited 目标的独立 red-team 证据也通过；这些
 分层 apparatus attestations 已进入干净的 campaign Git tree；追踪的 OpenAI
 官方 model-spec snapshot、context authority 与 safety manifest v2 的字段、
-hash、claim scope 和 794k/858k/922k 派生全部通过；精确 Pi runtime binding
+hash、claim scope 和 300k/330k/360k 派生全部通过；精确 Pi runtime binding
 固定 `openai-codex`/`gpt-5.6-sol`/`openai-codex-responses`/ChatGPT base URL、
 1.05M/922k/128k 与 `max` identity mapping；隔离 profile 的账号 OAuth identity、
 SSE policy、剩余有效期与 owner-held 凭证摘要通过；该 treatment 的 account-use
 consent 与 launch authorization 明确确认账号路由容量未预观察，并绑定每 life
-516 次 generation-attempt 上限、strict `<922k` 运行估计闸门、retained-evidence
+516 次 generation-attempt 上限、strict `<360k` 运行估计闸门、retained-evidence
 budgets、workspace quota 与独立 runtime-cache quota；操作者最后输入一次性精确
 确认语句。v7 没有容量 canary，历史 canary receipt 不参与这条授权链。
 

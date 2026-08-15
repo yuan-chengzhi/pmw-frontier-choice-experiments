@@ -31,7 +31,27 @@ from host.pi_session import (
     sha256_tree,
     tool_allowlist_sha256,
 )
-from host.workspace_quota import WorkspaceQuotaLimits, WorkspaceQuotaManager
+from host.workspace_quota import (
+    WorkspaceQuotaError,
+    WorkspaceQuotaLimits,
+    WorkspaceQuotaManager,
+)
+
+
+# ``host.launch`` exact-checks this key set on every phase timing row of a
+# cleanly settled life: the failure-path termination stamp must never appear
+# on a COMPLETED row.
+CLEAN_PHASE_TIMING_FIELDS = frozenset({
+    "phase",
+    "phase_budget_ms",
+    "life_elapsed_ms_at_start",
+    "life_remaining_ms_at_start",
+    "effective_budget_ms_at_start",
+    "outcome",
+    "elapsed_ms",
+    "life_elapsed_ms_at_end",
+    "failure_code",
+})
 
 
 def write(path: Path, content: bytes, *, owner_only: bool = False) -> FilePin:
@@ -941,6 +961,123 @@ time.sleep(60)
         settlement = quota.close()["life_results"]["test-life"]
         self.assertEqual(settlement["status"], "FAILED_CLOSED")
 
+    def _quota(self, *, audit_interval_seconds: float) -> WorkspaceQuotaManager:
+        return WorkspaceQuotaManager(
+            audit_root=self.root / "workspace-quota",
+            workspaces={"test-life": self.config.workspace},
+            limits=WorkspaceQuotaLimits(
+                maximum_total_bytes=1_000,
+                maximum_entries=100,
+                maximum_file_bytes=10,
+                audit_interval_seconds=audit_interval_seconds,
+            ),
+        )
+
+    async def test_phase_failure_stops_the_session_and_stamps_termination(
+        self,
+    ) -> None:
+        # A long audit interval keeps every background watchdog asleep, so the
+        # only thing that can stop this session is the phase failure handler.
+        quota = self._quota(audit_interval_seconds=5.0)
+        config = replace(self.config, workspace_quota=quota)
+        runner, holder = self._runner([[], []], config=config)
+
+        await runner.start()
+        self.assertFalse(holder["rpc"].terminated)
+        (self.config.workspace / "oversize.bin").write_bytes(b"x" * 64)
+
+        with self.assertRaises(RpcFailure) as raised:
+            await runner.run_phase("S0", "s0")
+
+        self.assertEqual(raised.exception.code, "WORKSPACE_RESOURCE_LIMIT")
+        # A life whose phase has already failed must not keep a Pi process —
+        # and its charged provider requests — alive until wave teardown.
+        self.assertTrue(holder["rpc"].terminated)
+
+        result = await runner.finish(
+            classification="WORKSPACE_RESOURCE_LIMIT",
+            failure={
+                "code": raised.exception.code,
+                "detail": raised.exception.detail,
+            },
+        )
+        timing = result["life_wall_clock"]["phase_timings"][0]
+        self.assertEqual(timing["phase"], "S0")
+        self.assertEqual(timing["outcome"], "FAILED")
+        self.assertEqual(timing["failure_code"], "WORKSPACE_RESOURCE_LIMIT")
+        stamp = timing["session_terminated_life_elapsed_ms"]
+        self.assertIs(type(stamp), int)
+        self.assertGreaterEqual(stamp, timing["life_elapsed_ms_at_end"])
+        self.assertEqual(result["workspace_quota"]["status"], "FAILED_CLOSED")
+        self.assertEqual(
+            quota.close()["life_results"]["test-life"]["status"],
+            "FAILED_CLOSED",
+        )
+
+    async def test_clean_phase_rows_carry_no_termination_stamp(self) -> None:
+        events = [
+            [assistant_message(tokens=20), {"type": "agent_settled"}],
+            [assistant_message(tokens=30), {"type": "agent_settled"}],
+        ]
+        runner, holder = self._runner(events)
+
+        result = await runner.run("s0", "s1")
+
+        self.assertEqual(result["classification"], "COMPLETED_TWO_PHASE")
+        self.assertFalse(holder["rpc"].terminated)
+        timings = result["life_wall_clock"]["phase_timings"]
+        self.assertEqual(len(timings), 2)
+        for timing in timings:
+            with self.subTest(phase=timing["phase"]):
+                self.assertEqual(timing["outcome"], "COMPLETED")
+                self.assertIsNone(timing["failure_code"])
+                self.assertNotIn("session_terminated_life_elapsed_ms", timing)
+                self.assertEqual(set(timing), CLEAN_PHASE_TIMING_FIELDS)
+
+    async def test_quota_latch_watchdog_stops_session_without_foreground_tool(
+        self,
+    ) -> None:
+        # ``PiSessionConfig`` only accepts a real quota manager, so the latch
+        # is produced the way an out-of-band auditor produces it: the long-job
+        # monitor audits the same manager while no tool is active and no
+        # frames are flowing.
+        quota = self._quota(audit_interval_seconds=0.05)
+        config = replace(self.config, workspace_quota=quota)
+        runner, holder = self._runner([[], []], config=config)
+        await runner.start()
+
+        runner._start_quota_latch_watch()
+        try:
+            # A healthy life is never stopped by the watchdog.
+            await asyncio.sleep(0.2)
+            self.assertFalse(holder["rpc"].terminated)
+            self.assertIsNone(runner._workspace_failure)
+
+            (self.config.workspace / "oversize.bin").write_bytes(b"x" * 64)
+            with self.assertRaises(WorkspaceQuotaError):
+                await asyncio.to_thread(
+                    quota.audit,
+                    life_id="test-life",
+                    trigger="LONG_JOB_MONITOR_POLL",
+                )
+
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + 3
+            while not holder["rpc"].terminated:
+                if loop.time() >= deadline:
+                    self.fail("quota latch watchdog did not stop the session")
+                await asyncio.sleep(0.01)
+        finally:
+            await runner._stop_quota_latch_watch()
+
+        self.assertIsNone(runner._quota_latch_watch_task)
+        self.assertIsNotNone(runner._workspace_failure)
+        self.assertEqual(
+            runner._workspace_failure.code, "WORKSPACE_RESOURCE_LIMIT"
+        )
+        self.assertIn("WORKSPACE:", runner._workspace_failure.detail)
+        self.assertIn("abort", [command for command, _ in holder["rpc"].calls])
+
     async def test_checkpoint_and_finalize_steers_are_each_one_shot(self) -> None:
         events = [
             [
@@ -1214,10 +1351,9 @@ time.sleep(60)
         self.assertEqual(result["failure"]["code"], "PHASE_TIMEOUT")
         self.assertFalse(result["life_wall_clock"]["deadline_triggered"])
         self.assertTrue(result["life_wall_clock"]["within_budget"])
-        self.assertEqual(
-            result["life_wall_clock"]["phase_timings"][0]["outcome"],
-            "PHASE_TIMEOUT",
-        )
+        timing = result["life_wall_clock"]["phase_timings"][0]
+        self.assertEqual(timing["outcome"], "PHASE_TIMEOUT")
+        self.assertIs(type(timing["session_terminated_life_elapsed_ms"]), int)
         self.assertTrue(holder["rpc"].terminated)
 
     async def test_start_waits_for_extension_probe_before_audit_read(self) -> None:
