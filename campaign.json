@@ -5,7 +5,7 @@
   "design_class": "EXPLORATORY_FRONTIER_SELECTION_AND_LIVE_COORDINATION_NOT_CAUSAL_ATTRIBUTION",
   "source_pins": {
     "agent_math_frontier": {
-      "path": "/Users/ycz/Documents/agent-math-frontier",
+      "path": "/Users/ycz/Documents/agent-math-frontier-m02-pin",
       "git_commit": "cd7ec71fd76541f3ee2a5134753aedd1b6ddbf8d",
       "experimental_portfolio_path": "data/experimental-portfolio.json",
       "experimental_portfolio_sha256": "5fdaf3fd36a50a2dd8061bfe2f87ef4bd778421bc73cb4a9d9070580668e2ed7",

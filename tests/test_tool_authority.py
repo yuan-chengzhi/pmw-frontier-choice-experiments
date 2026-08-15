@@ -200,7 +200,10 @@ class ToolAuthorityTests(unittest.TestCase):
 
     def test_real_candidate_contracts_round_trip_through_target_get(self) -> None:
         campaign_root = Path(__file__).resolve().parents[1]
-        frontier_root = Path("/Users/ycz/Documents/agent-math-frontier")
+        campaign = json.loads((campaign_root / "campaign.json").read_text())
+        frontier_root = Path(
+            campaign["source_pins"]["agent_math_frontier"]["path"]
+        )
         projection = json.loads(
             (campaign_root / "portfolio" / "eligible-targets.json").read_text()
         )

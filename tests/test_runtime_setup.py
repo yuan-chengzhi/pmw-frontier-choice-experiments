@@ -1311,7 +1311,9 @@ class ProjectionBindingTests(unittest.TestCase):
             },
         )
         source = projection["source"]
-        frontier_root = Path("/Users/ycz/Documents/agent-math-frontier")
+        frontier_root = Path(
+            campaign["source_pins"]["agent_math_frontier"]["path"]
+        )
         frontier = GitSourcePin(frontier_root, source["git_commit"])
         validated = [
             runtime_setup._validate_projection_target(target, frontier=frontier)

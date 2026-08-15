@@ -33,9 +33,12 @@ from urllib.parse import urlparse
 
 
 CAMPAIGN_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_SOURCE_ROOT = CAMPAIGN_ROOT.parent / "agent-math-frontier"
+_CAMPAIGN_MANIFEST = json.loads((CAMPAIGN_ROOT / "campaign.json").read_bytes())
+DEFAULT_SOURCE_ROOT = Path(
+    _CAMPAIGN_MANIFEST["source_pins"]["agent_math_frontier"]["path"]
+)
 DEFAULT_OUTPUT = CAMPAIGN_ROOT / "portfolio" / "eligible-targets.json"
-DEFAULT_CAMPAIGN_ID = "pmw-live-pi-frontier-choice-14-v3-oauth-2026-08-15"
+DEFAULT_CAMPAIGN_ID = str(_CAMPAIGN_MANIFEST["experiment_id"])
 DEFAULT_SOURCE_COMMIT = "cd7ec71fd76541f3ee2a5134753aedd1b6ddbf8d"
 
 EXPERIMENTAL_PORTFOLIO_PATH = "data/experimental-portfolio.json"

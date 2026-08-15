@@ -11,7 +11,8 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-AMF_ROOT = ROOT.parent / "agent-math-frontier"
+CAMPAIGN = json.loads((ROOT / "campaign.json").read_bytes())
+AMF_ROOT = Path(CAMPAIGN["source_pins"]["agent_math_frontier"]["path"])
 SPEC = importlib.util.spec_from_file_location(
     "project_portfolio", ROOT / "scripts" / "project_portfolio.py"
 )
