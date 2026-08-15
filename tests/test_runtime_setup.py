@@ -1313,7 +1313,7 @@ class ContextSafetyTests(unittest.TestCase):
         audit_path = root / "authority" / "context-transport-audit.jsonl"
         audit_pin = write_pin(audit_path, audit_raw, owner_only=True)
         receipt = {
-            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_3",
+            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_4",
             "status": "PASS",
             "generated_at": "2026-08-14T00:00:00Z",
             "provider": runtime.provider,
@@ -1396,7 +1396,7 @@ class ContextSafetyTests(unittest.TestCase):
         receipt_raw = json.dumps(receipt, sort_keys=True, separators=(",", ":")).encode()
         receipt_pin = write_pin(receipt_path, receipt_raw, owner_only=True)
         attempt = {
-            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_ATTEMPT_3",
+            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_ATTEMPT_4",
             "status": "PASS",
             "report_sha256": receipt_pin.sha256,
             "account_id_sha256": receipt["account_id_sha256"],
@@ -1483,6 +1483,45 @@ class ContextSafetyTests(unittest.TestCase):
             campaign.manifest["runtime"]["context_capability_attempt_path"] = str(
                 Path(raw).resolve() / "authority" / "wrong-attempt.json"
             )
+            with self.assertRaises(RuntimeSetupError):
+                runtime_setup._validate_context_safety(spec, campaign)
+
+    def test_legacy_v3_receipt_is_rejected_after_repinning(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="pmw-context-setup-") as raw:
+            spec, campaign, receipt_path = self._fixture(Path(raw).resolve())
+            receipt = json.loads(receipt_path.read_bytes())
+            receipt["schema"] = "PMW_PI_CONTEXT_CAPABILITY_PROBE_3"
+            receipt_pin = write_pin(
+                receipt_path,
+                json.dumps(
+                    receipt, sort_keys=True, separators=(",", ":")
+                ).encode(),
+                owner_only=True,
+            )
+
+            attempt_path = receipt_path.with_name("context-attempt.json")
+            attempt = json.loads(attempt_path.read_bytes())
+            attempt["report_sha256"] = receipt_pin.sha256
+            write_pin(
+                attempt_path,
+                json.dumps(
+                    attempt, sort_keys=True, separators=(",", ":")
+                ).encode(),
+                owner_only=True,
+            )
+
+            safety_path = spec.context_safety_manifest.path
+            safety = json.loads(safety_path.read_bytes())
+            safety["capability_receipt"]["sha256"] = receipt_pin.sha256
+            safety_pin = write_pin(
+                safety_path,
+                json.dumps(
+                    safety, sort_keys=True, separators=(",", ":")
+                ).encode(),
+                owner_only=True,
+            )
+            spec = replace(spec, context_safety_manifest=safety_pin)
+
             with self.assertRaises(RuntimeSetupError):
                 runtime_setup._validate_context_safety(spec, campaign)
 

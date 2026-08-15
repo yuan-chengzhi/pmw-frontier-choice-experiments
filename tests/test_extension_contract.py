@@ -219,7 +219,7 @@ const [extensionPath, contextExtensionPath, leanExtensionPath, piPackage, worksp
 const tokenFd = openSync(tokenPath, "r");
 const contextReceiptPath = join(workspace, "context-receipt.json");
 const contextReceipt = JSON.stringify({
-  schema: "PMW_PI_CONTEXT_CAPABILITY_PROBE_3",
+  schema: "PMW_PI_CONTEXT_CAPABILITY_PROBE_4",
   status: "PASS",
   capability: "OAUTH_CODEX_345K_SERVER_OBSERVED_INPUT_ACCEPTED",
   provider: "openai-codex",

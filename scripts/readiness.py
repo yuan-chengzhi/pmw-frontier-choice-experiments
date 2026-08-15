@@ -21,6 +21,7 @@ if str(ROOT) not in sys.path:
 
 from host.compute_kit import ComputeKitError, load_compute_kit
 from host.context_canary import (
+    APPARATUS_PATHS as CONTEXT_APPARATUS_RELATIVE_PATHS,
     ATTEMPT_SCHEMA as CONTEXT_ATTEMPT_SCHEMA,
     PASS_ATTEMPT_FIELDS,
     PASS_REPORT_FIELDS,
@@ -133,15 +134,8 @@ FORBIDDEN_RUNTIME_PATHS = (
     ROOT / ".launch" / "world.git",
 )
 MAX_CONTROL_JSON_BYTES = 1_048_576
-CONTEXT_APPARATUS_PATHS = (
-    ROOT / "extension" / "context-status.ts",
-    ROOT / "host" / "context_canary.py",
-    ROOT / "host" / "context_probe.py",
-    ROOT / "host" / "context_status.py",
-    ROOT / "schemas" / "context-canary-consent.schema.json",
-    ROOT / "scripts" / "build_context_safety.py",
-    ROOT / "scripts" / "context_canary.py",
-    ROOT / "scripts" / "readiness.py",
+CONTEXT_APPARATUS_PATHS = tuple(
+    ROOT / relative for relative in CONTEXT_APPARATUS_RELATIVE_PATHS
 )
 
 

@@ -139,7 +139,7 @@ class ContextInputOAuthGateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             receipt: dict[str, object] = {
-                "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_3",
+                "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_4",
                 "status": "PASS",
                 "capability": "OAUTH_CODEX_345K_SERVER_OBSERVED_INPUT_ACCEPTED",
                 "provider": "openai-codex",
@@ -479,6 +479,18 @@ console.log(JSON.stringify({result, entries, abortCalls}));
         self.assertGreaterEqual(retried_receipt["abortCalls"], 1)
         self.assertEqual(
             retried_receipt["entries"][-1]["data"]["status"], "UNTRUSTED"
+        )
+
+        legacy_receipt = self._run(
+            r"""
+const result = await one("context")({type: "context", messages: [user]}, ctx);
+console.log(JSON.stringify({result, entries, abortCalls}));
+""",
+            receipt_overrides={"schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_3"},
+        )
+        self.assertGreaterEqual(legacy_receipt["abortCalls"], 1)
+        self.assertEqual(
+            legacy_receipt["entries"][-1]["data"]["status"], "UNTRUSTED"
         )
 
     def test_malformed_provider_usage_is_untrusted(self) -> None:

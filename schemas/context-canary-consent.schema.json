@@ -48,7 +48,7 @@
     "expires_at"
   ],
   "properties": {
-    "schema": {"const": "PMW_OPENAI_CODEX_OAUTH_CONTEXT_CANARY_CONSENT_3"},
+    "schema": {"const": "PMW_OPENAI_CODEX_OAUTH_CONTEXT_CANARY_CONSENT_4"},
     "campaign_id": {"type": "string", "minLength": 1, "maxLength": 160},
     "authorization_kind": {"const": "OAUTH_CONTEXT_CAPABILITY_CANARY_ONLY"},
     "capability": {"const": "OAUTH_CODEX_345K_SERVER_OBSERVED_INPUT_ACCEPTED"},

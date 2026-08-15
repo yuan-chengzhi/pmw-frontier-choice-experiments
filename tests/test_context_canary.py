@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import tempfile
 import time
@@ -17,6 +18,7 @@ from host.context_canary import (
     CONSENT_SCHEMA,
     PASS_ATTEMPT_FIELDS,
     PASS_REPORT_FIELDS,
+    REPORT_SCHEMA,
     ContextCanaryError,
     ContextCanarySpec,
     context_apparatus_sha256,
@@ -407,6 +409,38 @@ class ContextCanaryControllerTests(unittest.TestCase):
         self.assertFalse(self.spec.attempt_path.exists())
         self.assertFalse(self.spec.report_path.exists())
 
+    def test_legacy_v3_evidence_is_ignored_and_left_byte_exact(self) -> None:
+        legacy = {
+            "context-canary-consent-v3.json": b"legacy-consent\n",
+            "context-capability-probe-v3-attempt.json": b"legacy-attempt\n",
+            "context-canary-transport-audit-v3.jsonl": b"legacy-audit\n",
+            "context-capability-probe-v3.json": b"legacy-receipt\n",
+        }
+        for name, raw in legacy.items():
+            path = self.spec.consent_path.parent / name
+            path.write_bytes(raw)
+            os.chmod(path, 0o600)
+
+        report = preflight_context_canary(self.spec)
+
+        self.assertEqual(report["status"], "READY_FOR_ONE_OAUTH_CANARY")
+        for name, raw in legacy.items():
+            path = self.spec.consent_path.parent / name
+            self.assertEqual(path.read_bytes(), raw)
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+
+    def test_any_current_revision_output_blocks_preflight(self) -> None:
+        for path in (
+            self.spec.report_path,
+            self.spec.attempt_path,
+            self.spec.transport_audit_path,
+        ):
+            with self.subTest(path=path.name):
+                path.write_bytes(b"already consumed\n")
+                with self.assertRaises(ContextCanaryError):
+                    preflight_context_canary(self.spec)
+                path.unlink()
+
     def test_consent_template_binds_runtime_pins_and_defaults_ack_false(self) -> None:
         expected_fields = set(json.loads(
             self.spec.consent_path.read_text(encoding="utf-8")
@@ -568,6 +602,16 @@ class ContextCanaryControllerTests(unittest.TestCase):
             CONSENT_SCHEMA,
         )
         self.assertNotIn("credential_file_sha256", schema["properties"])
+        self.assertIn("extension/context-canary-audit.ts", APPARATUS_PATHS)
+        extension = (
+            Path(__file__).resolve().parents[1]
+            / "extension"
+            / "context-status.ts"
+        ).read_text(encoding="utf-8")
+        self.assertIn(
+            f'const RECEIPT_SCHEMA = "{REPORT_SCHEMA}";',
+            extension,
+        )
 
 
 if __name__ == "__main__":

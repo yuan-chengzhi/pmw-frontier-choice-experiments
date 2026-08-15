@@ -61,7 +61,7 @@ that file:
     "hard_stop_tokens": 0
   },
   "capability_receipt": {
-    "path": "context-capability-probe-v3.json",
+    "path": "context-capability-probe-v4.json",
     "sha256": "<frozen lowercase sha256>",
     "expected_capability": "<frozen capability name>"
   }
@@ -100,7 +100,7 @@ required by readiness and may be present):
 
 ```json
 {
-  "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_3",
+  "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_4",
   "status": "PASS",
   "provider": "<active Pi provider>",
   "model": "<active Pi model id>",
@@ -135,7 +135,7 @@ created and sent exactly once. One to eight exact
 `http://127.0.0.1:7890 -> chatgpt.com:443` CONNECT requests are admitted and
 counted separately as proxy plumbing; every other application request fails.
 Query presence is recorded but query content is discarded. The sanitized
-owner-only JSONL remains at `.launch/context-canary-transport-audit-v3.jsonl`;
+owner-only JSONL remains at `.launch/context-canary-transport-audit-v4.jsonl`;
 the receipt binds its hash and launch/readiness/runtime setup reparse it
 independently.
 The receipt binds an account-ID hash, not an API key. It attests only that one

@@ -54,7 +54,8 @@ query-redacted 0600 JSONL is retained and revalidated before M01. Admission
 requires exactly one target POST create/send/2xx lifecycle. One to eight exact
 `127.0.0.1:7890 -> chatgpt.com:443` CONNECT requests are counted separately as
 proxy plumbing; any other application request, including OAuth refresh, fails.
-The consumed v2 canary and the non-destructive v3 supersession are recorded in
+The consumed v2 failure, valid v3 PASS evidence, readiness false-negative, and
+non-destructive v4 apparatus revision are recorded in
 [`docs/CANARY-INCIDENT-2026-08-15.md`](docs/CANARY-INCIDENT-2026-08-15.md).
 
 The OAuth backend does not expose the direct API's `/responses/input_tokens`

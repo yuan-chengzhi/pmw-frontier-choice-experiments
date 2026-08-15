@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+from host.context_canary import APPARATUS_PATHS, context_apparatus_sha256
+
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
@@ -18,6 +20,19 @@ SPEC.loader.exec_module(readiness)
 
 
 class ReadinessTests(unittest.TestCase):
+    def test_readiness_reuses_the_canonical_canary_apparatus_set(self) -> None:
+        self.assertEqual(
+            tuple(
+                path.relative_to(ROOT).as_posix()
+                for path in readiness.CONTEXT_APPARATUS_PATHS
+            ),
+            APPARATUS_PATHS,
+        )
+        self.assertEqual(
+            readiness.context_apparatus_sha256(),
+            context_apparatus_sha256(ROOT),
+        )
+
     def test_every_tracked_contract_json_parses(self) -> None:
         manifest = readiness.load_json(ROOT / "campaign.json")
         paths = [
@@ -85,7 +100,7 @@ class ReadinessTests(unittest.TestCase):
             "session_reuse": False,
         }
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "context-capability-probe-v3.json"
+            path = Path(directory) / "context-capability-probe-v4.json"
             path.write_text(json.dumps(forged), encoding="utf-8")
             manifest = readiness.load_json(ROOT / "campaign.json")
             manifest["runtime"]["context_capability_receipt_path"] = str(path)

@@ -498,9 +498,9 @@ class LaunchFixture:
                 ),
                 "tls_ca_bundle_path": "/fixture/ca.pem",
                 "tls_ca_bundle_sha256": "6" * 64,
-                "context_capability_receipt_path": ".launch/context-capability-probe-v3.json",
-                "context_capability_attempt_path": ".launch/context-capability-probe-v3-attempt.json",
-                "context_canary_transport_audit_path": ".launch/context-canary-transport-audit-v3.jsonl",
+                "context_capability_receipt_path": ".launch/context-capability-probe-v4.json",
+                "context_capability_attempt_path": ".launch/context-capability-probe-v4-attempt.json",
+                "context_canary_transport_audit_path": ".launch/context-canary-transport-audit-v4.jsonl",
                 "context_safety_manifest_path": ".launch/context-safety.json",
                 "automatic_compaction": False,
                 "automatic_retry": False,
@@ -593,7 +593,7 @@ class LaunchFixture:
             }) + b"\n"
             for sequence, row in enumerate(audit_rows, start=1)
         )
-        audit_path = launch / "context-canary-transport-audit-v3.jsonl"
+        audit_path = launch / "context-canary-transport-audit-v4.jsonl"
         audit_path.parent.mkdir(parents=True, exist_ok=True)
         audit_path.write_bytes(audit_raw)
         os.chmod(audit_path, 0o600)
@@ -611,7 +611,7 @@ class LaunchFixture:
             )
         ]
         receipt = {
-            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_3",
+            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_4",
             "status": "PASS",
             "generated_at": "2026-08-14T00:00:00Z",
             "provider": "openai-codex",
@@ -694,10 +694,10 @@ class LaunchFixture:
             "manifest_sha256": hashlib.sha256(self.manifest_raw).hexdigest(),
         }
         receipt_raw = write_json(
-            launch / "context-capability-probe-v3.json", receipt, owner=True
+            launch / "context-capability-probe-v4.json", receipt, owner=True
         )
         attempt = {
-            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_ATTEMPT_3",
+            "schema": "PMW_PI_CONTEXT_CAPABILITY_PROBE_ATTEMPT_4",
             "status": "PASS",
             "report_sha256": hashlib.sha256(receipt_raw).hexdigest(),
             "account_id_sha256": self.account_id_sha,
@@ -719,7 +719,7 @@ class LaunchFixture:
             "prompt_or_sentinel_material_persisted": False,
         }
         write_json(
-            launch / "context-capability-probe-v3-attempt.json", attempt, owner=True
+            launch / "context-capability-probe-v4-attempt.json", attempt, owner=True
         )
         safety = {
             "schema": "PMW_CONTEXT_SAFETY_MANIFEST_1",
@@ -729,7 +729,7 @@ class LaunchFixture:
                 "hard_stop_tokens": 325_000,
             },
             "capability_receipt": {
-                "path": "context-capability-probe-v3.json",
+                "path": "context-capability-probe-v4.json",
                 "sha256": hashlib.sha256(receipt_raw).hexdigest(),
                 "expected_capability": (
                     "OAUTH_CODEX_345K_SERVER_OBSERVED_INPUT_ACCEPTED"
