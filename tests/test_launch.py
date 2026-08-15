@@ -18,6 +18,7 @@ from unittest import mock
 from host.launch import (
     EMERGENCY_FINISH_TIMEOUT_SECONDS,
     FROZEN_MODELS_CONFIG,
+    FROZEN_WORKSPACE_LIMIT_RECORD,
     LaunchError,
     LaunchSpec,
     build_authorization,
@@ -45,6 +46,7 @@ from host.context_probe import (
 )
 from host.runtime_setup import FROZEN_REMOTE_ACTION_DEADLINES_MS
 from host.sandboxing import runtime_cache_environment_bindings
+from host.workspace_quota import WorkspaceQuotaLimits
 from scripts.experiment import _confirmation
 
 
@@ -993,16 +995,7 @@ class FakeAssembly:
             limits_record=lambda: dict(cache_limits)
         )
         self.runtime_cache_limits = cache_limits
-        workspace_limits = {
-            "maximum_total_bytes": 4_294_967_296,
-            "maximum_entries": 100_000,
-            "maximum_file_bytes": 67_108_864,
-            "maximum_depth": 256,
-            "audit_interval_seconds": 0.5,
-            "byte_semantics": "SUM_OF_LOGICAL_REGULAR_FILE_SIZES",
-            "entry_semantics": "ALL_NON_ROOT_FILESYSTEM_ENTRIES",
-            "symlink_semantics": "EXACT_FROZEN_EXTERNAL_LEAN_PACKAGE_LINKS_ONLY_NOT_FOLLOWED",
-        }
+        workspace_limits = WorkspaceQuotaLimits().record()
         self.workspace_quota = SimpleNamespace(
             limits=SimpleNamespace(record=lambda: dict(workspace_limits))
         )
@@ -1630,6 +1623,14 @@ class FakeCoordinator:
 
 
 class LaunchBoundaryTests(unittest.TestCase):
+    def test_frozen_workspace_limit_record_matches_production_producer(
+        self,
+    ) -> None:
+        self.assertEqual(
+            WorkspaceQuotaLimits().record(),
+            FROZEN_WORKSPACE_LIMIT_RECORD,
+        )
+
     def test_control_json_accepts_finite_runtime_measurements_only(self) -> None:
         selected = _strict_json_raw(
             b'{"cost":0.42976400000000003,"percent":10.75}',
