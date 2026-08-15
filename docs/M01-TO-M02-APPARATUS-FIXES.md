@@ -125,3 +125,13 @@ a valid PASS receipt, a newly derived context-safety manifest, owner consent,
 and a new treatment authorization. Offline tests establish only the local
 contract; they do not claim the backend accepts `ultra` and create none of
 those authorities.
+
+## V5 live canary outcome
+
+The separately authorized v5 account-OAuth canary was consumed once on
+2026-08-15 and failed closed after the audited application POST received HTTP
+400. The pre-dispatch hook proved that literal provider effort `ultra` was in
+the request. It was not retried, no PASS receipt exists, and M02 was not
+authorized or launched. The evidence boundary, hashes, comparison with the
+earlier successful v4 canary, and the required fresh-revision rule are recorded
+in `docs/M02-V5-ULTRA-CANARY-FAILURE-2026-08-15.md`.
