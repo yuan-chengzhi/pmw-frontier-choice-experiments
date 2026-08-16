@@ -1,15 +1,20 @@
 """Owner-authorized predecessor-world evidence import.
 
-M03 continues the M02 world by owner decision
+Continuation treatments seed a fresh world with the mathematical situation
+accumulated by earlier settled waves
 (docs/DECISION-2026-08-15-V8-OVERNIGHT-WAVES.md).  The mechanism is seeding,
 not repository reuse: the successor world is created fresh with its own
-capabilities, and the host then admits one wrapper record per predecessor
-admission and per preserved predecessor artifact, all read at the exact
-world snapshot bound in the archived predecessor settlement.  Wrappers keep
-the predecessor campaign and life identities visible, so predecessor
-evidence can never masquerade as this wave's typed protocol state.  The S0
-phase gate already hides the shared world until a life commits its route,
-so sealed selection stays uncontaminated by the imported content.
+capabilities, and the host admits one record per predecessor admission and
+per preserved predecessor artifact, all read at the exact world snapshot
+bound in the archived predecessor settlement.
+
+Records that are themselves predecessor wrappers from an earlier import are
+passed through with a relay annotation instead of being re-wrapped, so a
+chain of waves yields a flat, provenance-exact lineage (M02 -> M03 -> M04)
+rather than nested envelopes.  Native records of the immediate predecessor
+are wrapped with that wave's identity.  Wrapped provenance keeps original
+campaign and life identities visible, so earlier-wave evidence can never
+masquerade as the current wave's typed protocol state.
 """
 
 from __future__ import annotations
@@ -18,25 +23,9 @@ import base64
 import hashlib
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 from host.portfolio_world import WORLD_REF, GitWorldBroker
-
-PREDECESSOR_CAMPAIGN_ID = (
-    "pmw-live-pi-frontier-choice-14-m02-v7-official-context-2026-08-15"
-)
-PREDECESSOR_SETTLEMENT_PATH = ".launch/settlements/M02.json"
-PREDECESSOR_SETTLEMENT_SHA256 = (
-    "11e1383ed0fd0a191d45a4c792ff405a60e27b03fa77b59c2b2c163d25dbf1c4"
-)
-PREDECESSOR_WORLD_REPO = "runs/M02/world/world.git"
-PREDECESSOR_ARTIFACT_RECEIPTS = "runs/M02/artifacts/receipts"
-PREDECESSOR_ARTIFACT_OBJECTS = "runs/M02/artifacts/objects/sha256"
-# The receipt directory is not content-addressed as a set, so the exact
-# archived receipt population is pinned here the same way the settlement is.
-PREDECESSOR_ARTIFACT_RECEIPT_SET_SHA256 = (
-    "9ce1de029733e68bbf982569a862c4037315830096b725daee8115e41152ca05"
-)
 
 RECORD_SCHEMA = "PMW_FRONTIER_PREDECESSOR_RECORD_1"
 ARTIFACT_SCHEMA = "PMW_FRONTIER_PREDECESSOR_ARTIFACT_1"
@@ -46,7 +35,42 @@ EVIDENCE_CEILING = (
 )
 # The admission policy caps canonical record content at 65,536 bytes; leave
 # margin for the wrapper envelope so an import can never be rejected late.
-MAXIMUM_WRAPPED_CONTENT_BYTES = 60_000
+MAXIMUM_WRAPPED_CONTENT_BYTES = 64_000
+
+# Frozen per-treatment predecessor pins.  Every value is a fact about an
+# archived, immutable settlement; a drifted byte fails the import closed.
+PREDECESSORS: dict[str, Mapping[str, str]] = {
+    "M03": {
+        "campaign_id": (
+            "pmw-live-pi-frontier-choice-14-m02-v7-official-context-2026-08-15"
+        ),
+        "settlement_path": ".launch/settlements/M02.json",
+        "settlement_sha256": (
+            "11e1383ed0fd0a191d45a4c792ff405a60e27b03fa77b59c2b2c163d25dbf1c4"
+        ),
+        "world_repo": "runs/M02/world/world.git",
+        "artifact_receipts": "runs/M02/artifacts/receipts",
+        "artifact_objects": "runs/M02/artifacts/objects/sha256",
+        "artifact_receipt_set_sha256": (
+            "9ce1de029733e68bbf982569a862c4037315830096b725daee8115e41152ca05"
+        ),
+    },
+    "M04": {
+        "campaign_id": (
+            "pmw-live-pi-frontier-choice-14-m03-v8-official-context-2026-08-15"
+        ),
+        "settlement_path": ".launch/settlements/M03.json",
+        "settlement_sha256": (
+            "38936c322c4f7b10903141637815efe08ea4d71ded5dc642c98098eded977d56"
+        ),
+        "world_repo": "runs/M03/world/world.git",
+        "artifact_receipts": "runs/M03/artifacts/receipts",
+        "artifact_objects": "runs/M03/artifacts/objects/sha256",
+        "artifact_receipt_set_sha256": (
+            "a94e43cd4b165f303dbf95d6f839ce7a5e094ad0f1f1645aa8ddc262ca024620"
+        ),
+    },
+}
 
 
 class PredecessorImportError(RuntimeError):
@@ -90,26 +114,29 @@ def _load_strict_json(path: Path, *, label: str) -> dict[str, Any]:
     return value
 
 
-def load_predecessor_import(root: Path) -> dict[str, Any]:
-    """Build the deterministic seeding list from the archived M02 evidence.
+def load_predecessor_import(root: Path, treatment: str) -> dict[str, Any]:
+    """Build the deterministic seeding list for one continuation treatment.
 
     Returns ``{"records": [...], "index": {...}}`` where ``records`` ends
     with the index record.  Reads only archived files; admits nothing.
     """
 
+    pins = PREDECESSORS.get(treatment)
+    if pins is None:
+        raise PredecessorImportError("NO_PREDECESSOR_FOR_TREATMENT", treatment)
     root = Path(root).resolve()
-    settlement_path = root / PREDECESSOR_SETTLEMENT_PATH
+    settlement_path = root / pins["settlement_path"]
     try:
         settlement_raw = settlement_path.read_bytes()
     except OSError as exc:
         raise PredecessorImportError(
             "PREDECESSOR_SETTLEMENT_UNAVAILABLE", repr(exc)
         ) from exc
-    if _sha256_bytes(settlement_raw) != PREDECESSOR_SETTLEMENT_SHA256:
+    if _sha256_bytes(settlement_raw) != pins["settlement_sha256"]:
         raise PredecessorImportError("PREDECESSOR_SETTLEMENT_DRIFT")
     settlement = json.loads(settlement_raw.decode("utf-8"))
     if (
-        settlement.get("campaign_id") != PREDECESSOR_CAMPAIGN_ID
+        settlement.get("campaign_id") != pins["campaign_id"]
         or settlement.get("status") != "SETTLED"
     ):
         raise PredecessorImportError("PREDECESSOR_SETTLEMENT_INVALID")
@@ -131,7 +158,7 @@ def load_predecessor_import(root: Path) -> dict[str, Any]:
     if _sha256_bytes(wave_raw) != wave.get("sha256"):
         raise PredecessorImportError("PREDECESSOR_WAVE_DRIFT")
 
-    broker = GitWorldBroker(root / PREDECESSOR_WORLD_REPO, world_ref=WORLD_REF)
+    broker = GitWorldBroker(root / pins["world_repo"], world_ref=WORLD_REF)
     try:
         rows = broker.derive_view_rows(snapshot_ref=snapshot_ref)
     except Exception as exc:  # archived-world read is all-or-nothing
@@ -142,41 +169,12 @@ def load_predecessor_import(root: Path) -> dict[str, Any]:
     records: list[dict[str, Any]] = []
     skipped: list[dict[str, str]] = []
     admission_count = 0
+    relay_count = 0
     # Artifact payload hash -> the target its submission record was bound
     # to, so imported artifact bytes can be rooted (and thus cited) inside
     # the same target subgraph.  Ambiguous bindings stay global.
     artifact_target_by_sha: dict[str, str | None] = {}
-    for row in rows:
-        admission = row.get("admission") if type(row) is dict else None
-        encoded = row.get("content_b64") if type(row) is dict else None
-        if type(admission) is not dict or type(encoded) is not str:
-            continue
-        try:
-            body = base64.b64decode(encoded, validate=True)
-            content = json.loads(body.decode("utf-8", errors="strict"))
-        except (ValueError, TypeError, UnicodeError, json.JSONDecodeError):
-            continue
-        if (
-            type(content) is not dict
-            or content.get("schema") != "PMW_FRONTIER_ARTIFACT_SUBMISSION_1"
-        ):
-            continue
-        receipt = content.get("artifact_receipt")
-        target_id = content.get("target_id")
-        ref = (
-            receipt.get("artifact_ref") if type(receipt) is dict else None
-        )
-        if type(ref) is not str or not ref.startswith("artifact/sha256/"):
-            continue
-        sha = ref.rsplit("/", 1)[-1]
-        if sha in artifact_target_by_sha and (
-            artifact_target_by_sha[sha] != target_id
-        ):
-            artifact_target_by_sha[sha] = None
-        else:
-            artifact_target_by_sha[sha] = (
-                target_id if type(target_id) is str else None
-            )
+    decoded_rows: list[tuple[str, list[str], object]] = []
     for row in rows:
         if type(row) is not dict or set(row) != {
             "admission", "content_b64", "lineages",
@@ -184,9 +182,8 @@ def load_predecessor_import(root: Path) -> dict[str, Any]:
             raise PredecessorImportError("PREDECESSOR_VIEW_ROW_INVALID")
         admission = row["admission"]
         ref = str(admission.get("admission_ref"))
-        encoded = row["content_b64"]
         try:
-            body = base64.b64decode(encoded, validate=True)
+            body = base64.b64decode(row["content_b64"], validate=True)
         except (ValueError, TypeError) as exc:
             raise PredecessorImportError(
                 "PREDECESSOR_VIEW_ROW_INVALID", ref
@@ -195,22 +192,62 @@ def load_predecessor_import(root: Path) -> dict[str, Any]:
             content: object = json.loads(body.decode("utf-8", errors="strict"))
         except (UnicodeError, json.JSONDecodeError):
             content = body.decode("utf-8", errors="replace")
+        decoded_rows.append(
+            (ref, list(admission.get("parent_refs", [])), content)
+        )
         if (
             type(content) is dict
-            and content.get("schema") == "PMW_FRONTIER_TARGET_CARD_1"
+            and content.get("schema") == "PMW_FRONTIER_ARTIFACT_SUBMISSION_1"
+        ):
+            receipt = content.get("artifact_receipt")
+            target_id = content.get("target_id")
+            aref = (
+                receipt.get("artifact_ref") if type(receipt) is dict else None
+            )
+            if type(aref) is str and aref.startswith("artifact/sha256/"):
+                sha = aref.rsplit("/", 1)[-1]
+                if sha in artifact_target_by_sha and (
+                    artifact_target_by_sha[sha] != target_id
+                ):
+                    artifact_target_by_sha[sha] = None
+                else:
+                    artifact_target_by_sha[sha] = (
+                        target_id if type(target_id) is str else None
+                    )
+
+    for ref, parent_refs, content in decoded_rows:
+        if type(content) is dict and content.get("schema") == (
+            "PMW_FRONTIER_TARGET_CARD_1"
         ):
             # The successor seeds its own identical frozen cards; importing
             # the predecessor copies would duplicate authority.
             skipped.append({"ref": ref, "reason": "TARGET_CARD_RESEEDED"})
+            continue
+        if type(content) is dict and str(content.get("schema", "")).startswith(
+            "PMW_FRONTIER_PREDECESSOR_"
+        ):
+            # Already-wrapped earlier-wave evidence: pass it through with a
+            # relay annotation instead of nesting envelopes, keeping the
+            # multi-wave lineage flat and its original provenance intact.
+            relayed = dict(content)
+            chain = relayed.get("relay_campaign_ids")
+            chain = list(chain) if type(chain) is list else []
+            chain.append(pins["campaign_id"])
+            relayed["relay_campaign_ids"] = chain
+            if len(_canonical(relayed)) > MAXIMUM_WRAPPED_CONTENT_BYTES:
+                skipped.append({"ref": ref, "reason": "CONTENT_OVER_WRAP_BUDGET"})
+                continue
+            records.append(relayed)
+            relay_count += 1
             continue
         target_id = None
         if type(content) is dict and type(content.get("target_id")) is str:
             target_id = content["target_id"]
         wrapper = {
             "schema": RECORD_SCHEMA,
-            "predecessor_campaign_id": PREDECESSOR_CAMPAIGN_ID,
+            "predecessor_campaign_id": pins["campaign_id"],
             "predecessor_admission_ref": ref,
-            "predecessor_parent_refs": list(admission.get("parent_refs", [])),
+            "predecessor_parent_refs": parent_refs,
             "predecessor_target_id": target_id,
             "evidence_ceiling": EVIDENCE_CEILING,
             "original": content,
@@ -222,8 +259,8 @@ def load_predecessor_import(root: Path) -> dict[str, Any]:
         admission_count += 1
 
     artifact_count = 0
-    receipts_root = root / PREDECESSOR_ARTIFACT_RECEIPTS
-    objects_root = root / PREDECESSOR_ARTIFACT_OBJECTS
+    receipts_root = root / pins["artifact_receipts"]
+    objects_root = root / pins["artifact_objects"]
     receipt_paths = sorted(receipts_root.glob("*.json"))
     receipt_set = [
         {
@@ -234,7 +271,7 @@ def load_predecessor_import(root: Path) -> dict[str, Any]:
     ]
     if (
         _sha256_bytes(_canonical(receipt_set))
-        != PREDECESSOR_ARTIFACT_RECEIPT_SET_SHA256
+        != pins["artifact_receipt_set_sha256"]
     ):
         raise PredecessorImportError("PREDECESSOR_ARTIFACT_SET_DRIFT")
     for receipt_path in receipt_paths:
@@ -257,7 +294,7 @@ def load_predecessor_import(root: Path) -> dict[str, Any]:
             content_b64 = base64.b64encode(payload).decode("ascii")
         wrapper = {
             "schema": ARTIFACT_SCHEMA,
-            "predecessor_campaign_id": PREDECESSOR_CAMPAIGN_ID,
+            "predecessor_campaign_id": pins["campaign_id"],
             "predecessor_life_id": receipt.get("life_id"),
             "predecessor_artifact_ref": receipt.get("artifact_ref"),
             "predecessor_receipt_ref": receipt.get("receipt_ref"),
@@ -272,18 +309,21 @@ def load_predecessor_import(root: Path) -> dict[str, Any]:
             "evidence_ceiling": EVIDENCE_CEILING,
         }
         if len(_canonical(wrapper)) > MAXIMUM_WRAPPED_CONTENT_BYTES:
-            skipped.append({"ref": sha256, "reason": "ARTIFACT_OVER_WRAP_BUDGET"})
+            skipped.append(
+                {"ref": sha256, "reason": "ARTIFACT_OVER_WRAP_BUDGET"}
+            )
             continue
         records.append(wrapper)
         artifact_count += 1
 
     index = {
         "schema": INDEX_SCHEMA,
-        "predecessor_campaign_id": PREDECESSOR_CAMPAIGN_ID,
-        "predecessor_settlement_sha256": PREDECESSOR_SETTLEMENT_SHA256,
+        "predecessor_campaign_id": pins["campaign_id"],
+        "predecessor_settlement_sha256": pins["settlement_sha256"],
         "predecessor_world_snapshot_ref": snapshot_ref,
         "predecessor_wave_receipt_sha256": str(wave.get("sha256")),
         "imported_admission_count": admission_count,
+        "relayed_record_count": relay_count,
         "imported_artifact_count": artifact_count,
         "skipped": sorted(skipped, key=lambda item: item["ref"]),
         "evidence_ceiling": EVIDENCE_CEILING,

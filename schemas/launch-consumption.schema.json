@@ -39,7 +39,8 @@
         "C0",
         "M01",
         "M02",
-        "M03"
+        "M03",
+        "M04"
       ]
     },
     "mode": {
@@ -47,7 +48,8 @@
         "C0_ONE_LIFE_FIXED_TARGET_APPARATUS_CANARY",
         "M01_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH",
         "M02_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH",
-        "M03_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH"
+        "M03_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH",
+        "M04_FOUR_LIFE_INFORMED_SELECTION_LIVE_RESEARCH"
       ]
     },
     "campaign_git_head": {

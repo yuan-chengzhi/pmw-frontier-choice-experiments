@@ -578,8 +578,8 @@ class PiSessionConfig:
         repr=False,
         compare=False,
     )
-    s0_phase_timeout_seconds: float = 1_200
-    s1_phase_timeout_seconds: float = 14_400
+    s0_phase_timeout_seconds: float = 2_400
+    s1_phase_timeout_seconds: float = 13_200
     life_wall_timeout_seconds: float = 15_600
     response_timeout_seconds: float = 30
     shutdown_grace_seconds: float = 10
@@ -589,7 +589,7 @@ class PiSessionConfig:
     event_frame_cap: int = 100_000
     context_check_cap: int = 4_096
     tool_call_cap: int = 512
-    s0_tool_call_cap: int = 24
+    s0_tool_call_cap: int = 64
     s1_tool_call_cap: int = 512
     host_phase_prompt_cap: int = 2
     host_context_steer_cap: int = 2

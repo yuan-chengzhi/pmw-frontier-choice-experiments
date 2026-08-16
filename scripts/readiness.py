@@ -708,7 +708,7 @@ def _context_authority(
         _append(
             blockers,
             "CONTEXT_AUTHORITY_INVALID",
-            "campaign context authority or safety path differs from v8",
+            "campaign context authority or safety path differs from v9",
         )
         return False, False
     try:
@@ -819,7 +819,7 @@ def _launch_authorization(
     return True
 
 
-def audit(treatment: str | None = "M03") -> dict[str, Any]:
+def audit(treatment: str | None = "M04") -> dict[str, Any]:
     blockers: list[dict[str, str]] = []
     manifest = load_json(MANIFEST_PATH)
     if manifest.get("schema") != "PMW_FRONTIER_CHOICE_CAMPAIGN_5":
@@ -1012,7 +1012,7 @@ def audit(treatment: str | None = "M03") -> dict[str, Any]:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "--treatment", choices=("C0", "M01", "M02", "M03"), default="M03"
+        "--treatment", choices=("C0", "M01", "M02", "M03", "M04"), default="M04"
     )
     parser.add_argument(
         "--apparatus-only",

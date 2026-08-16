@@ -651,7 +651,8 @@
         "C0",
         "M01",
         "M02",
-        "M03"
+        "M03",
+        "M04"
       ]
     },
     "mode": {
@@ -659,7 +660,8 @@
         "C0_ONE_LIFE_FIXED_TARGET_APPARATUS_CANARY",
         "M01_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH",
         "M02_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH",
-        "M03_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH"
+        "M03_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH",
+        "M04_FOUR_LIFE_INFORMED_SELECTION_LIVE_RESEARCH"
       ]
     },
     "outcome": {
@@ -1252,6 +1254,47 @@
                   "m03-b",
                   "m03-c",
                   "m03-d"
+                ],
+                "minProperties": 4,
+                "maxProperties": 4
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "treatment": {
+            "const": "M04"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "mode": {
+            "const": "M04_FOUR_LIFE_INFORMED_SELECTION_LIVE_RESEARCH"
+          },
+          "life_ids": {
+            "const": [
+              "m04-a",
+              "m04-b",
+              "m04-c",
+              "m04-d"
+            ]
+          },
+          "fixed_target_id": {
+            "type": "null"
+          },
+          "coordination_accounting": {
+            "properties": {
+              "life_results": {
+                "required": [
+                  "m04-a",
+                  "m04-b",
+                  "m04-c",
+                  "m04-d"
                 ],
                 "minProperties": 4,
                 "maxProperties": 4

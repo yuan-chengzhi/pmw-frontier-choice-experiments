@@ -8,12 +8,13 @@ and S1 are two host-issued phase prompts in that same session. They are not two
 provider requests: every continuation after tool results can create another
 potentially billable provider request. A fresh S1 process would discard the
 life's independent judgment and would therefore be a different treatment.
-The frozen defaults give the sealed S0 choice at most 20 minutes and live S1
-research at most four hours; the limits are separate so extending mathematical
-life does not turn route selection into an unbounded research phase. They are
+The v9 frozen defaults give informed, peer-sealed S0 at most 40 minutes and 64
+tool calls, and live S1 research at most 3 hours 40 minutes; the limits are
+separate so extending mathematical life does not turn route selection into an
+unbounded research phase. They are
 not additive resets: one 15,600-second monotonic per-life deadline starts
 immediately before S0 execution, remains armed while a settled process waits
-idle at the barrier, and bounds S1 by the smaller of its 14,400-second phase
+idle at the barrier, and bounds S1 by the smaller of its 13,200-second phase
 cap and the total budget still remaining.
 
 ## Lifecycle
@@ -41,7 +42,7 @@ evidence prevents a clean wave settlement.
 
 Every transition is append-only evidence. The supervisor never retries a
 provider request, replaces a failed life, compacts context, inserts a summary,
-or silently opens a new session. This M02 v7 treatment freezes an all-or-nothing
+or silently opens a new session. This M04 v9 treatment freezes an all-or-nothing
 pre-S1 barrier: if any life fails during profile setup or S0, does not seal a
 valid ballot, or misses its frozen deadline, the host aborts the entire wave
 before S1 and records `WAVE_ABORTED_BEFORE_S1` for every otherwise-admitted
@@ -58,6 +59,12 @@ publish the complete ballot set and one barrier-release record. The host then
 sends the S1 prompt to every still-live settled process. A life cannot begin S1
 from polling or a self-authored release; only the host transition can expose
 the released ballots.
+
+During S0, `pmw_list`, `pmw_get`, and `pmw_search` expose only the target cards
+and host-wrapped predecessor-wave records. They grant no global-orientation
+credit and cannot expose same-wave state. After the complete barrier releases,
+the dedicated ballot tool becomes readable; generic PMW reads remain on the
+selection whitelist until that life commits its route.
 
 ## Tool deadlines and terminal quiescence
 
@@ -117,12 +124,12 @@ message:
 
 These messages are runtime safety instructions, not mathematical route advice.
 The first two are sent only while the agent is streaming; after settlement they
-are recorded without reopening a turn. In M02, every persisted tool-result
+are recorded without reopening a turn. From M02 onward, every persisted tool-result
 message passes a 32 KiB pre-persistence boundary first (the ordinary result
 hook plus a catch-all message hook); even a bounded result can cross a
 threshold, in which case only the highest immediate action is enacted.
 
-M02 v7 obtains its positive context authority from a tracked OpenAI public
+M04 v9 retains its positive context authority from a tracked OpenAI public
 model-catalog snapshot, a hash-bound `context-authority.json`, and
 `context-safety.json` under `PMW_CONTEXT_SAFETY_MANIFEST_2`. The catalog
 declares a 1,050,000-token window, 922,000 maximum input, and 128,000 maximum
@@ -203,7 +210,7 @@ encoding, ordering, and the complete chains. Missing, malformed, partial, or
 unbound evidence fails accounting closed.
 
 The separately consented cap is 516 generation attempts per life: 516 in C0
-and 2,064 total in either M01 or M02. It covers 2
+and 2,064 total in any four-life M01--M04 treatment. It covers 2
 phase-prompt initial requests, at most 512 tool-result continuations, and at
 most 2 one-shot context-steer continuations. Retry, compaction, follow-up
 queues, replacement sessions, and host summaries are disabled. OAuth validity
@@ -337,7 +344,7 @@ host are not hidden behind the workspace quota. They have separate per-life
 ledgers: 64 MiB cumulative captured artifact payloads (duplicates are charged),
 64 MiB cumulative retained long-job output with the same 64-MiB per-job cap,
 and at most 32 MiB logical verifier output (eight calls times the 4-MiB host
-cap). M02 additionally retains at most 64 MiB of protected tool output per life;
+cap). From M02 onward the apparatus additionally retains at most 64 MiB of protected tool output per life;
 unlike copied-out artifacts, these files remain inside and charged to the life
 workspace. Compiler/runtime caches are different: each life receives a private
 sibling cache root outside both its strict workspace and run-evidence tree.
@@ -371,13 +378,18 @@ through cleanup and makes observational treatment settlement terminal.
    14-target experimental pool, followed by live S1 coordination;
 5. M02 under a new authorization: four new lives and a fresh world using the
    bounded-output/external-cache apparatus; it imports neither C0 nor M01;
-6. independent target-specific verification and descriptive settlement.
+6. M03 under its own authorization: a fresh world seeded with hash-bound,
+   host-wrapped evidence from the settled M02 snapshot;
+7. M04 under its own authorization: a fresh world seeded from settled M03,
+   with informed S0 selection and flat relay of earlier M02 wrappers;
+8. independent target-specific verification and descriptive settlement.
 
-C0, M01 and M02 use distinct authorization records. An earlier result is never
-silently seeded into a later fresh world. M01's outer terminal settlement did
+C0 and M01--M04 use distinct authorization records. An earlier result is never
+silently seeded into a later fresh world; M03/M04 continuation is explicit,
+settlement-bound, and provenance-wrapped. M01's outer terminal settlement did
 not bind its runtime snapshot, so M02 is not represented as its world
 continuation.
-The four M01 or M02 lives do not provide portfolio coverage: an unselected one of the
+The four lives in a portfolio wave do not provide portfolio coverage: an unselected one of the
 fourteen eligible cards is neither rejected nor tested. Terminal reporting
 retains each result's audited/experimental role, claim scope and machine/Lean
 closure mechanism; a target-verifier PASS is not automatically a novelty or

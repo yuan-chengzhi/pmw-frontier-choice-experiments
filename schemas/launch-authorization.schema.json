@@ -46,7 +46,8 @@
         "C0",
         "M01",
         "M02",
-        "M03"
+        "M03",
+        "M04"
       ]
     },
     "mode": {
@@ -54,7 +55,8 @@
         "C0_ONE_LIFE_FIXED_TARGET_APPARATUS_CANARY",
         "M01_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH",
         "M02_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH",
-        "M03_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH"
+        "M03_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH",
+        "M04_FOUR_LIFE_INFORMED_SELECTION_LIVE_RESEARCH"
       ]
     },
     "purpose": {
@@ -587,7 +589,14 @@
         "c0_may_seed_m01",
         "m01_imports_c0_world",
         "m02_imports_c0_world",
-        "m02_imports_m01_world"
+        "m02_imports_m01_world",
+        "m03_imports_c0_world",
+        "m03_imports_m01_world",
+        "m03_imports_m02_world",
+        "m04_imports_c0_world",
+        "m04_imports_m01_world",
+        "m04_imports_m02_world",
+        "m04_imports_m03_world"
       ],
       "properties": {
         "fresh_world": {
@@ -621,6 +630,18 @@
           "const": false
         },
         "m03_imports_m02_world": {
+          "const": false
+        },
+        "m04_imports_c0_world": {
+          "const": false
+        },
+        "m04_imports_m01_world": {
+          "const": false
+        },
+        "m04_imports_m02_world": {
+          "const": false
+        },
+        "m04_imports_m03_world": {
           "const": false
         }
       }

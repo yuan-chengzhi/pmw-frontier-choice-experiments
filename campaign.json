@@ -1,6 +1,6 @@
 {
   "schema": "PMW_FRONTIER_CHOICE_CAMPAIGN_5",
-  "experiment_id": "pmw-live-pi-frontier-choice-14-m03-v8-official-context-2026-08-15",
+  "experiment_id": "pmw-live-pi-frontier-choice-14-m04-v9-official-context-2026-08-15",
   "status": "APPARATUS_PREPARATION_NO_RESEARCH_MODEL_CALLS",
   "design_class": "EXPLORATORY_FRONTIER_SELECTION_AND_LIVE_COORDINATION_NOT_CAUSAL_ATTRIBUTION",
   "source_pins": {
@@ -56,6 +56,16 @@
       "wave_receipt_sha256": "f9fbfa638de7896f0360787598795ebd52ad9f982c8d35487bcb180948b7eb04",
       "import_mechanism": "HOST_WRAPPED_EVIDENCE_SEEDING_NOT_WORLD_REPOSITORY_REUSE",
       "s0_isolation": "PREDECESSOR_CONTENT_INVISIBLE_UNTIL_POST_ROUTE_ORIENTATION",
+      "authorization": "docs/DECISION-2026-08-15-V8-OVERNIGHT-WAVES.md"
+    },
+    "m04_predecessor": {
+      "predecessor_campaign_id": "pmw-live-pi-frontier-choice-14-m03-v8-official-context-2026-08-15",
+      "settlement_path": ".launch/settlements/M03.json",
+      "settlement_sha256": "38936c322c4f7b10903141637815efe08ea4d71ded5dc642c98098eded977d56",
+      "world_snapshot_ref": "snapshot/sha256/803bfcd0604ff01c9b560d9e82d6e2a9f606d6c36312418f2e95cf1193f3535a",
+      "wave_receipt_sha256": "5927692fdc75a49111c164337b85a4653a312f09320f1365113e182ee4cd9ea2",
+      "import_mechanism": "HOST_WRAPPED_EVIDENCE_SEEDING_NOT_WORLD_REPOSITORY_REUSE",
+      "s0_visibility": "SELECTION_SURFACE_OPEN_CARDS_AND_INHERITED_RECORDS_SAME_WAVE_SEALED",
       "authorization": "docs/DECISION-2026-08-15-V8-OVERNIGHT-WAVES.md"
     }
   },
@@ -317,6 +327,23 @@
       "imports_m02_world": false,
       "authorization_path": ".launch/authorizations/M03.json",
       "run_root": "runs/M03"
+    },
+    "M04": {
+      "purpose": "FOUR_LIFE_INFORMED_SELECTION_ACROSS_FOURTEEN_EXPERIMENTAL_ELIGIBLE_TARGETS_WITH_OPEN_SELECTION_SURFACE_AND_CHAINED_PREDECESSOR_EVIDENCE",
+      "life_ids": [
+        "m04-a",
+        "m04-b",
+        "m04-c",
+        "m04-d"
+      ],
+      "fixed_target_id": null,
+      "fresh_world": true,
+      "imports_c0_world": false,
+      "imports_m01_world": false,
+      "imports_m02_world": false,
+      "imports_m03_world": false,
+      "authorization_path": ".launch/authorizations/M04.json",
+      "run_root": "runs/M04"
     }
   },
   "readiness": {

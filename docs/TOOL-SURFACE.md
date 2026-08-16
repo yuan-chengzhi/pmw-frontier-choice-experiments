@@ -1,7 +1,7 @@
 # Agent tool surface
 
-Status: prepared M02 v7 launch-gated runtime contract. M01 historically used
-33 tools; M02 adds `output_read` for 34. The active context authority is the
+Status: prepared M04 v9 launch-gated runtime contract. M01 historically used
+33 tools; M02--M04 use 34 after adding `output_read`. The active context authority is the
 tracked official OpenAI model catalog plus context safety manifest v2, not a
 capacity canary. This document does not assert launch authorization.
 
@@ -14,14 +14,14 @@ current target-card ref, or verifier contract ref.
 
 | Tool family | Agent supplies | Host fills / enforces | Mathematical use |
 |---|---|---|---|
-| `portfolio_list` | cursor, bounded page size | M01: pinned neutral 14-target ID/ref/hash index, same set/card bytes for every life, plus a host-recorded deterministic rotation of only the listing start; C0: only the fixed audited degree--diameter index row | enumerate the whole eligible pool without treating source/rotated order as ranking; detailed semantics require `target_get` |
+| `portfolio_list` | cursor, bounded page size | M01--M04: pinned neutral 14-target ID/ref/hash index, same set/card bytes for every life, plus a host-recorded deterministic rotation of only the listing start; C0: only the fixed audited degree--diameter index row | enumerate the whole eligible pool without treating source/rotated order as ranking; detailed semantics require `target_get` |
 | `target_get` | target id | exact eligible target-card bytes/ref/hash, role, hard gates, claim scope and evidence tier | study statement, status caveats, success/partial criteria, risks and verifier contract; every card must be read before S0 can seal |
-| `seal_selection` | attack/abstain decision, ranked choices, alternatives, judgment, evidence refs | S0 phase, campaign/life, projection hash, barrier id; exactly one immutable ballot | make an independent research choice before seeing peers |
+| `seal_selection` | attack/abstain decision, ranked choices, alternatives, judgment, evidence refs | S0 phase, campaign/life, projection hash, barrier id; exactly one immutable ballot | make a peer-isolated informed choice after all cards and any selected predecessor evidence |
 | `read_released_ballots` | cursor, bounded page size | only the complete barrier-released ballot set and its hash | learn peer choices after—not during—S0 |
 | `commit_route` | decision, selected target id, route, uncertainty, stop condition, replication intent, peer triggers | ballot/ref, release/ref, resolved eligible target/card, initial attempt ref | keep, join or change route after peer reveal |
 | `pivot` | new target id or same-target route, reason, trigger refs, new stop condition | current/previous route and target refs, phase, snapshot; atomically changes session route state | react to overlap, negative evidence or a better opportunity |
 | `publish_update` | update kind, title, summary/body, modality, agent-local evidence label, relations, previously returned `artifact_submission_refs`, next Needs | campaign/life, current target/card, route/attempt refs, snapshot, exact artifact refs resolved from same-target artifact-submission records | checkpoint, post Need, challenge, synthesize, report a target-candidate result, auxiliary result or handoff |
-| PMW raw read/write | bounded lexical query, exact admission ref, raw content and parents | capability, snapshot authorization, limits and provenance; every write returns genuine before/after snapshot refs | preserve exploratory material that does not pretend to satisfy typed protocol state |
+| PMW raw read/write | bounded lexical query, exact admission ref, raw content and parents | in M04 S0, reads are limited to cards plus predecessor wrappers and writes are blocked; after route/orientation, capability, snapshot authorization, limits and provenance apply and every write returns genuine before/after snapshot refs | inspect the inherited mathematical situation during selection, then preserve exploratory material without pretending it satisfies typed protocol state |
 | `pmw_updates_since` | genuine prior snapshot, optional frozen upper snapshot/target filter, page bounds | genuine upper snapshot and admission-set difference | notice same-wave work during research without inventing chronology or importance |
 | PMW graph/relation | subject/ref, direction, bounds | authorized snapshot and structural Graph A view | locate ancestry, descendants, overlap and declared relations; never truth/rank |
 | `submit_artifact` | workspace-relative regular-file path, `submission_kind` (`TARGET_CANDIDATE` or `AUXILIARY`), descriptive claim kind and statement | no-follow exact-byte capture; target/verifier binding; mandatory verifier call only for target candidates; auxiliary no-verifier ceiling | submit an exact machine candidate, or preserve a proof draft, Lean lemma, program, dataset or log without confusing it with closure |
@@ -35,7 +35,7 @@ current target-card ref, or verifier contract ref.
 
 ## Tool-output retention and context projection
 
-M02 separates exact retained bytes from the small projection placed in model
+From M02 onward, the apparatus separates exact retained bytes from the small projection placed in model
 context. Projection normally happens in the `tool_result` hook, then a
 `message_end` catch-all checks the exact message immediately before session
 persistence. That second boundary covers unknown tools, invalid arguments,
@@ -112,6 +112,9 @@ not a successful research result.
 ## Canonical-envelope rules
 
 - `seal_selection` is accepted only in S0 and only once per life.
+- In M04 S0, `pmw_list`, `pmw_get`, and `pmw_search` expose only cards and
+  predecessor wrappers; these reads earn no global-orientation credit. All PMW
+  writes and all same-wave state remain blocked.
 - Ballot reads fail closed until a complete `BARRIER_RELEASE` exists.
 - Released-ballot pagination and every mutating response use genuine PMW
   snapshot refs; a ballot-set digest is never relabeled as a snapshot.
@@ -182,7 +185,7 @@ not a successful research result.
   has no independent exact preflight count endpoint. Its response hook instead
   binds `openai-codex` provider-reported usage to that request; this is post-hoc
   observation, not a pre-dispatch oracle. Generation attempts are capped at
-  516 per life (C0 516; M01 or M02 2,064 total), recorded before dispatch, and
+  516 per life (C0 516; any four-life M01--M04 wave 2,064 total), recorded before dispatch, and
   never automatically retried.
 - `pmw_updates_since` is set-difference only. PF4's public view deliberately
   omits transaction ordinals, so its rows must not be narrated as a time or

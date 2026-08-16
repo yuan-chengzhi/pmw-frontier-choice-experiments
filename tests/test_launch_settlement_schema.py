@@ -114,6 +114,11 @@ class LaunchSettlementSchemaTests(unittest.TestCase):
                 "mode": "M03_FOUR_LIFE_SEALED_CHOICE_LIVE_RESEARCH",
                 "fixed_target_id": None,
             },
+            "M04": {
+                "life_ids": ["m04-a", "m04-b", "m04-c", "m04-d"],
+                "mode": "M04_FOUR_LIFE_INFORMED_SELECTION_LIVE_RESEARCH",
+                "fixed_target_id": None,
+            },
         }
         # Every declared treatment must have exactly one conditional branch;
         # no treatment may settle through an unbound shape.

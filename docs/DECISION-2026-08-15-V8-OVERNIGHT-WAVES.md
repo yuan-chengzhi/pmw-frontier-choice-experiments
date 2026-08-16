@@ -64,3 +64,54 @@ measured account-route ceiling.
    preserved and a report is left for the owner; nothing is retried.
 5. OAuth credential validity was checked before this plan was adopted
    (expires ≈ 6 days after this record; no overnight refresh expected).
+
+## Addendum after the M03 settlement (owner rulings for M04, v9)
+
+M03 settled `SETTLED / TERMINAL_FAILURE` with two clean two-phase life
+completions and the campaign's first two `FINAL_HANDOFF` records; the two
+life failures (a 64 MiB per-file quota violation by an agent-written batch
+file, and a hard-link rejection triggered by an honest third-party autoconf
+build) are analysed in the wave evidence and repaired in v9 (hard links are
+now counted conservatively like the runtime-cache scanner; the prompts warn
+about the per-file ceiling and direct third-party builds to the runtime
+cache). Continuing the wave plan over this predecessor follows the same
+owner reasoning recorded above for M02.
+
+The owner ruled in-session (verbatim), replacing the sealed-selection design
+from M04 onward:
+
+> 我会选择B，当前没有说要做选择测试的实验
+
+> 但还是应该让agent把问题都读一遍哈
+
+> 不应该叫先读遗产在选题，应该是问题库，和PMW的当前情形共同形成了数学情况
+> 本身，你觉得是不是应该是选题的时候可以同时有读PMW的工具？
+
+Adopted interpretation: from M04 the treatment is **informed selection**.
+The problem cards and the records inherited from earlier settled waves
+jointly form the mathematical situation; during S0 the standard PMW read
+tools (`pmw_list`, `pmw_get`, `pmw_search`) are available over exactly that
+selection surface. Same-wave state remains sealed: peer ballots, routes,
+and research are invisible throughout S0. After the complete barrier releases,
+the ballot set is read through its dedicated tool before route commitment;
+generic PMW reads remain restricted to the genesis whitelist until that
+commitment, so no peer route or research leaks. The whitelist is enforced at
+both the world and tool-authority layers. The host-enforced full fourteen-card
+reading requirement is
+unchanged. The S0 budget is rebalanced to 2,400,000 ms and 64 tool calls
+(S1 13,200,000 ms; the 15,600,000 ms life total is unchanged) so the open
+selection surface is readable in practice. The selection-measurement
+comparison series (blind M02/M03 ballots) is deliberately closed: this
+campaign evaluates architecture effect, not selection behaviour.
+
+M04 continues from the archived M03 settlement
+(`38936c322c4f7b10903141637815efe08ea4d71ded5dc642c98098eded977d56`) by the
+same wrapped-evidence seeding mechanism; records that are themselves
+earlier-wave wrappers are relayed with a `relay_campaign_ids` annotation
+instead of being re-wrapped, keeping the M02 → M03 → M04 lineage flat. Two
+M03 artifact payloads exceed the 64,000-byte wrapper budget and are recorded
+in the import-index skip ledger: an 87,434-byte side-six cross-check dataset
+and a 1,104,316-byte reproducibility bundle. Their artifact-submission
+metadata remains present among the wrapped native admissions, while the raw
+payloads are not seeded; the computations remain reconstructible from the
+accompanying code and seed artifacts.

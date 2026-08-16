@@ -33,7 +33,22 @@ class PromptTests(unittest.TestCase):
         self.assertIn("Natural-language mathematics", value)
         self.assertIn("seal_selection", value)
         self.assertIn("short route\nmemo", value)
-        self.assertIn("inherited PMW\nagenda anchoring", value)
+        # Informed selection: the inherited-wave surface is readable in S0
+        # while every same-wave record stays sealed.
+        self.assertIn("records whose schema starts with\n`PMW_FRONTIER_PREDECESSOR_`", value)
+        self.assertIn(
+            "During S0 you may read that\nselection surface with `pmw_list`,"
+            " `pmw_get`, and `pmw_search`",
+            value,
+        )
+        self.assertIn("Same-wave state stays sealed", value)
+        self.assertIn("read the ballot set through its\ndedicated tool", value)
+        self.assertIn("no peer route or research until that commitment", value)
+        self.assertIn(
+            "All PMW writes remain\nunavailable until after your route commit",
+            value,
+        )
+        self.assertIn("audit before trusting", value)
         self.assertIn("need not establish the\ntarget's full literature frontier", value)
         self.assertIn("NetworkX, SymPy and python-sat", value)
         self.assertIn("exactly 14 eligible experimental targets", value)
@@ -60,7 +75,9 @@ class PromptTests(unittest.TestCase):
             ballot_set_sha256="c" * 64,
         )
         self.assertIn("4 concurrent lives", value)
-        self.assertIn("write for both current peers and long-term successors", value)
+        self.assertIn(
+            "so write\nfor both current peers and long-term successors", value
+        )
         self.assertIn("one global orientation snapshot", value)
         self.assertIn("reading its whole current public state", value)
         self.assertIn("not an end-of-session idea queue", value)
@@ -84,6 +101,13 @@ class PromptTests(unittest.TestCase):
         self.assertIn("not\nstrict activation", value)
         self.assertIn("Preserve the card's exact claim scope", value)
         self.assertIn("not a host Lean-root admission path", value)
+        self.assertIn("you already saw that\nselection surface during S0", value)
+        self.assertIn("complete\nballot set is immediately available", value)
+        self.assertIn("only after your own route\ncommit", value)
+        self.assertIn("hard 64 MiB ceiling per regular file", value)
+        self.assertIn(
+            "in your private runtime cache, not under the workspace", value
+        )
         self.assertNotIn("aim-60-first-prime", value)
         self.assertNotIn("Frankl", value)
 

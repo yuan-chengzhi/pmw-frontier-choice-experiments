@@ -67,10 +67,11 @@ S1_ACTIVE = "S1_ACTIVE"
 LIFE_FINAL = "LIFE_FINAL"
 LIFE_FAILED = "LIFE_FAILED"
 
+_SELECTION_READ_ACTIONS = frozenset({"pmw_list", "pmw_get", "pmw_search"})
 _S0_REMOTE_ACTIONS = frozenset({
     "portfolio_list", "target_get", "seal_selection",
     "web_download", "web_fetch", "web_search",
-})
+}) | _SELECTION_READ_ACTIONS
 
 _ORIENTATION_GATED_ACTIONS = frozenset({
     "long_job_start",
@@ -402,6 +403,12 @@ class FrontierToolAuthority:
             state = self._coordination[life_id]
             status = state["status"]
         if status == "ROUTE_PENDING":
+            # The problem cards and inherited-wave records form the
+            # mathematical situation a route is chosen within, so the read
+            # surface is open before commitment; _records applies the
+            # selection whitelist so no same-wave state leaks.
+            if action in _SELECTION_READ_ACTIONS:
+                return
             raise ToolBrokerError("ROUTE_NOT_COMMITTED")
         if status != "LIVE":
             raise ToolBrokerError("GLOBAL_ORIENTATION_REQUIRED")
@@ -575,7 +582,29 @@ class FrontierToolAuthority:
     def _records(
         self, life_id: str, snapshot_ref: str
     ) -> list[dict[str, object]]:
-        return self.world.pmw_records(life_id, snapshot_ref=snapshot_ref)
+        rows = self.world.pmw_records(life_id, snapshot_ref=snapshot_ref)
+        with self._coordination_lock:
+            route_pending = (
+                self._coordination[life_id]["status"] == "ROUTE_PENDING"
+            )
+        if route_pending:
+            # Belt and braces with the world-level S0 filter: after barrier
+            # release the world phase is S1, but a life that has not yet
+            # committed its route must still see only the selection surface
+            # (cards and inherited-wave records), never a faster peer's
+            # route or research.
+            rows = [
+                row
+                for row in rows
+                if type(row.get("content")) is dict
+                and (
+                    row["content"].get("schema") == "PMW_FRONTIER_TARGET_CARD_1"
+                    or str(row["content"].get("schema", "")).startswith(
+                        "PMW_FRONTIER_PREDECESSOR_"
+                    )
+                )
+            ]
+        return rows
 
     @staticmethod
     def _record_ref(row: Mapping[str, object]) -> str:
@@ -610,8 +639,10 @@ class FrontierToolAuthority:
             state = self._coordination[life_id]
             status = state["status"]
             if status == "ROUTE_PENDING":
-                raise ToolBrokerError("ROUTE_NOT_COMMITTED")
-            if status == "ROUTE_COMMITTED":
+                # Selection-surface paging: plain reads over the whitelist
+                # that _records enforces, with no orientation semantics.
+                snapshot = None
+            elif status == "ROUTE_COMMITTED":
                 if args.get("snapshot_ref") is not None or args.get("cursor") is not None:
                     raise ToolBrokerError("GLOBAL_ORIENTATION_MUST_START_CURRENT")
                 starting_orientation = True
@@ -627,7 +658,7 @@ class FrontierToolAuthority:
                 snapshot = None
         if starting_orientation:
             snapshot = self._selected_snapshot(None)
-        elif status == "LIVE":
+        elif status in {"LIVE", "ROUTE_PENDING"}:
             snapshot = self._selected_snapshot(args.get("snapshot_ref"))
         assert type(snapshot) is str
         rows = [self._record_summary(row) for row in self._records(life_id, snapshot)]

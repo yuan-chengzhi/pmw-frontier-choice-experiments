@@ -36,6 +36,11 @@ LIVE_CHURN_KEYS = frozenset({
     "churn_unresolved_paths",
     "churn_details",
 })
+# Hard-linked regular files are ordinary build-tool output, not a violation:
+# every directory entry is counted once per name and the observation is
+# reported on live rows only, never in the strict settlement shape.
+LIVE_HARDLINK_KEYS = frozenset({"hardlink_entry_count"})
+LIVE_ONLY_USAGE_KEYS = LIVE_CHURN_KEYS | LIVE_HARDLINK_KEYS
 
 
 class StatView:
@@ -227,8 +232,8 @@ class WorkspaceQuotaTests(unittest.TestCase):
                 self.assertEqual(settlement["status"], "FAILED_CLOSED")
                 self.assertIsNotNone(settlement["first_failure"])
 
-    def test_unexpected_symlink_fifo_and_hardlink_are_rejected(self) -> None:
-        for kind in ("symlink", "fifo", "hardlink"):
+    def test_unexpected_symlink_and_special_file_are_rejected(self) -> None:
+        for kind in ("symlink", "fifo"):
             with self.subTest(kind=kind), tempfile.TemporaryDirectory(
                 prefix=f"pmw-workspace-{kind}-"
             ) as raw:
@@ -238,17 +243,57 @@ class WorkspaceQuotaTests(unittest.TestCase):
                 if kind == "symlink":
                     (workspace / "escape").symlink_to(temporary)
                     expected = "UNSAFE_SYMLINK"
-                elif kind == "fifo":
+                else:
                     os.mkfifo(workspace / "pipe")
                     expected = "SPECIAL_FILE"
-                else:
-                    (workspace / "a").write_bytes(b"x")
-                    os.link(workspace / "a", workspace / "b")
-                    expected = "HARDLINK"
                 manager = self.make_manager(temporary / "audit", workspace)
                 with self.assertRaisesRegex(WorkspaceQuotaError, expected):
                     manager.audit(life_id="life-a", trigger="TEST_UNSAFE")
                 manager.close()
+
+    def test_hardlinked_regular_files_are_counted_once_per_name(self) -> None:
+        # Ordinary build tooling (autoconf, ar, install) hard-links inside an
+        # honest workspace, so a multi-link regular file is recorded, not
+        # fatal: each directory entry is charged its full size, which
+        # over-counts the shared inode in the quota's favour.
+        with tempfile.TemporaryDirectory(prefix="pmw-workspace-hardlink-") as raw:
+            temporary = Path(raw)
+            workspace = temporary / "workspace"
+            workspace.mkdir()
+            (workspace / "a").write_bytes(b"x" * 8)
+            os.link(workspace / "a", workspace / "b")
+            manager = self.make_manager(temporary / "audit", workspace)
+
+            row = manager.audit(life_id="life-a", trigger="TEST_HARDLINK")
+            usage = row["usage"]
+            self.assertEqual(row["status"], "PASS")
+            self.assertIsNone(row["failure_code"])
+            # Both names of the shared inode are observed as hard links.
+            self.assertEqual(usage["hardlink_entry_count"], 2)
+            self.assertEqual(usage["entry_count"], 2)
+            self.assertEqual(usage["regular_file_count"], 2)
+            # Conservative over-count: the 8 shared bytes are charged twice.
+            self.assertEqual(usage["total_bytes"], 16)
+            self.assertEqual(usage["largest_file_bytes"], 8)
+            self.assertEqual(usage["churn_event_count"], 0)
+            manager.assert_healthy(life_id="life-a")
+
+            # The strict settlement rescan sees the same still-hardlinked
+            # tree and passes, with the exact eight-key usage shape and no
+            # hardlink observation of its own.
+            settlement = manager.settle(life_id="life-a")
+            self.assertEqual(settlement["status"], "PASS")
+            final = settlement["latest_audit"]
+            self.assertEqual(final["trigger"], "SETTLEMENT_FINAL_RESCAN")
+            self.assertEqual(final["status"], "PASS")
+            self.assertEqual(set(final["usage"]), SETTLEMENT_USAGE_KEYS)
+            self.assertEqual(final["usage"]["total_bytes"], 16)
+            self.assertEqual(
+                settlement["audit_chain_verification"]["status"], "PASS"
+            )
+            self.assertEqual(
+                manager.close()["life_results"]["life-a"]["status"], "PASS"
+            )
 
     def test_workspace_internal_compiler_lock_symlinks_are_rejected(self) -> None:
         with tempfile.TemporaryDirectory(prefix="pmw-workspace-internal-link-") as raw:
@@ -415,8 +460,9 @@ class WorkspaceQuotaTests(unittest.TestCase):
             usage = row["usage"]
             self.assertEqual(row["status"], "PASS")
             self.assertEqual(
-                set(usage), SETTLEMENT_USAGE_KEYS | LIVE_CHURN_KEYS
+                set(usage), SETTLEMENT_USAGE_KEYS | LIVE_ONLY_USAGE_KEYS
             )
+            self.assertEqual(usage["hardlink_entry_count"], 0)
             self.assertEqual(usage["churn_event_count"], 0)
             self.assertEqual(usage["churn_unresolved_paths"], [])
             self.assertEqual(usage["churn_details"], [])
@@ -753,12 +799,10 @@ class WorkspaceQuotaTests(unittest.TestCase):
         # job rewriting scratch state while the host polls the workspace.  The
         # audits must all pass and no escalation may trigger; the per-audit
         # churn observed here is a couple of events, orders of magnitude below
-        # the degradation budget.
-        #
-        # Known red as of 2026-08-15 on APFS: an entry unlinked after
-        # scandir(3) listed it still lstats successfully, with st_nlink == 0,
-        # and the scanner rejects every st_nlink != 1 as a hard link.  See the
-        # handover note; the fix belongs in host/workspace_quota.py.
+        # the degradation budget.  (This was red on APFS while the scanner
+        # still rejected every st_nlink != 1: an entry unlinked after
+        # scandir(3) listed it lstats successfully with st_nlink == 0.  Only
+        # st_nlink > 1 is now noticed, and it is recorded rather than fatal.)
         with tempfile.TemporaryDirectory(prefix="pmw-workspace-live-churn-") as raw:
             temporary = Path(raw)
             workspace = temporary / "workspace"

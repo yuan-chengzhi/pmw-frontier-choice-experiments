@@ -27,6 +27,7 @@ from host.launch import (
     preflight_authorized_launch,
     write_authorization,
     _default_coordinator,
+    _validate_campaign_treatment,
     _inspect_authorization,
     _runtime_accounting,
     _strict_json_raw,
@@ -744,8 +745,12 @@ class FakeConfig:
             sha256=context_authority_sha,
         )
         self.maximum_output_tokens = 128_000
+        self.s0_phase_timeout_seconds = 2_400
+        self.s1_phase_timeout_seconds = 13_200
         self.life_wall_timeout_seconds = 15_600
         self.tool_call_cap = 512
+        self.s0_tool_call_cap = 64
+        self.s1_tool_call_cap = 512
         self.host_phase_prompt_cap = 2
         self.host_context_steer_cap = 2
         self.provider_request_attempt_cap = 516
@@ -1421,10 +1426,10 @@ class FakeCoordinator:
                     "phase_timings": [
                         {
                             "phase": "S0",
-                            "phase_budget_ms": 1_200_000,
+                            "phase_budget_ms": 2_400_000,
                             "life_elapsed_ms_at_start": 0,
                             "life_remaining_ms_at_start": 15_600_000,
-                            "effective_budget_ms_at_start": 1_200_000,
+                            "effective_budget_ms_at_start": 2_400_000,
                             "outcome": "COMPLETED",
                             "elapsed_ms": 1,
                             "life_elapsed_ms_at_end": 1,
@@ -1432,10 +1437,10 @@ class FakeCoordinator:
                         },
                         {
                             "phase": "S1",
-                            "phase_budget_ms": 14_400_000,
+                            "phase_budget_ms": 13_200_000,
                             "life_elapsed_ms_at_start": 2,
                             "life_remaining_ms_at_start": 15_599_998,
-                            "effective_budget_ms_at_start": 14_400_000,
+                            "effective_budget_ms_at_start": 13_200_000,
                             "outcome": "COMPLETED",
                             "elapsed_ms": 1,
                             "life_elapsed_ms_at_end": 3,
@@ -1624,6 +1629,17 @@ class FakeCoordinator:
 
 
 class LaunchBoundaryTests(unittest.TestCase):
+    def test_m04_rejects_direct_m01_world_import(self) -> None:
+        campaign_root = Path(__file__).resolve().parents[1]
+        spec = LaunchSpec.from_manifest(campaign_root, "M04")
+        manifest = json.loads((campaign_root / "campaign.json").read_bytes())
+        manifest["treatments"]["M04"]["imports_m01_world"] = True
+
+        with self.assertRaises(LaunchError) as raised:
+            _validate_campaign_treatment(spec, manifest)
+
+        self.assertEqual(raised.exception.code, "M01_M02_ISOLATION_INVALID")
+
     def test_frozen_workspace_limit_record_matches_production_producer(
         self,
     ) -> None:
@@ -1682,6 +1698,11 @@ class LaunchBoundaryTests(unittest.TestCase):
                 ).read_bytes()
             )
             assert_json_schema_instance(self, authorization, schema)
+            isolation_contract = schema["$defs"]["isolation"]
+            self.assertEqual(
+                set(isolation_contract["required"]),
+                set(isolation_contract["properties"]),
+            )
 
             receipt_contract = schema["$defs"]["verifierReceipt"]
             self.assertEqual(len(authorization["verifier_receipts"]), 14)
@@ -3824,6 +3845,39 @@ class LaunchBoundaryTests(unittest.TestCase):
             )
             self.assertFalse(spec.consumption_path.exists())
             self.assertFalse(spec.settlement_path.exists())
+
+    def test_phase_budget_config_drift_fails_before_consumption(self) -> None:
+        mutations = {
+            "s0_phase_timeout_seconds": 1_200,
+            "s1_phase_timeout_seconds": 14_400,
+            "s0_tool_call_cap": 24,
+            "s1_tool_call_cap": 511,
+        }
+        for attribute, value in mutations.items():
+            with self.subTest(attribute=attribute), tempfile.TemporaryDirectory(
+                prefix="pmw-launch-"
+            ) as raw:
+                fixture = LaunchFixture(Path(raw))
+                spec = fixture.authorize("C0")
+
+                def runtime_factory() -> FakeAssembly:
+                    assembly = FakeAssembly(fixture, spec)
+                    setattr(assembly.configs["c0-a"], attribute, value)
+                    return assembly
+
+                with self.assertRaises(LaunchError) as raised:
+                    asyncio.run(
+                        launch_authorized_treatment(
+                            spec,
+                            runtime_factory=runtime_factory,
+                        )
+                    )
+                self.assertEqual(
+                    raised.exception.code,
+                    "RUNTIME_ASSEMBLY_AUTHORIZATION_MISMATCH",
+                )
+                self.assertFalse(spec.consumption_path.exists())
+                self.assertFalse(spec.settlement_path.exists())
 
     def test_config_runtime_pin_identity_fails_before_consumption(self) -> None:
         with tempfile.TemporaryDirectory(prefix="pmw-launch-") as raw:

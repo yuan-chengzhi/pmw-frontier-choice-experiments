@@ -32,6 +32,27 @@ ROOT_REF = "root/pmw-frontier-choice/1"
 WORLD_REF = "refs/pmw/frontier-choice-world"
 
 S0 = "S0_SEALED_SELECTION"
+
+_PREDECESSOR_SCHEMAS = frozenset({
+    "PMW_FRONTIER_PREDECESSOR_RECORD_1",
+    "PMW_FRONTIER_PREDECESSOR_ARTIFACT_1",
+    "PMW_FRONTIER_PREDECESSOR_IMPORT_INDEX_1",
+})
+
+# The genesis surface readable during sealed selection: the frozen problem
+# cards plus records inherited from earlier settled waves.  Same-wave typed
+# protocol state never matches this predicate.
+def _selection_visible(row: object) -> bool:
+    if type(row) is not dict:
+        return False
+    content = row.get("content")
+    if type(content) is not dict:
+        return False
+    schema = content.get("schema")
+    return schema == "PMW_FRONTIER_TARGET_CARD_1" or (
+        type(schema) is str and schema in _PREDECESSOR_SCHEMAS
+    )
+
 RELEASING = "S0_RELEASING"
 S1 = "S1_LIVE_RESEARCH"
 FAILED_CLOSED = "FAILED_CLOSED"
@@ -1087,7 +1108,7 @@ class PortfolioWorld:
             "PMW_FRONTIER_RESEARCH_UPDATE_1",
             "PMW_FRONTIER_RAW_RESEARCH_1",
             "PMW_FRONTIER_ARTIFACT_SUBMISSION_1",
-        }
+        } | _PREDECESSOR_SCHEMAS
         _recovery_require(all(
             record_by_ref[ref].get("schema") in allowed_schemas
             for ref in ordered_refs
@@ -1146,6 +1167,21 @@ class PortfolioWorld:
         }
         _recovery_require(reconstructed_bindings == self._sealed_target_bindings)
 
+        predecessor_rows = [
+            ref for ref in ordered_refs
+            if record_by_ref[ref]["schema"] in _PREDECESSOR_SCHEMAS
+        ]
+        # Imported evidence is immutable host-authored genesis material.  It
+        # follows the freshly seeded cards contiguously and can never be
+        # inserted among same-wave ballots, routes, or research.
+        _recovery_require(
+            ordered_refs[:len(target_rows) + len(predecessor_rows)]
+            == [*target_rows, *predecessor_rows]
+        )
+        for ref in predecessor_rows:
+            _recovery_require(admission_by_ref[ref]["parent_refs"] == [])
+            self._require_recovery_actor(admission_by_ref[ref], "host")
+
         # Establish record ownership before validating route triggers and
         # cross-target relations.
         for ref in ordered_refs:
@@ -1154,6 +1190,16 @@ class PortfolioWorld:
             target_id: str | None
             if schema == "PMW_FRONTIER_TARGET_CARD_1":
                 target_id = content["target_id"]
+            elif schema in _PREDECESSOR_SCHEMAS:
+                raw_target = content.get("predecessor_target_id")
+                _recovery_require(
+                    raw_target is None
+                    or (
+                        type(raw_target) is str
+                        and raw_target in self._target_cards
+                    )
+                )
+                target_id = raw_target
             elif schema in {
                 "PMW_FRONTIER_SELECTION_BALLOT_1",
                 "PMW_FRONTIER_BALLOT_BARRIER_RELEASE_1",
@@ -1256,13 +1302,14 @@ class PortfolioWorld:
                 and set(self._ballot_refs) <= life_set
             )
         if world_ballots:
-            last_target_ordinal = max(
+            last_genesis_ordinal = max(
                 ordinal_by_ref[ref]
                 for ref, value in self._record_by_ref.items()
                 if value["schema"] == "PMW_FRONTIER_TARGET_CARD_1"
+                or value["schema"] in _PREDECESSOR_SCHEMAS
             )
             _recovery_require(all(
-                ordinal_by_ref[ref] > last_target_ordinal
+                ordinal_by_ref[ref] > last_genesis_ordinal
                 for ref in world_ballots.values()
             ))
 
@@ -2681,12 +2728,33 @@ class PortfolioWorld:
     def pmw_records(
         self, life_id: str, *, snapshot_ref: str | None = None
     ) -> list[dict[str, object]]:
-        """Agent-visible exact public records at one snapshot after release."""
+        """Agent-visible exact public records at one snapshot.
+
+        During sealed selection the problem cards and the records inherited
+        from earlier settled waves are part of the mathematical situation an
+        agent chooses within, so they are readable; every same-wave protocol
+        record stays invisible until the reader has committed its own route.
+        """
 
         with self._lock:
             self._require_life(life_id)
+            if self._phase == S0:
+                rows = self._derived_records(snapshot_ref=snapshot_ref)
+                return [
+                    row for row in rows if _selection_visible(row)
+                ]
+            # A partial barrier release or a latched world is audit-only.
+            # Do not let opening the informed-selection surface weaken the
+            # existing fail-closed rule for either state.
             self._require_s1()
-            return self._derived_records(snapshot_ref=snapshot_ref)
+            rows = self._derived_records(snapshot_ref=snapshot_ref)
+            if life_id not in self._current_route:
+                # The global barrier may release while this life is still
+                # choosing its S1 route.  Keep the world-level read API on the
+                # same genesis whitelist as the tool authority until this
+                # reader commits; released ballots use their dedicated API.
+                return [row for row in rows if _selection_visible(row)]
+            return rows
 
     def host_records(self) -> list[dict[str, object]]:
         """Host-only audit surface used by zero-model tests and settlement."""

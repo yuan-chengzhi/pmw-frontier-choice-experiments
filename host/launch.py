@@ -1,4 +1,4 @@
-"""One-shot authorization, launch, and settlement boundary for C0/M01/M02.
+"""One-shot authorization, launch, and settlement boundary for C0/M01--M04.
 
 Nothing in this module performs provider or network I/O while an authorization
 is built or inspected.  A charged action is reachable only through
@@ -6,10 +6,11 @@ is built or inspected.  A charged action is reachable only through
 owner-held billing consent, immutable authorization receipt, dormant runtime
 assembly, and exclusive consumption marker all agree.
 
-The C0, M01, and M02 authorities are deliberately separate. C0 is a fixed-target
-apparatus canary and cannot seed either research treatment. M01 and M02 use the
-neutral full-portfolio coordinator; M02 starts a fresh world and does not import
-the settlement-unbound M01 runtime world.
+Every treatment authority is deliberately separate. C0 is a fixed-target
+apparatus canary and cannot seed a research treatment. M01--M04 use the full
+portfolio coordinator; M02 starts fresh because M01 lacked a settled snapshot,
+while M03/M04 create fresh worlds with explicitly hash-bound wrapped evidence
+from their settled predecessors rather than importing a world repository.
 """
 
 from __future__ import annotations
@@ -44,9 +45,7 @@ from host.coordinator import FixedTargetCoordinator, TwoPhaseCoordinator
 from host.predecessor_import import (
     ARTIFACT_SCHEMA as PREDECESSOR_ARTIFACT_SCHEMA,
     INDEX_SCHEMA as PREDECESSOR_INDEX_SCHEMA,
-    PREDECESSOR_CAMPAIGN_ID,
-    PREDECESSOR_SETTLEMENT_PATH,
-    PREDECESSOR_SETTLEMENT_SHA256,
+    PREDECESSORS,
     RECORD_SCHEMA as PREDECESSOR_RECORD_SCHEMA,
     PredecessorImportError,
     load_predecessor_import,
@@ -149,7 +148,8 @@ FROZEN_RUNTIME_CACHE_LIMIT_RECORD = {
     "symlink_semantics": "UNTRUSTED_EPHEMERAL_CACHE_LINKS_RECORDED_NOT_FOLLOWED",
     "churn_semantics": "NOFOLLOW_FD_BOUND_BOUNDED_RETRY_CONSERVATIVE_ACCOUNTING",
 }
-FROZEN_PHASE_WALL_MS = {"S0": 1_200_000, "S1": 14_400_000}
+FROZEN_PHASE_WALL_MS = {"S0": 2_400_000, "S1": 13_200_000}
+FROZEN_PHASE_TOOL_CALL_CAPS = {"S0": 64, "S1": 512}
 FROZEN_HOST_PHASE_PROMPTS_PER_LIFE = FROZEN_LIMITS["host_phase_prompts"]
 FROZEN_HOST_CONTEXT_STEERS_PER_LIFE = FROZEN_LIMITS["host_context_steers"]
 FROZEN_PROVIDER_REQUEST_ATTEMPTS_PER_LIFE = FROZEN_LIMITS[
@@ -261,6 +261,14 @@ TREATMENT_CONTRACTS: dict[str, dict[str, object]] = {
         "fixed_target_id": None,
         "authorization_path": ".launch/authorizations/M03.json",
         "run_root": "runs/M03",
+    },
+    "M04": {
+        "mode": "M04_FOUR_LIFE_INFORMED_SELECTION_LIVE_RESEARCH",
+        "purpose": "FOUR_LIFE_INFORMED_SELECTION_ACROSS_FOURTEEN_EXPERIMENTAL_ELIGIBLE_TARGETS_WITH_OPEN_SELECTION_SURFACE_AND_CHAINED_PREDECESSOR_EVIDENCE",
+        "life_ids": ("m04-a", "m04-b", "m04-c", "m04-d"),
+        "fixed_target_id": None,
+        "authorization_path": ".launch/authorizations/M04.json",
+        "run_root": "runs/M04",
     },
 }
 WAVE_RECEIPT_FIELDS = frozenset({
@@ -852,28 +860,34 @@ def _validate_campaign_treatment(
     else:
         if row.get("imports_c0_world") is not False:
             _fail("C0_M01_ISOLATION_INVALID")
-        if spec.treatment in {"M02", "M03"} and (
+        if spec.treatment in {"M02", "M03", "M04"} and (
             row.get("imports_m01_world") is not False
         ):
             _fail("M01_M02_ISOLATION_INVALID")
-        if spec.treatment == "M03":
-            # M03 does not import the M02 world repository; it seeds
-            # explicitly wrapped predecessor evidence under the owner-held
-            # lineage block validated below.
-            if row.get("imports_m02_world") is not False:
-                _fail("M02_M03_ISOLATION_INVALID")
-            block = lineage.get("m03_predecessor")
+        if spec.treatment == "M03" and row.get("imports_m02_world") is not False:
+            _fail("M02_M03_ISOLATION_INVALID")
+        if spec.treatment == "M04" and (
+            row.get("imports_m02_world") is not False
+            or row.get("imports_m03_world") is not False
+        ):
+            _fail("M03_M04_ISOLATION_INVALID")
+        if spec.treatment in PREDECESSORS:
+            # Continuation treatments never import a predecessor world
+            # repository; they seed explicitly wrapped predecessor evidence
+            # under the owner-held lineage block validated here.
+            pins = PREDECESSORS[spec.treatment]
+            block = lineage.get(f"{spec.treatment.lower()}_predecessor")
             if (
                 type(block) is not dict
                 or block.get("predecessor_campaign_id")
-                != PREDECESSOR_CAMPAIGN_ID
-                or block.get("settlement_path") != PREDECESSOR_SETTLEMENT_PATH
+                != pins["campaign_id"]
+                or block.get("settlement_path") != pins["settlement_path"]
                 or block.get("settlement_sha256")
-                != PREDECESSOR_SETTLEMENT_SHA256
+                != pins["settlement_sha256"]
                 or block.get("import_mechanism")
                 != "HOST_WRAPPED_EVIDENCE_SEEDING_NOT_WORLD_REPOSITORY_REUSE"
             ):
-                _fail("M03_PREDECESSOR_LINEAGE_INVALID")
+                _fail("PREDECESSOR_LINEAGE_INVALID", spec.treatment)
     if not (
         lineage.get("new_campaign") is True
         and lineage.get("frankl_campaign_continuation") is False
@@ -1703,6 +1717,10 @@ def _derive_boundary(spec: LaunchSpec) -> AuthorizationBoundary:
         "m03_imports_c0_world": False,
         "m03_imports_m01_world": False,
         "m03_imports_m02_world": False,
+        "m04_imports_c0_world": False,
+        "m04_imports_m01_world": False,
+        "m04_imports_m02_world": False,
+        "m04_imports_m03_world": False,
     }
     source = projection["source"]
     assert type(source) is dict
@@ -2195,6 +2213,10 @@ def _validate_assembly(
                 != boundary.budget["maximum_provider_request_attempts_per_life"]
                 or config.tool_call_cap
                 != boundary.budget["maximum_tool_calls_per_life"]
+                or type(config.s0_tool_call_cap) is not int
+                or config.s0_tool_call_cap != FROZEN_PHASE_TOOL_CALL_CAPS["S0"]
+                or type(config.s1_tool_call_cap) is not int
+                or config.s1_tool_call_cap != FROZEN_PHASE_TOOL_CALL_CAPS["S1"]
                 or getattr(config, "workspace_quota", None)
                 is not assembly.workspace_quota
                 or getattr(config, "runtime_cache_quota", None)
@@ -2203,6 +2225,12 @@ def _validate_assembly(
                 or type(config.life_wall_timeout_seconds) not in {int, float}
                 or int(round(config.life_wall_timeout_seconds * 1_000))
                 != boundary.budget["maximum_wall_ms_per_life"]
+                or type(config.s0_phase_timeout_seconds) not in {int, float}
+                or int(round(config.s0_phase_timeout_seconds * 1_000))
+                != FROZEN_PHASE_WALL_MS["S0"]
+                or type(config.s1_phase_timeout_seconds) not in {int, float}
+                or int(round(config.s1_phase_timeout_seconds * 1_000))
+                != FROZEN_PHASE_WALL_MS["S1"]
                 or tuple(pin.path.name for pin in config.extensions)
                 != ("context-status.ts", "frontier-tools.ts", "lean-tools.ts")
                 or not isinstance(config.environment_overlay, Mapping)
@@ -2321,10 +2349,12 @@ def _validate_assembly(
             else full_projection_targets
         )
         expected_predecessor: list[Mapping[str, object]] = []
-        if spec.treatment == "M03":
+        if spec.treatment in PREDECESSORS:
             try:
                 expected_predecessor = list(
-                    load_predecessor_import(campaign_pin.root)["records"]
+                    load_predecessor_import(
+                        campaign_pin.root, spec.treatment
+                    )["records"]
                 )
             except PredecessorImportError as exc:
                 _fail("PREDECESSOR_IMPORT_INVALID", exc.code)

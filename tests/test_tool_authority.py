@@ -20,6 +20,7 @@ from tests.test_portfolio_world import (
     update,
     verifier_result,
 )
+from tests.test_predecessor_import import predecessor_fixture_records
 
 
 class FakeArtifacts:
@@ -228,9 +229,30 @@ class ToolAuthorityTests(unittest.TestCase):
                 self.assertEqual(len(raw_schema), contract["source_bytes"])
                 self.assertEqual(json.loads(raw_schema), contract["schema"])
 
-    def test_pmw_is_barred_in_s0_then_searchable_and_navigable_in_s1(self) -> None:
-        with self.assertRaisesRegex(ToolBrokerError, "BARRIER_NOT_RELEASED"):
-            self.a["pmw_list"]("life-a", {})
+    def test_pmw_selection_reads_open_before_route_then_navigable_in_s1(self) -> None:
+        # v9 informed selection is a real S0 capability, not a read delayed
+        # until after the sealed ballot.  With no predecessor this surface is
+        # exactly the frozen cards.
+        s0_selection = self.a["pmw_list"]("life-a", {})
+        self.assertEqual(
+            {row["schema"] for row in s0_selection["items"]},
+            {"PMW_FRONTIER_TARGET_CARD_1"},
+        )
+        self.assertEqual(s0_selection["total"], len(target_cards()))
+        s0_found = self.a["pmw_search"](
+            "life-a", {"query": "target-1", "limit": 8}
+        )
+        self.assertEqual(
+            {row["schema"] for row in s0_found["matches"]},
+            {"PMW_FRONTIER_TARGET_CARD_1"},
+        )
+        card_ref = s0_selection["items"][0]["admission_ref"]
+        self.assertEqual(
+            self.a["pmw_get"]("life-a", {"admission_ref": card_ref})[
+                "record"
+            ]["admission"]["admission_ref"],
+            card_ref,
+        )
         self.review_s0_portfolio("life-a", self.a)
         self.review_s0_portfolio("life-b", self.b)
         self.a["seal_selection"]("life-a", ballot("target-1"))
@@ -238,10 +260,22 @@ class ToolAuthorityTests(unittest.TestCase):
         self.phase_gate.s0_settled("life-a")
         self.phase_gate.s0_settled("life-b")
         self.phase_gate.release_s1()
-        with self.assertRaisesRegex(ToolBrokerError, "ROUTE_NOT_COMMITTED"):
-            self.a["pmw_list"]("life-a", {})
-        with self.assertRaisesRegex(ToolBrokerError, "ROUTE_NOT_COMMITTED"):
-            self.a["pmw_search"]("life-a", {"query": "peer", "limit": 8})
+        # Before its own route commit a life reads only the selection
+        # surface: the frozen cards here, since this world inherits no
+        # predecessor wave.  Peer ballots and the barrier release exist in
+        # the world and stay invisible.
+        selection = self.a["pmw_list"]("life-a", {})
+        self.assertEqual(
+            {row["schema"] for row in selection["items"]},
+            {"PMW_FRONTIER_TARGET_CARD_1"},
+        )
+        self.assertEqual(selection["total"], len(target_cards()))
+        self.assertLess(selection["total"], len(self.world.host_records()))
+        found = self.a["pmw_search"]("life-a", {"query": "target-1", "limit": 8})
+        self.assertEqual(
+            {row["schema"] for row in found["matches"]},
+            {"PMW_FRONTIER_TARGET_CARD_1"},
+        )
         with self.assertRaisesRegex(ToolBrokerError, "ROUTE_NOT_COMMITTED"):
             self.a["publish_update"]("life-a", update())
         self.a["read_released_ballots"]("life-a", {})
@@ -267,6 +301,171 @@ class ToolAuthorityTests(unittest.TestCase):
             "life-b", {"subject_ref": admitted["admission_ref"], "maximum_depth": 4}
         )
         self.assertGreaterEqual(ancestors["total"], 2)
+
+    def test_route_pending_selection_reads_leave_orientation_untouched(self) -> None:
+        # An informed-selection world: inherited-wave evidence plus the
+        # frozen cards is the whole read surface until a life commits its
+        # own route, and reading it earns no orientation credit.
+        root = Path(self.temporary.name)
+        world = PortfolioWorld(
+            root=root / "informed-world",
+            campaign_id="frontier-informed-authority-test",
+            projection_sha256="c" * 64,
+            life_ids=("life-a", "life-b"),
+            active_target_cards=target_cards(),
+            predecessor_records=predecessor_fixture_records(),
+        )
+        gate = LifeToolGate(("life-a", "life-b"))
+        authority = FrontierToolAuthority(
+            world=world,
+            artifacts=FakeArtifacts(root / "informed-captured.bin"),
+            verifiers=FakeVerifiers(),
+            safe_web=FakeWeb(),
+            long_jobs=FakeJobs(),
+            phase_gate=gate,
+        )
+        a = authority.handlers_for("life-a")
+        b = authority.handlers_for("life-b")
+
+        # The inherited mathematical situation is already visible while S0
+        # is active, before either life seals its ballot.
+        s0 = a["pmw_list"]("life-a", {"limit": 64})
+        self.assertEqual(
+            sorted(row["schema"] for row in s0["items"]),
+            sorted(
+                ["PMW_FRONTIER_TARGET_CARD_1"] * len(target_cards())
+                + [
+                    str(record["schema"])
+                    for record in predecessor_fixture_records()
+                ]
+            ),
+        )
+        inherited_s0 = a["pmw_search"](
+            "life-a", {"query": "fixture-predecessor", "limit": 16}
+        )
+        self.assertTrue(inherited_s0["matches"])
+
+        self.review_s0_portfolio("life-a", a)
+        self.review_s0_portfolio("life-b", b)
+        a["seal_selection"]("life-a", ballot("target-1"))
+        b["seal_selection"]("life-b", ballot("target-2"))
+        for life_id in ("life-a", "life-b"):
+            gate.s0_settled(life_id)
+        gate.release_s1()
+
+        # Plain paging, including a cursor, over the whitelist only.
+        first = a["pmw_list"]("life-a", {"limit": 2})
+        self.assertEqual(first["orientation_status"], "ROUTE_PENDING")
+        self.assertIsNone(first["last_fully_read_snapshot_ref"])
+        self.assertIsNotNone(first["next_cursor"])
+        observed = list(first["items"])
+        cursor = first["next_cursor"]
+        while cursor is not None:
+            page = a["pmw_list"]("life-a", {
+                "snapshot_ref": first["snapshot_ref"],
+                "cursor": cursor,
+                "limit": 2,
+            })
+            observed.extend(page["items"])
+            cursor = page["next_cursor"]
+        schemas = sorted(row["schema"] for row in observed)
+        self.assertEqual(
+            schemas,
+            sorted(
+                ["PMW_FRONTIER_TARGET_CARD_1"] * len(target_cards())
+                + [
+                    str(record["schema"])
+                    for record in predecessor_fixture_records()
+                ]
+            ),
+        )
+        self.assertEqual(len(observed), first["total"])
+        # Peer ballots and the barrier release are in the world already.
+        host_schemas = [
+            row["content"].get("schema")
+            for row in world.host_records()
+            if type(row.get("content")) is dict
+        ]
+        self.assertIn("PMW_FRONTIER_SELECTION_BALLOT_1", host_schemas)
+        self.assertNotIn(
+            "PMW_FRONTIER_SELECTION_BALLOT_1",
+            [row["schema"] for row in observed],
+        )
+
+        # Exact read and literal search see the same whitelist.
+        card_ref = observed[0]["admission_ref"]
+        exact = a["pmw_get"]("life-a", {"admission_ref": card_ref})
+        self.assertEqual(exact["record"]["admission"]["admission_ref"], card_ref)
+        ballot_ref = next(
+            row["admission"]["admission_ref"]
+            for row in world.host_records()
+            if type(row.get("content")) is dict
+            and row["content"].get("schema") == "PMW_FRONTIER_SELECTION_BALLOT_1"
+        )
+        with self.assertRaisesRegex(ToolBrokerError, "UNKNOWN_ADMISSION_REF"):
+            a["pmw_get"]("life-a", {"admission_ref": ballot_ref})
+        inherited = a["pmw_search"](
+            "life-a", {"query": "fixture-predecessor", "limit": 16}
+        )
+        self.assertTrue(inherited["matches"])
+        self.assertTrue(
+            all(
+                str(row["schema"]).startswith("PMW_FRONTIER_PREDECESSOR_")
+                for row in inherited["matches"]
+            )
+        )
+
+        # Everything else still waits for the route commit.
+        for action, arguments in (
+            ("pmw_updates_since", {"since_snapshot_ref": first["snapshot_ref"]}),
+            ("pmw_graph_children", {"subject_ref": card_ref}),
+            ("pmw_graph_ancestors", {"subject_ref": card_ref}),
+            ("pmw_graph_descendants", {"subject_ref": card_ref}),
+            ("pmw_query_relations", {"subject_ref": card_ref}),
+            ("pmw_propose", {"content": "raw", "parent_refs": []}),
+            ("publish_update", update()),
+            ("submit_artifact", {"path": "candidate.txt"}),
+            ("pivot", {}),
+        ):
+            with self.subTest(action=action), self.assertRaisesRegex(
+                ToolBrokerError, "ROUTE_NOT_COMMITTED"
+            ):
+                a[action]("life-a", arguments)
+
+        # No orientation credit was earned by any of the reads above.
+        row = authority.coordination_summary()["life_results"]["life-a"]
+        self.assertEqual(row["status"], "ROUTE_PENDING")
+        self.assertEqual(row["orientation_page_count"], 0)
+        self.assertEqual(row["orientation_record_count"], 0)
+        self.assertIsNone(row["orientation_snapshot_ref"])
+        self.assertIsNone(row["last_fully_read_snapshot_ref"])
+
+        a["read_released_ballots"]("life-a", {})
+        a["commit_route"]("life-a", route("target-1"))
+        # Selection reads are ROUTE_PENDING-only: after the commit the
+        # ordinary global-orientation contract applies unchanged.
+        with self.assertRaisesRegex(ToolBrokerError, "GLOBAL_ORIENTATION_REQUIRED"):
+            a["pmw_get"]("life-a", {"admission_ref": card_ref})
+        with self.assertRaisesRegex(ToolBrokerError, "GLOBAL_ORIENTATION_REQUIRED"):
+            a["pmw_search"]("life-a", {"query": "fixture", "limit": 8})
+        with self.assertRaisesRegex(
+            ToolBrokerError, "GLOBAL_ORIENTATION_MUST_START_CURRENT"
+        ):
+            a["pmw_list"]("life-a", {
+                "snapshot_ref": first["snapshot_ref"],
+                "cursor": first["next_cursor"],
+                "limit": 2,
+            })
+        started = a["pmw_list"]("life-a", {"limit": 2})
+        self.assertEqual(started["orientation_status"], "ORIENTATION_IN_PROGRESS")
+        self.assertEqual(
+            authority.coordination_summary()["life_results"]["life-a"][
+                "orientation_page_count"
+            ],
+            1,
+        )
+        # Orientation is over the full post-commit world, not the whitelist.
+        self.assertGreater(started["total"], first["total"])
 
     def test_writes_return_real_snapshots_and_delta_poll_is_set_based(self) -> None:
         self.release_and_route()

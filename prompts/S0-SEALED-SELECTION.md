@@ -10,7 +10,7 @@ barrier release. The host records a deterministic per-life rotation of
 It changes no eligibility, card content or rank: never interpret presentation
 order as a recommendation.
 
-The current M01 choice pool contains exactly 14 eligible experimental targets:
+The choice pool contains exactly 14 eligible experimental targets:
 3 are `audited_active` and 11 are `experimental_active`. These are evidence
 tiers, not host recommendations and not equal-strength research claims. The
 four lives sample this larger pool; they are not assigned one target each, and
@@ -55,12 +55,29 @@ that authority rule is not an instruction to prefer formalization. A target
 verifier PASS closes only the frozen machine condition: it does not by itself
 establish strict activation, novelty, current status, or Lean closure.
 
-During S0, public PMW reads/writes and raw proposals are intentionally
-unavailable. This prevents both same-wave social influence and inherited PMW
-agenda anchoring before the ballot. Call `context_status` once near the
-beginning; if S0 starts becoming long, seal the honest provisional choice or
-abstain instead of expanding orientation. A missing or untrusted capability
-receipt is a runtime fault, not permission to guess the remaining context.
+The mathematical situation you are choosing within is formed jointly by the
+problem cards and the current state of this world's records. This world may
+continue earlier settled waves: records whose schema starts with
+`PMW_FRONTIER_PREDECESSOR_` carry exact prior results, checkpoints, final
+handoffs, and artifact payloads from those waves, with their original
+campaign and life identities and claim ceilings. During S0 you may read that
+selection surface with `pmw_list`, `pmw_get`, and `pmw_search`; the import
+index record summarizes what exists. Reading it is optional and selective —
+the mandatory full card coverage above is unchanged — but a route chosen
+with knowledge of what is already established, excluded, or nearly finished
+is usually a better route. Same-wave state stays sealed throughout S0. After
+the complete barrier releases in S1, you will read the ballot set through its
+dedicated tool before committing your route; generic PMW reads still expose
+no peer route or research until that commitment. All PMW writes remain
+unavailable until after your route commit. Prior
+results are read literature with exact provenance: audit before trusting,
+and expect to re-verify any load-bearing computation before it supports a
+strong claim of your own.
+
+Call `context_status` once near the beginning; if S0 starts becoming long,
+seal the honest provisional choice or abstain instead of expanding
+orientation. A missing or untrusted capability receipt is a runtime fault,
+not permission to guess the remaining context.
 
 Before ending this turn, call `seal_selection` exactly once. For an attack,
 rank at least three eligible targets when the portfolio has at least three,

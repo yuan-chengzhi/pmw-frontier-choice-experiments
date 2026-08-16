@@ -6,8 +6,11 @@ workspace symlinks: the only permitted links are the frozen read-only Lean
 package links created by :mod:`host.workspaces`.
 
 The scanner uses directory-relative ``open``/``stat`` operations with
-``O_NOFOLLOW``.  A mount crossing, special file, unexpected hard link, or
-policy-violating symlink is an audit failure and latches the life closed.
+``O_NOFOLLOW``.  A mount crossing, special file, or policy-violating symlink
+is an audit failure and latches the life closed.  Hard-linked regular files
+are ordinary build-tool output; every directory entry is counted once per
+name (a conservative over-count for multi-link inodes) and the observation
+is recorded in live usage rather than failing.
 A live research workspace legitimately churns while compute jobs rewrite
 scratch state, so during live audits a bounded number of transient namespace
 races (an entry vanishing or being replaced between ``scandir`` and
@@ -380,6 +383,7 @@ class WorkspaceQuotaManager:
             "symlinks": 0,
             "largest_file_bytes": 0,
             "largest_file_path": None,
+            "hardlink_entries": 0,
         }
         seen_frozen_symlinks: set[str] = set()
         churn_events = 0
@@ -389,8 +393,16 @@ class WorkspaceQuotaManager:
         digest = hashlib.sha256(b"PMW_FRONTIER_WORKSPACE_TREE_1\0")
 
         def usage() -> dict[str, object]:
-            selected = self._usage(tree_digest=digest, **totals)
+            selected = self._usage(
+                tree_digest=digest,
+                **{
+                    key: value
+                    for key, value in totals.items()
+                    if key != "hardlink_entries"
+                },
+            )
             if not strict:
+                selected["hardlink_entry_count"] = totals["hardlink_entries"]
                 selected["churn_event_count"] = churn_events
                 selected["churn_unresolved_paths"] = sorted(
                     unresolved_paths
@@ -519,13 +531,18 @@ class WorkspaceQuotaManager:
                         os.close(child_fd)
                 elif kind == stat.S_IFREG:
                     totals["regular_files"] += 1
-                    # Only more-than-one link is a hard-link violation.  An
+                    # Ordinary build tooling (autoconf, ar, install) creates
+                    # hard links inside honest workspaces — M03 lost a life
+                    # to lrcalc's configure.  Mirror the runtime-cache
+                    # scanner: count every directory entry's size once per
+                    # name (a conservative over-count for multi-link inodes)
+                    # and record the observation instead of failing.  An
                     # entry unlinked between scandir(3) and lstat(2) reports
-                    # zero links on APFS; it then falls through to the open
+                    # zero links on APFS; it falls through to the open
                     # attempt, whose ENOENT lands in the unresolved-churn
                     # path with conservative accounting.
                     if metadata.st_nlink > 1:
-                        fail("WORKSPACE_HARDLINK_REJECTED", relative)
+                        totals["hardlink_entries"] += 1
                     file_flags = (
                         os.O_RDONLY
                         | getattr(os, "O_CLOEXEC", 0)

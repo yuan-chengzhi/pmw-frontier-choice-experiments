@@ -32,7 +32,10 @@ from host.launch import (  # noqa: E402
     write_authorization,
 )
 from host.pi_session import FilePin, sha256_file, sha256_tree  # noqa: E402
-from host.predecessor_import import load_predecessor_import  # noqa: E402
+from host.predecessor_import import (  # noqa: E402
+    PREDECESSORS,
+    load_predecessor_import,
+)
 from host.runtime_setup import (  # noqa: E402
     GitSourcePin,
     PiRuntimeInputs,
@@ -125,9 +128,9 @@ def _runtime_factory(spec: LaunchSpec):
     os.chmod(spec.run_root.parent, 0o700)
     context_safety = _pin(spec.context_safety_path, owner_only=False)
     predecessor_records = None
-    if spec.treatment == "M03":
+    if spec.treatment in PREDECESSORS:
         predecessor_records = tuple(
-            load_predecessor_import(ROOT)["records"]
+            load_predecessor_import(ROOT, spec.treatment)["records"]
         )
     runtime_spec = RuntimeSetupSpec(
         campaign=GitSourcePin(ROOT.resolve(strict=True), preflight["campaign_git_head"]),
@@ -159,7 +162,7 @@ def main(argv: list[str] | None = None) -> int:
     subparsers = parser.add_subparsers(dest="command", required=True)
     for name in ("consent-template", "authorize", "preflight", "run"):
         child = subparsers.add_parser(name)
-        child.add_argument("treatment", choices=("C0", "M01", "M02", "M03"))
+        child.add_argument("treatment", choices=("C0", "M01", "M02", "M03", "M04"))
         if name == "authorize":
             child.add_argument("--write", action="store_true")
         if name == "run":

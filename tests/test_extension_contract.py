@@ -625,6 +625,9 @@ await agent.prompt("run the two fixture tools");
 process.stdout.write(JSON.stringify({
   extensionOrder: loaded.extensions.map((extension) => extension.path),
   tools: [...tools.keys()].sort(),
+  toolDescriptions: Object.fromEntries(
+    [...tools.entries()].map(([name, value]) => [name, value.definition.description]),
+  ),
   commands: [...commands.keys()].sort(),
   tokenFdClosed,
   publishChecks: {
@@ -739,6 +742,15 @@ process.stdout.write(JSON.stringify({
             [str(CONTEXT_EXTENSION), str(EXTENSION), str(LEAN_EXTENSION)],
         )
         self.assertEqual(result["tools"], sorted(EXPECTED_TOOLS))
+        descriptions = result["toolDescriptions"]
+        self.assertIn("S0 route memo informed", descriptions["seal_selection"])
+        self.assertIn("predecessor-wave evidence", descriptions["seal_selection"])
+        self.assertIn("During S0 informed selection", descriptions["pmw_list"])
+        self.assertIn("earn no global-orientation credit", descriptions["pmw_list"])
+        self.assertIn("During S0 this is restricted", descriptions["pmw_get"])
+        self.assertIn("During S0 this is restricted", descriptions["pmw_search"])
+        for name in ("seal_selection", "pmw_list", "pmw_get", "pmw_search"):
+            self.assertIn("same-wave", descriptions[name])
         self.assertEqual(
             set(result["commands"]),
             {"frontier-extension-probe", "context-status-probe", "lean-tools-probe"},

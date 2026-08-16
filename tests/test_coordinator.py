@@ -95,7 +95,7 @@ class FakePersistentLife:
                         "outcome": "COMPLETED",
                         "failure_code": None,
                     }
-                    for phase, budget in (("S0", 1_200_000), ("S1", 14_400_000))
+                    for phase, budget in (("S0", 2_400_000), ("S1", 13_200_000))
                 ],
             },
         })

@@ -1,10 +1,10 @@
-# PMW Frontier Choice M03 v8 (official-context account OAuth)
+# PMW Frontier Choice M04 v9 (official-context account OAuth)
 
 This is the launch-gated campaign for a real multi-problem mathematical
-research experiment. Four persistent Pi research lives will independently
-choose from a frozen 14-target experimental `agent-math-frontier` portfolio
-behind a sealed S0 barrier, then coordinate through a fresh live PMW during
-S1. The pool contains 3 independently audited active targets and 11 explicitly
+research experiment. Four persistent Pi research lives will make peer-isolated
+informed selections from a frozen 14-target experimental `agent-math-frontier`
+portfolio behind a sealed S0 barrier, then coordinate through a fresh live PMW
+during S1. The pool contains 3 independently audited active targets and 11 explicitly
 unaudited experimental-active targets; those two evidence tiers are never
 collapsed in settlement or reporting.
 
@@ -13,6 +13,29 @@ world state, artifact, route, summary, authorization, or evidence. The Frankl
 repository is pinned only as a runtime-engineering reference.
 
 ## Current status
+
+M03 v8 ran on 2026-08-15 and settled `SETTLED / TERMINAL_FAILURE` at the
+wave level while producing the campaign's first two clean two-phase life
+completions and first two `FINAL_HANDOFF` records; its exact side-six and
+side-seven stretched-LR census results are archived in the M03 world and
+settlement. The two life failures (an agent-written 74 MiB batch file
+against the 64 MiB per-file ceiling, and a hard-link rejection triggered by
+an honest autoconf build) drive the v9 apparatus revision: workspace hard
+links are now counted conservatively like the runtime-cache scanner, and
+the prompts carry the two workspace practicalities. v9 also replaces sealed
+selection with owner-ruled **informed selection** from M04 onward: the
+problem cards and inherited-wave records form the mathematical situation,
+S0 exposes them through the standard PMW read tools over a genesis
+whitelist (same-wave state stays sealed until route commitment), the
+enforced fourteen-card reading is unchanged, and the S0 budget is
+rebalanced to 2,400,000 ms / 64 tool calls (S1 13,200,000 ms). M04
+continues the M02 → M03 evidence chain by wrapped seeding with relay
+annotations. See
+[docs/DECISION-2026-08-15-V8-OVERNIGHT-WAVES.md](docs/DECISION-2026-08-15-V8-OVERNIGHT-WAVES.md)
+for the owner rulings and
+[docs/M02-POSTMORTEM-AND-V8-FIXES.md](docs/M02-POSTMORTEM-AND-V8-FIXES.md)
+for the prior wave analysis.
+
 
 M02 v7 was launched once on 2026-08-15 and ended `SETTLED / TERMINAL_FAILURE`:
 three lives were latched by transient workspace scan races on their own
@@ -23,9 +46,11 @@ workspace audits with recorded churn evidence, immediate emergency stop on
 every terminal phase failure plus a latch watchdog, and
 enforcement-time stamps in failed phase timings — are in
 [docs/M02-POSTMORTEM-AND-V8-FIXES.md](docs/M02-POSTMORTEM-AND-V8-FIXES.md).
-The prepared treatment is now `M03` on the v8 apparatus; the archived
-`runs/M02` evidence tree and settlement remain immutable. By owner decision
-v8 recalibrates the operational context gate against that rejection. The
+The subsequent `M03` v8 continuation is now archived alongside M02; neither
+settled run is rewritten or reused as a world repository. The prepared
+treatment is `M04` on v9, with only the explicitly wrapped evidence import
+described above. By owner decision v8 recalibrated the operational context gate
+against the M02 rejection, and v9 retains that gate. The
 tracked catalog declaration (1.05M window / 922k input / 128k output) remains
 catalog identity, while the enforced ceiling becomes 360,000 input tokens with
 soft landing at 300,000/330,000. That ceiling comes from measured account-route
@@ -36,8 +61,8 @@ context window. These are point observations, not a guaranteed stable backend
 ceiling; there is still no capacity canary, and billing consent must still
 acknowledge the unverified route capacity.
 
-The original M01 runner used a 33-tool surface. The M02/M03 apparatus
-revision has 34 tools: it adds `output_read` and bounds every tool result before
+The original M01 runner used a 33-tool surface. From M02 through the current
+M04 apparatus the surface has 34 tools: it adds `output_read` and bounds every tool result before
 Pi persists it in the session. This is an apparatus revision, not a retroactive
 description of M01 and not launch authority. The eligible pool remains the
 complete 14-target experimental portfolio: 6 targets bind fixed Lean
@@ -62,7 +87,7 @@ The cards also span `FULL_PROBLEM`, `RECORD_IMPROVEMENT`,
 scopes. A PASS in one scope is not silently upgraded to another.
 
 Repository preparation and offline checks do not themselves call a research
-model, provider canary, C0/M01 life, or M02 life. Every eligible target has a frozen
+model, provider canary, or treatment life. Every eligible target has a frozen
 offline verifier path. The three audited targets additionally retain their
 independent verifier/red-team apparatus receipts; passing the other eleven
 paths does not upgrade them to that tier.
@@ -90,8 +115,8 @@ provider-reported full-input count and prior output count as a baseline/reserve,
 then add the UTF-8 bytes and margins of the exact monotonically appended input
 suffix. Rewritten history or a provider count above the pre-dispatch bound
 fails closed. Generation attempts have a durable 516-per-life pre-dispatch ledger
-and no retries: C0 authorizes at most 516 attempts, while either four-life M01
-or M02 authorizes at most 2,064 total. Soft landing occurs at 300,000 and
+and no retries: C0 authorizes at most 516 attempts, while every four-life
+M01--M04 treatment authorizes at most 2,064 total. Soft landing occurs at 300,000 and
 330,000; these are checkpoint/finalization points, not smaller context caps.
 The configured 128k maximum-output value is runtime/catalog identity: the OAuth
 adapter does not guarantee it as a provider request cap, and output usage is
@@ -100,7 +125,7 @@ limits are authorization-bound, and
 clean settlement also requires intact artifact, long-job, verifier, workspace,
 OAuth-usage, and detached-process cleanup evidence.
 
-For M02, foreground `bash` retains stdout and stderr as separate, hashed files
+From M02 onward, foreground `bash` retains stdout and stderr as separate, hashed files
 inside the life-local protected workspace, while returning only bounded tail
 projections and opaque references. `output_read` loads a deliberate byte slice
 from one such reference. The frozen limits are 1 MiB of combined captured bash
@@ -116,7 +141,7 @@ incomplete, and bytes emitted beyond the cap are not claimed as retained. The
 protected files remain workspace/audit evidence; an output reference is not a
 PMW admission, target-verifier receipt, or cross-life publication.
 
-M02 also places each life's `HOME`, `TMPDIR`, Clang and Swift module caches, and
+From M02 onward, each life's `HOME`, `TMPDIR`, Clang and Swift module caches, and
 pi-lean-tools cache in a private sibling runtime-cache root outside both the
 strict research workspace and immutable run-evidence tree. The sandbox permits
 only that life to write it. A separate no-follow, churn-tolerant quota scanner
@@ -124,12 +149,12 @@ accounts for cache bytes and entries, while the ordinary workspace scanner
 continues to reject every non-frozen symlink. Thus compiler lock-link churn is
 not reclassified as research evidence and cannot weaken workspace policy.
 
-Because this changes the extension tree, tool surface, runtime manifest and
-authorization schema, no M01 or historical canary receipt can authorize M02.
-M02 keeps Pi's public thinking setting at `max`
+Because these revisions change the extension tree, tool surface, runtime
+manifest and authorization schema, no earlier treatment or historical canary
+receipt can authorize M04. M04 keeps Pi's public thinking setting at `max`
 and pins an explicit `max`-to-`max` identity map in the isolated profile; that
 configuration is not treated as a backend capability claim. A launch requires
-a clean committed M02 apparatus, the tracked official-context authority and
+a clean committed M04 apparatus, the tracked official-context authority and
 safety policy, an exact Pi runtime binding, and new treatment-specific billing
 consent and authorization. None is generated automatically by implementation
 or offline tests.
@@ -163,7 +188,9 @@ but cannot be reported as target closure in this treatment.
 
 Read [the English system overview](docs/SYSTEM-OVERVIEW.md) or its
 [Chinese translation](docs/SYSTEM-OVERVIEW.zh-CN.md) for the graph/database
-boundary, all tools, evidence levels, and the C0/M01/M02 lifecycle.
+boundary, tools, and evidence levels. Those base documents originated with
+v7; the M04 informed-selection and continuation overrides are authoritative in
+the decision record linked above.
 
 ## Offline checks
 
@@ -173,18 +200,19 @@ These commands make no model call:
 make check
 python3 scripts/verifier_preflight.py
 python3 scripts/readiness.py --apparatus-only
-python3 scripts/experiment.py consent-template M02
+python3 scripts/experiment.py consent-template M04
 ```
 
 The consent template defaults its account-use acknowledgement to `false` and
 binds the currently committed runtime pins; printing it neither persists
 authority nor contacts the provider.
 
-For this v7 treatment, `scripts/experiment.py run M02` is the only active
+For this v9 treatment, `scripts/experiment.py run M04` is the only active
 charged entrypoint. It requires owner-held consent, launch authorization, and
-an exact one-shot confirmation. The historical `context_canary.py` entrypoint
-is not v7 launch authority and is not part of the current procedure. There is
-no retry or replacement command.
+the exact one-shot confirmation
+`CONSUME-M04-ONCE-UP-TO-2064-PRE-HTTP-GENERATION-REQUEST-ATTEMPTS`. The
+historical `context_canary.py` entrypoint is not v9 launch authority and is not
+part of the current procedure. There is no retry or replacement command.
 
 ## Treatments
 
@@ -202,15 +230,25 @@ no retry or replacement command.
   caches, strict finite-number settlement parsing, and an explicit Pi/provider
   `max` identity mapping. It starts a new world and imports neither C0 nor the
   settlement-unbound M01 runtime snapshot.
+- `M03`: the settled v8 four-life continuation. It used wrapped M02 evidence
+  after route commitment and produced two clean final handoffs, but its wave
+  outcome is terminal failure because two other lives hit identified apparatus
+  constraints. Its evidence and settlement are immutable predecessor inputs.
+- `M04`: the prepared v9 four-life continuation. It creates a fresh world,
+  seeds host-wrapped/relayed evidence from the exact settled M03 snapshot, and
+  uses informed S0 selection: all 14 cards remain mandatory, while
+  `pmw_list/get/search` expose only cards and predecessor records. Peer ballots
+  remain sealed until the complete barrier release; peer routes and research
+  remain hidden until each reader commits its own route.
 
-C0, M01 and M02 have different fresh worlds, account-use consent,
-authorizations, consumption markers, and settlements. Neither earlier
-treatment can seed or automatically authorize M02.
+C0 and M01--M04 have distinct fresh worlds, account-use consent,
+authorizations, consumption markers, and settlements. M03/M04 predecessor
+evidence seeding is explicit, hash-bound, and never authorizes the successor.
 
 M01 records were written for later successors, but its outer settlement bound
-no predecessor snapshot. M02 is therefore an apparatus-repaired fresh
-treatment, not a continuation that silently imports M01. Any future world
-continuation still needs an explicit settled predecessor and separate
+no predecessor snapshot. M02 was therefore an apparatus-repaired fresh
+treatment rather than a silent M01 import. M03 and M04 implement the later
+continuation path only through explicit settled predecessors and separate
 authorization.
 
 ## Frozen inputs

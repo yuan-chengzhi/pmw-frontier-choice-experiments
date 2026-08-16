@@ -284,9 +284,16 @@ class PortfolioWorldTests(unittest.TestCase):
             world.seal_selection("m01-a", bad_ballot)
         self.assertEqual(raised.exception.code, "MALFORMED_AGENT_ARGUMENTS")
 
-    def test_s0_rejects_public_reads_writes_routes_and_graph(self) -> None:
-        self.assert_code(
-            "BARRIER_NOT_RELEASED", lambda: self.world.pmw_records("life-a")
+    def test_s0_rejects_public_writes_routes_and_graph(self) -> None:
+        # The record read is open in S0 but narrowed to the selection
+        # surface, which in a world with no predecessor wave is exactly the
+        # frozen cards (see test_predecessor_import for the inherited case).
+        self.assertEqual(
+            {row["content"]["schema"] for row in self.world.pmw_records("life-a")},
+            {"PMW_FRONTIER_TARGET_CARD_1"},
+        )
+        self.assertEqual(
+            self.world.pmw_records("life-a"), self.world.host_records()
         )
         self.assert_code(
             "BARRIER_NOT_RELEASED",
@@ -536,6 +543,7 @@ class PortfolioWorldTests(unittest.TestCase):
             "WORLD_ACCESS_BLOCKED",
             lambda: self.world.portfolio_list("life-a"),
         )
+        self.assertEqual(self.world.phase, "FAILED_CLOSED")
         self.assert_code(
             "BARRIER_NOT_RELEASED",
             lambda: self.world.pmw_records("life-a"),
@@ -1082,7 +1090,8 @@ class PortfolioWorldRecoveryTests(unittest.TestCase):
             "WORLD_ACCESS_BLOCKED", lambda: reopened.portfolio_list("life-a")
         )
         self.assert_code(
-            "BARRIER_NOT_RELEASED", lambda: reopened.pmw_records("life-a")
+            "BARRIER_NOT_RELEASED",
+            lambda: reopened.pmw_records("life-a"),
         )
 
     def test_crash_after_complete_release_stays_releasing_audit_only(self) -> None:

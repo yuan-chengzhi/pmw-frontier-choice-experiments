@@ -14,6 +14,7 @@ from dataclasses import replace
 
 from host.context_status import ContextThresholds
 import host.context_authority as context_authority
+import host.launch as launch
 from host.pi_session import (
     EXPECTED_RUNTIME_POLICY_SETTINGS,
     FilePin,
@@ -631,6 +632,54 @@ class RuntimeModelsPolicyTests(unittest.TestCase):
                     )
 
 
+class RuntimeBudgetContractTests(unittest.TestCase):
+    """The runtime's own budget numbers against the frozen launch contract."""
+
+    def test_budget_stop_conditions_state_the_v9_phase_walls(self) -> None:
+        conditions = runtime_setup.FROZEN_BUDGET_STOP_CONDITIONS
+        self.assertIn(
+            "S0 stops after 2,400,000 wall-clock milliseconds or 64 tool"
+            " calls, whichever occurs first.",
+            conditions,
+        )
+        self.assertIn(
+            "S1 stops after 13,200,000 wall-clock milliseconds; the complete"
+            " life stops after 15,600,000 wall-clock milliseconds or 512"
+            " cumulative tool calls, whichever occurs first.",
+            conditions,
+        )
+        self.assertFalse(
+            any("1,200,000" in condition or "24 tool" in condition
+                for condition in conditions)
+        )
+        limits = runtime_setup.RuntimeLimits()
+        self.assertEqual(limits.s0_tool_call_cap, 64)
+        self.assertEqual(limits.s1_tool_call_cap, 512)
+        self.assertEqual(limits.tool_call_cap, 512)
+
+    def test_phase_wall_seconds_match_frozen_contract(self) -> None:
+        limits = runtime_setup.RuntimeLimits()
+        self.assertEqual(
+            int(limits.s0_phase_timeout_seconds * 1_000),
+            launch.FROZEN_PHASE_WALL_MS["S0"],
+        )
+        self.assertEqual(
+            int(limits.s1_phase_timeout_seconds * 1_000),
+            launch.FROZEN_PHASE_WALL_MS["S1"],
+        )
+
+    def test_phase_walls_still_sum_to_the_life_wall(self) -> None:
+        limits = runtime_setup.RuntimeLimits()
+        self.assertEqual(
+            limits.s0_phase_timeout_seconds + limits.s1_phase_timeout_seconds,
+            limits.life_wall_timeout_seconds,
+        )
+        self.assertEqual(
+            launch.FROZEN_PHASE_WALL_MS["S0"] + launch.FROZEN_PHASE_WALL_MS["S1"],
+            int(limits.life_wall_timeout_seconds * 1_000),
+        )
+
+
 class RuntimeAssemblyTests(unittest.TestCase):
     def setUp(self) -> None:
         FakeBroker.instances.clear()
@@ -712,9 +761,12 @@ class RuntimeAssemblyTests(unittest.TestCase):
                     config.context_thresholds,
                     ContextThresholds(300_000, 330_000, 360_000),
                 )
-                self.assertEqual(config.s0_phase_timeout_seconds, 1_200)
-                self.assertEqual(config.s1_phase_timeout_seconds, 14_400)
+                self.assertEqual(config.s0_phase_timeout_seconds, 2_400)
+                self.assertEqual(config.s1_phase_timeout_seconds, 13_200)
                 self.assertEqual(config.life_wall_timeout_seconds, 15_600)
+                self.assertEqual(config.s0_tool_call_cap, 64)
+                self.assertEqual(config.s1_tool_call_cap, 512)
+                self.assertEqual(config.tool_call_cap, 512)
                 self.assertIn("--no-context-files", config.argv)
                 self.assertIn("--no-builtin-tools", config.argv)
                 self.assertEqual(len(config.pass_fds), 1)

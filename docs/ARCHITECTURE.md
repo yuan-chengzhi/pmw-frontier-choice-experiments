@@ -7,7 +7,8 @@ agent-math-frontier @ pinned commit
         v
 fresh portfolio PMW
   |-- target-card roots
-  |-- sealed S0 ballots -- barrier release -- S1 route commits
+  |-- M03 predecessor wrappers/relays (host-seeded, provenance-bounded)
+  |-- informed peer-sealed S0 -- barrier release -- S1 route commits
   `-- target-rooted research subgraphs
           |
           `-- target-specific verifier receipts + tiered review evidence
@@ -42,7 +43,7 @@ first-class research state, not a pseudo-verifier. Only a frozen target-specific
 exact verifier—or a no-sorry Lean root under a target's explicitly frozen
 statement/environment and independent clean build—can establish target-scoped
 machine closure. Independent novelty and broader-claim review remain separate.
-M01 eligibility is deliberately broader than strict activation: all fourteen
+Portfolio eligibility is deliberately broader than strict activation: all fourteen
 cards have a frozen candidate/verifier path, while only three carry the full
 independent audit tier. The projection preserves that distinction and the
 cards' hard gates. A machine PASS on one of the other eleven does not promote
@@ -59,6 +60,10 @@ List rows are deliberately only an ID/ref/hash index; exact semantics come from
 `target_get`. The host binds page cursors to the life-specific order hash and
 refuses the S0 ballot until that life has enumerated the whole index and loaded
 every exact card.
+For M04, S0 `pmw_list/get/search` also expose only target cards and exact
+predecessor wrappers. This selection read surface grants no orientation credit;
+same-wave ballots remain sealed until complete release, and peer routes or
+research remain hidden until the reader commits its own route.
 The compute kit is apparatus rather than world state: it expands executable
 methods uniformly across routes but adds no ranking, claim, fact or closure.
 The broker is also a settlement boundary, not only a transport adapter. A
@@ -99,7 +104,7 @@ assembles dormant sessions with all source/runtime identities pinned, then the
 charged entrypoint rechecks those identities against separate owner consent,
 authorization and an unconsumed treatment marker before starting Pi.
 
-The active M02 v7 context authority is the tracked official OpenAI model-
+The active M04 v9 context authority is the tracked official OpenAI model-
 catalog snapshot and its hash-bound `PMW_CONTEXT_SAFETY_MANIFEST_2`, not a
 capacity canary. The catalog declares a 1,050,000-token context window,
 922,000 maximum input, and 128,000 maximum output for `gpt-5.6-sol`. These are
@@ -135,7 +140,7 @@ is catalog/runtime identity; the `openai-codex` adapter does not guarantee it
 as a provider request cap, and output usage is checked post-response.
 
 Historical M01 and v3--v6 capacity-canary receipts and incidents may remain as
-archived observations. They are not in the v7 authority chain, cannot authorize
+archived observations. They are not in the v9 authority chain, cannot authorize
 the current launch, and cannot be promoted into a 922,000-token account-route
 acceptance claim.
 
@@ -145,7 +150,7 @@ context, pre-provider, and assistant-end hook rechecks the owner-held
 `auth.json` path and digest. Any rewrite fails closed; an unchanged digest is
 not an absolute wire-level proof that no refresh request was attempted.
 
-For a plain-language description of every state layer and the prepared M02
+For a plain-language description of every state layer and the current M04
 34-tool surface (M01 historically had 33), see
 [SYSTEM-OVERVIEW.md](SYSTEM-OVERVIEW.md) or
 [SYSTEM-OVERVIEW.zh-CN.md](SYSTEM-OVERVIEW.zh-CN.md).

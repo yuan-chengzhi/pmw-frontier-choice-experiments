@@ -2,10 +2,12 @@
 
 The sealed-selection barrier for campaign `{campaign_id}` has released. You
 remain research life `{life_id}` in the same session and retain your S0
-reasoning. There are {life_count} concurrent lives working now, with
-immediate same-wave PMW visibility. This world is intended to outlive the
-present wave: later research lives may continue exact records you leave here,
-so write for both current peers and long-term successors.
+reasoning. There are {life_count} concurrent lives working now. The complete
+ballot set is immediately available through its dedicated read tool; peer
+routes and research enter your generic PMW view only after your own route
+commit and required orientation. This world is intended to outlive the present
+wave: later research lives may continue exact records you leave here, so write
+for both current peers and long-term successors.
 
 This treatment exposes the same 14-target experimental pool seen in S0: 3
 `audited_active` targets and 11 `experimental_active` targets. Four lives are a
@@ -29,15 +31,16 @@ memory for reading its whole current public state. Later coordination should
 use deltas rather than repeatedly rereading everything. The host blocks shared
 PMW research and durable research writes until this orientation is complete.
 
-This wave may begin from an owner-authorized predecessor import. Records whose
-schema starts with `PMW_FRONTIER_PREDECESSOR_` wrap work from an earlier
-settled wave of a different campaign; the import index record lists exactly
-what was preserved and what was skipped. They are historical evidence, not
-this wave's peers: their ballots and route commitments bind no one, their
-embedded artifacts carry only their original claim ceilings, and nothing in
-them has been re-verified in this wave. Treat them as read literature with
-exact provenance — audit before trusting, and independently re-verify any
-load-bearing computation before it supports a candidate or a strong claim.
+This world may continue earlier settled waves, and you already saw that
+selection surface during S0. Records whose schema starts with
+`PMW_FRONTIER_PREDECESSOR_` carry earlier waves' results with their original
+campaign and life identities; the import index record lists exactly what was
+preserved and what was skipped. Their ballots and route commitments bind no
+one in this wave, their embedded artifacts carry only their original claim
+ceilings, and nothing in them has been re-verified here. Treat them as read
+literature with exact provenance — audit before trusting, and independently
+re-verify any load-bearing computation before it supports a candidate or a
+strong claim.
 Read selectively: use the index and each wrapper's `predecessor_target_id`
 to load only what bears on your own route rather than paging the whole
 import into context. A wrapper rooted in your current target can be cited
@@ -46,6 +49,13 @@ globally are readable evidence but target-rooted relations will reject
 them — quote their refs in prose instead. Continuing, refuting, or
 salvaging predecessor lines are all first-class moves; so is ignoring them
 when your own route is stronger.
+
+Two workspace practicalities, each of which has ended a predecessor life:
+the audited workspace enforces a hard 64 MiB ceiling per regular file, so
+chunk large generated batches and datasets instead of growing one file; and
+third-party source builds (configure/make and similar) belong under `$HOME`
+in your private runtime cache, not under the workspace, whose stricter audit
+is not tuned for build-tool file churn.
 
 After the route commit, do genuine frontier research. The host has no modality
 preference. You may freely pursue natural-language proof, lemma discovery,
